@@ -105,6 +105,12 @@ fn tables_report_cells_rows_and_columns() {
     let side = cells[0].other.as_ref().unwrap();
     assert_eq!((side.row, side.column, side.text.as_deref()), (Some(2), Some(2), Some("140")));
 
+    // A changed cell marks its edited words, as a changed paragraph does.
+    let notes = |note: &str| deck(vec![one(&table(6, "Table 5", &[&["Item", "Note"], &["Timber", note]]))]);
+    let c = compare(&notes("Order the oak railings this week"), &notes("Order the steel railings this week"));
+    let marks = of(&c, Kind::Table)[0].marks.clone().expect("marked");
+    assert_eq!((marks.base, marks.other), (vec![(10, 13)], vec![(10, 15)]));
+
     let row_added: &[&[&str]] = &[&["Item", "Cost"], &["Timber", "120"], &["Glass", "60"], &["Steel", "80"]];
     let c = compare(&t(base), &t(row_added));
     let rows = of(&c, Kind::Table);

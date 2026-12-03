@@ -379,7 +379,13 @@ fn table_changes(
             props.push(Property { name: "merged", base: json!(merged(ta, r, c)), other: json!(merged(tb, s, d)) });
         }
         if x != y || !props.is_empty() {
-            changes.push(changed(Kind::Table, at(ai, ra, Some(r), Some(c), x), at(bi, rb, Some(s), Some(d), y), props));
+            // Cell text is marked like paragraph text, so a one-letter edit
+            // in a long cell is findable.
+            let marks = work.marker.marks(&x, &y);
+            let mut change =
+                changed(Kind::Table, at(ai, ra, Some(r), Some(c), x), at(bi, rb, Some(s), Some(d), y), props);
+            change.marks = marks;
+            changes.push(change);
         } else if let (Some(ca), Some(cb)) = (ta.rows[r].get(c), tb.rows[s].get(d)) {
             // Unchanged text: its formatting, located at the cell.
             for mut f in text_format_changes(&ca.text, (ai, ra), &cb.text, (bi, rb), (None, None), work.inherited, work)

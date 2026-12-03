@@ -235,9 +235,14 @@ the same error codes, with `powerpoint_failed` in place of `excel_failed`.
 ## HTML report
 
 - **Layout:** xldif's: a top bar with summary chips and warnings,
-  previous and next change (`N`/`P`/`J`/`K`), a "changes only" toggle, a
-  slide list with a change count per slide, and two panes side by side
-  that scroll together.
+  previous and next change (`N`/`P`/`J`/`K`) with the position among the
+  shown changes, a "changes only" toggle, a slide list with a change count
+  per slide, and two panes side by side that scroll together ("stack
+  slides" puts them one above the other, each at full width). The top bar
+  and the slide list stay in view while the page scrolls, and the list
+  marks the slide at the top of the page. The two sides are named by
+  what tells their file names apart (`v5.2`, `v5.3`), the full names on
+  hover.
 - **Slides:** each pane shows its slides in aligned order; an inserted or
   deleted slide has a hatched placeholder opposite it, and moved slides
   are marked. An unchanged slide starts collapsed to its heading
@@ -251,7 +256,9 @@ the same error codes, with `powerpoint_failed` in place of `excel_failed`.
 - **Without PowerPoint:** a schematic slide, shape outlines at their
   positions with their text, with a warning naming the fallback.
 - **Details:** clicking a shape shows each side's text with word marks and
-  its changed properties.
+  its changed properties; selecting a change outlines its shapes. Marks
+  are red on the base side and green on the other; changed table cells
+  are marked like paragraphs.
 - **Size:** only changed slides carry images; unchanged ones are listed.
   Image size and export time are measured in M4 before limits are set.
 

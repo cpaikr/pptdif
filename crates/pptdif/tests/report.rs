@@ -3,7 +3,7 @@
 use pptdif::diff::{self, CompareOptions};
 use pptdif::html::{Images, Report, render};
 use pptdif::model::Presentation;
-use pptdif_fixtures::{RawDeck, RawSlide, content_slide, placed_box, text_shape};
+use pptdif_fixtures::{RawDeck, RawSlide, content_slide, placed_box, table, text_shape};
 
 const INCH: i64 = 914_400;
 
@@ -107,4 +107,18 @@ fn group_members_are_placed_through_their_group() {
         "{}",
         &html[html.find("Member").unwrap() - 200..html.find("Member").unwrap()]
     );
+}
+
+#[test]
+fn changed_cells_of_one_table_share_one_grid() {
+    let t = |rows: &[&[&str]]| deck(vec![RawSlide::new(1, &table(6, "Costs", rows))]);
+    let a = t(&[&["Item", "Cost"], &["Timber", "120"], &["Steel", "80"]]);
+    let b = t(&[&["Item", "Cost"], &["Timber", "140"], &["Steel", "90"]]);
+    let c = diff::compare("deck_v1.pptx", &a, "deck_v2.pptx", &b, CompareOptions::default());
+    let html = render(&c, &a, &b, &Report::default());
+    // One grid with a row per cell, each row still a change to step through.
+    assert_eq!(html.matches(r#"<div class="cells changed">"#).count(), 1);
+    assert_eq!(html.matches(r#"<tr class="change changed" id=""#).count(), 2);
+    assert!(html.contains("2 cells changed") && html.contains("<th>v1</th><th>v2</th>"));
+    assert!(!html.contains(r#"<div class="change "#));
 }
