@@ -284,7 +284,13 @@ pub fn incidental_advisory(files: &[PathBuf]) -> Option<Value> {
     }
     if let Ok(directory) = &settings.cache_directory {
         let cache = directory.join(CACHE_FILE);
-        if files.iter().any(|file| file == &cache || same_file::is_same_file(file, &cache).unwrap_or(false)) {
+        // Comparing identities opens the cache, so only a regular file is
+        // compared; `load` reports anything else without opening it.
+        let regular = std::fs::metadata(&cache).is_ok_and(|metadata| metadata.is_file());
+        if files
+            .iter()
+            .any(|file| file == &cache || (regular && same_file::is_same_file(file, &cache).unwrap_or(false)))
+        {
             return None;
         }
     }

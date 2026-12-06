@@ -397,3 +397,22 @@ fn a_report_written_over_the_cache_file_is_left_alone() {
     assert_eq!(fixture.requests(), 0);
     assert!(std::fs::read_to_string(&report).unwrap().starts_with("<!doctype html>"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_in_place_of_the_cache_does_not_block() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.cache_directory()).unwrap();
+    assert!(Command::new("mkfifo").arg(fixture.cache_file()).status().unwrap().success());
+    let mut child = fixture.compare().stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(20) {
+            child.kill().unwrap();
+            panic!("the comparison blocked on the cache");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let value = success(&child.wait_with_output().unwrap());
+    assert!(value["advisories"][0]["check"]["problems"][0].as_str().unwrap().contains("not a regular file"), "{value}");
+}
