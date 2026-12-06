@@ -42,7 +42,9 @@ A comparison may also carry `advisories`, notices about pptdif itself; an
 `update_available` advisory means a newer release exists: mention it to the
 user after the result and see [installation](references/installation.md)
 for updating. Other advisory codes (`update_check_*`) only say the check
-could not reach GitHub; ignore them unless the user asks. Advisories never
+itself had a problem (stale or missing evidence, an unusable cache, or no
+answer from GitHub, as its `problems` say); ignore them unless the user
+asks. Advisories never
 change the result.
 
 ## Route the task

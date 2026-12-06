@@ -78,7 +78,8 @@ source on any platform; see
 ### Update checks
 
 A successful `compare` that prints JSON asks GitHub for the latest release
-at most once a day (a cached answer otherwise) and, when it has something
+when its cached answer is a day old (a failed request is retried after an
+hour) and, when it has something
 to report, such as a newer release, adds an `advisories` list to the
 envelope; the result and exit status never change. The request goes to
 `github.com` and its release asset host, takes at most 1.5 seconds, and is

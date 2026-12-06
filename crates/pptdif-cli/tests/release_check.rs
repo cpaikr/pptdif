@@ -1,7 +1,9 @@
 //! The update check as an external process, against a local release origin.
 //!
 //! `PPTDIF_RELEASE_ORIGIN` replaces github.com in debug builds, which is what
-//! `cargo test` runs; release builds ignore it.
+//! `cargo test` runs; release builds ignore it, so these tests run only in
+//! debug builds.
+#![cfg(debug_assertions)]
 
 use std::{
     io::{Read, Write},
@@ -279,6 +281,7 @@ fn failed_refresh_keeps_stale_evidence_and_waits_for_the_cooldown() {
     std::fs::create_dir_all(fixture.cache_directory()).unwrap();
     let stale = json!({
         "target": target(),
+        "origin": fixture.origin.trim_end_matches('/'),
         "evidence": {"observedAt": "2020-01-01T00:00:00Z", "latest": {
             "version": CURRENT, "url": "https://example.test/current", "distribution": "complete"}},
         "lastFailureAt": null,
@@ -380,4 +383,17 @@ fn a_relative_cache_override_is_reported_and_nothing_is_fetched() {
     assert_eq!(advisory["code"], "update_check_unavailable");
     assert!(advisory["message"].as_str().unwrap().contains("PPTDIF_CACHE_DIR must be an absolute"));
     assert_eq!(fixture.requests(), 0, "no cache, no incidental request");
+}
+
+#[test]
+fn a_report_written_over_the_cache_file_is_left_alone() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.cache_directory()).unwrap();
+    let report = fixture.cache_file();
+    let run =
+        fixture.command(&["compare", "a.pptx", "b.pptx", "--format", "html", "-o"]).arg(&report).output().unwrap();
+    let value = success(&run);
+    assert!(value.get("advisories").is_none(), "{value}");
+    assert_eq!(fixture.requests(), 0);
+    assert!(std::fs::read_to_string(&report).unwrap().starts_with("<!doctype html>"));
 }

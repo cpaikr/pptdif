@@ -70,15 +70,21 @@ fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
 /// for updates. Only a comparison does: help, `--version`, `version`, invalid
 /// invocations, and failures stay local, as do `inspect` and `text`, which
 /// agents run in bulk while reading a deck. `--format text` without `-o`
-/// prints plain text, which has no place for an advisory.
-const fn checks_for_updates(command: &cli::Command) -> bool {
-    matches!(command, cli::Command::Compare { .. })
+/// prints plain text, which has no place for an advisory. The files the
+/// command read or wrote come along so the check never touches one of them.
+fn update_check_files(command: &cli::Command) -> Option<Vec<std::path::PathBuf>> {
+    match command {
+        cli::Command::Compare { base, other, output, .. } => {
+            Some([Some(base), Some(other), output.as_ref()].into_iter().flatten().cloned().collect())
+        }
+        _ => None,
+    }
 }
 
 /// The update advisories to attach. A bug in the check costs the advisory,
 /// never the command.
-fn update_advisories() -> Vec<serde_json::Value> {
-    guarded(release_check::incidental_advisory).ok().flatten().into_iter().collect()
+fn update_advisories(files: &[std::path::PathBuf]) -> Vec<serde_json::Value> {
+    guarded(|| release_check::incidental_advisory(files)).ok().flatten().into_iter().collect()
 }
 
 fn main() -> ExitCode {
@@ -110,15 +116,12 @@ fn main() -> ExitCode {
         }
     };
     let name = cli.command.name();
-    let checks = checks_for_updates(&cli.command);
+    let checks = update_check_files(&cli.command);
     match guarded(|| commands::run(cli.command)).unwrap_or_else(|detail| Err(Failure::internal(&detail))) {
         Ok(commands::Output::Text(text)) => finish(&text, ExitCode::SUCCESS),
         Ok(commands::Output::Json { result, warnings }) => {
-            let envelope = Envelope::success(name, result, &warnings).with_advisories(if checks {
-                update_advisories()
-            } else {
-                Vec::new()
-            });
+            let envelope = Envelope::success(name, result, &warnings)
+                .with_advisories(checks.map_or_else(Vec::new, |files| update_advisories(&files)));
             finish(&envelope.render(cli.pretty), ExitCode::SUCCESS)
         }
         Err(failure) => {

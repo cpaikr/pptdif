@@ -28,8 +28,8 @@ and use `target/release/pptdif` (`pptdif.exe` on Windows).
 
 ## Updating
 
-A JSON `compare` checks GitHub for the latest release at most once a day
-and, when one is newer, adds an `update_available` advisory to its
+A JSON `compare` checks GitHub for the latest release when its cached
+answer is a day old (after a failed request, an hour) and, when one is newer, adds an `update_available` advisory to its
 envelope naming the version and the release page. `pptdif version --check`
 reports the check on request. To update, repeat how pptdif was installed: download the
 newer archive and replace `pptdif.exe`, or rerun the `cargo install`

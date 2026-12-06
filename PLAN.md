@@ -46,8 +46,9 @@ Status:
   unreleased. v0.0.1 has neither the check nor a release manifest, so its
   users are never notified; v0.0.2 is the first release with both. After
   publishing it, `pptdif version --check` on v0.0.2 should report
-  `comparison: equal`, and v0.0.2 users first see a notice when v0.0.3 is
-  published.
+  `comparison: equal` (once any evidence it cached before publication is a
+  day old, or `release-check-v1.json` is removed), and v0.0.2 users first
+  see a notice when v0.0.3 is published.
 - Next action: real decks in `fixtures/private/` check slide pairing and
   inheritance ([TODO.md](TODO.md)).
 
