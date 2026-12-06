@@ -29,6 +29,9 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     results;
   - [html.rs](crates/pptdif/src/html.rs): the self-contained HTML report,
     drawn from a comparison and the two decks, with optional slide images;
+    its stylesheet and script are [html/report.css](crates/pptdif/src/html/report.css)
+    and [html/report.js](crates/pptdif/src/html/report.js), inlined at
+    build time;
   - [align.rs](crates/pptdif/src/align.rs): sequence alignment (anchors on
     unique content, similarity in the gaps, moves), for slides and
     paragraphs;
@@ -166,7 +169,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   reported once; and slide overrides.
 - [`crates/pptdif/tests/report.rs`](crates/pptdif/tests/report.rs) checks
   the report is one self-contained document holding every pair and change,
-  escaped, with changed words marked and images under the outlines; the
+  escaped, with changes marked on both slides (shapes, changed words,
+  table cells) and images under the outlines; the
   CLI tests cover `-o`, `--force`, and never replacing a deck. The report
   was checked in a browser on the demo pair
   (`cargo run -p pptdif-fixtures --example write_demo -- DIR`) and on an

@@ -173,17 +173,41 @@ pub struct Image {
     pub crop: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `Debug` leaves out `span`: comparison fingerprints hash a shape's
+/// `Debug` text, and drawing fields must not count as content.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Cell {
     pub text: Vec<Paragraph>,
     /// Covered by a merged neighbour (`hMerge` or `vMerge`).
     pub merged: bool,
+    /// Columns and rows a merged cell spans (`gridSpan`, `rowSpan`), at
+    /// least 1, for drawing; `merged` is what compares. Unverified on a
+    /// PowerPoint-saved merge (TODO.md).
+    pub span: (usize, usize),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// `Debug` leaves out `widths` and `heights`, as `Cell` leaves out `span`.
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Table {
     /// Rows of cells, one cell per grid column.
     pub rows: Vec<Vec<Cell>>,
+    /// Grid column widths (`a:gridCol` `w`, EMU), for drawing; not compared.
+    pub widths: Vec<i64>,
+    /// Row heights (`a:tr` `h`, EMU) as saved, for drawing; not compared.
+    /// PowerPoint grows a row to fit its text, so these are minimums.
+    pub heights: Vec<i64>,
+}
+
+impl std::fmt::Debug for Cell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cell").field("text", &self.text).field("merged", &self.merged).finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Table {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Table").field("rows", &self.rows).finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

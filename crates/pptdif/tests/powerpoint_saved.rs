@@ -84,6 +84,12 @@ fn pictures_tables_charts_and_comments() {
         .map(|r| r.iter().map(|c| c.text.iter().map(pptdif::model::Paragraph::text).collect()).collect())
         .collect();
     assert_eq!(cells, [["Item", "Cost"], ["Timber", "120"], ["Steel", "80"]]);
+    // The report draws the grid from `a:gridCol w` and `a:tr h`.
+    assert_eq!(table.widths.len(), 2);
+    assert!(table.widths.iter().all(|&w| w > 0), "{:?}", table.widths);
+    assert_eq!(table.heights.len(), 3);
+    assert!(table.heights.iter().all(|&h| h > 0), "{:?}", table.heights);
+    assert!(table.rows.iter().flatten().all(|c| c.span == (1, 1)));
 
     // AddChart2's default data: three series over four categories, cached
     // in the chart part.

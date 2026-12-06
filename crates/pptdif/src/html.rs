@@ -1,19 +1,21 @@
-//! The self-contained HTML report: each slide pair side by side, shapes
-//! drawn where they sit and outlined by how they changed, with the changes
-//! listed under each pair and the deck-level changes at the end.
+//! The self-contained HTML report: each slide pair side by side, shapes,
+//! paragraphs, and table cells drawn where they sit, with every difference
+//! marked on both slides. N and P step through the differences; hovering one
+//! lights it on both sides and shows both values.
 //!
 //! The report draws what the comparison paired (`Comparison::slides`); it
 //! never pairs anything again, so it cannot disagree with the JSON. Slides
-//! are schematic (shape outlines with their text) unless the caller hands
-//! in slide images, which PowerPoint renders; outlines are then drawn over
-//! them. Everything is inline: no external URL is fetched.
+//! are schematic (shapes with their text and tables) unless the caller hands
+//! in slide images, which PowerPoint renders; differences are then outlined
+//! over them. Everything is inline: no external URL is fetched.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-use crate::diff::{Change, Comparison, ObjectChange, SlidePair, Status};
-use crate::model::{Geometry, Presentation, Shape, ShapeKind, Size, Slide};
-use crate::textdiff::Marks;
+use serde_json::{Value, json};
+
+use crate::diff::{Change, Comparison, Kind, ObjectChange, Side, SlidePair, Status};
+use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table};
 
 /// Slide images by 1-based slide position, as `data:` URIs.
 #[derive(Debug, Default, Clone)]
@@ -30,8 +32,14 @@ pub struct Report<'a> {
     pub images: Option<&'a Images>,
 }
 
-/// Text longer than this is cut in the schematic (the details keep all).
-const SHAPE_TEXT: usize = 160;
+/// The slide size PowerPoint uses when a deck states none (16:9).
+const DEFAULT_SIZE: Size = Size { cx: 12_192_000, cy: 6_858_000 };
+/// A text box's default insets: 0.1 in left and right, 0.05 in top and bottom.
+const INSET_X: f64 = 91_440.0;
+const INSET_Y: f64 = 45_720.0;
+const EMU_PER_POINT: f64 = 12_700.0;
+/// Text with no size in effect is drawn at PowerPoint's default.
+const DEFAULT_POINTS: f64 = 18.0;
 
 fn esc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -73,7 +81,8 @@ fn marked(text: &str, ranges: &[(u32, u32)]) -> String {
     out
 }
 
-const fn status_word(status: Status) -> &'static str {
+/// The status as a class name.
+const fn status_class(status: Status) -> &'static str {
     match status {
         Status::Same => "same",
         Status::Changed => "changed",
@@ -83,24 +92,38 @@ const fn status_word(status: Status) -> &'static str {
     }
 }
 
-fn shape_text(shape: &Shape) -> String {
-    let mut text: Vec<String> = shape.text.iter().flatten().map(crate::model::Paragraph::text).collect();
-    if let Some(table) = &shape.table {
-        for row in &table.rows {
-            let cells: Vec<String> = row
-                .iter()
-                .map(|c| c.text.iter().map(crate::model::Paragraph::text).collect::<Vec<_>>().join(" "))
-                .collect();
-            text.push(cells.join(" | "));
-        }
-    }
-    let text = text.join("\n");
-    if text.chars().count() > SHAPE_TEXT {
-        format!("{}…", text.chars().take(SHAPE_TEXT).collect::<String>())
-    } else {
-        text
+/// The status as the report says it.
+const fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Same => "같음",
+        Status::Changed => "변경",
+        Status::OnlyBase => "삭제",
+        Status::OnlyOther => "추가",
+        Status::Moved => "이동",
     }
 }
+
+const fn kind_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Slide => "슬라이드",
+        Kind::Shape => "도형",
+        Kind::Text => "텍스트",
+        Kind::Notes => "노트",
+        Kind::Geometry => "위치/크기",
+        Kind::Format => "서식",
+        Kind::Table => "표",
+        Kind::Picture => "그림",
+        Kind::Chart => "차트",
+        Kind::Comment => "메모",
+        Kind::Section => "구역",
+        Kind::Layout => "레이아웃",
+        Kind::Master => "마스터",
+        Kind::Theme => "테마",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Placement
 
 /// A shape as drawn: its rectangle on the slide (EMU) and rotation, once
 /// every group around it has mapped its child frame onto the slide.
@@ -169,54 +192,296 @@ fn placed(slide: &Slide) -> Vec<(&Shape, Option<Placed>)> {
     out
 }
 
+// ---------------------------------------------------------------------------
+// Differences and where they sit
+
+/// Which drawn shape a change sits on: a leaf by its position (1-based, as
+/// the comparison numbers them), a group by its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Mark {
+    Leaf(usize),
+    Group(Option<u32>),
+}
+
+/// A difference on a paragraph: its report-wide number and that side's word
+/// marks (character ranges).
+type MarkedDifference = (usize, Vec<(u32, u32)>);
+
+/// The differences (by report-wide number) on one drawn shape.
+#[derive(Debug, Default)]
+struct OnShape {
+    whole: Vec<usize>,
+    /// By 1-based paragraph, with that side's word marks.
+    paragraphs: BTreeMap<usize, Vec<MarkedDifference>>,
+    /// By 1-based row and column; a whole row or column is listed on each
+    /// of its cells.
+    cells: BTreeMap<(usize, usize), Vec<usize>>,
+    rows: BTreeMap<usize, Vec<usize>>,
+    columns: BTreeMap<usize, Vec<usize>>,
+}
+
+/// One side's differences: on its shapes, on the slide as a whole, and
+/// off the slide (notes, comments, and shapes the comparison names but the
+/// drawing cannot find).
+#[derive(Debug, Default)]
+struct OnSide {
+    shapes: HashMap<Mark, OnShape>,
+    slide: Vec<usize>,
+    off: Vec<usize>,
+}
+
+/// One numbered difference: the change and which side it shows on.
+struct Difference<'a> {
+    source: Source<'a>,
+    pair: Option<&'a SlidePair>,
+}
+
+enum Source<'a> {
+    Slide(&'a Change),
+    Deck(&'a ObjectChange),
+}
+
+impl OnSide {
+    fn add(&mut self, n: usize, change: &Change, side: &Side, marks: Option<&[(u32, u32)]>) {
+        let on_slide = matches!(change.kind, Kind::Slide) && side.shape.is_none();
+        if on_slide {
+            self.slide.push(n);
+            return;
+        }
+        let Some(shape) = side.shape.as_ref().filter(|_| !matches!(change.kind, Kind::Notes | Kind::Comment)) else {
+            self.off.push(n);
+            return;
+        };
+        let key = if shape.position == 0 { Mark::Group(shape.id) } else { Mark::Leaf(shape.position) };
+        let on = self.shapes.entry(key).or_default();
+        match (change.kind, side.paragraph, side.row, side.column) {
+            (Kind::Text | Kind::Format, Some(p), _, _) => {
+                on.paragraphs.entry(p).or_default().push((n, marks.unwrap_or_default().to_vec()));
+            }
+            (Kind::Table, _, Some(r), Some(c)) => on.cells.entry((r, c)).or_default().push(n),
+            (Kind::Table, _, Some(r), None) => on.rows.entry(r).or_default().push(n),
+            (Kind::Table, _, None, Some(c)) => on.columns.entry(c).or_default().push(n),
+            _ => on.whole.push(n),
+        }
+    }
+}
+
+/// Every difference in report order, and where each pair's differences sit
+/// on each side.
+fn differences(comparison: &Comparison) -> (Vec<Difference<'_>>, Vec<(OnSide, OnSide)>) {
+    let mut all = Vec::new();
+    let mut sides = Vec::new();
+    for pair in &comparison.slides {
+        let (mut a, mut b) = (OnSide::default(), OnSide::default());
+        for c in &pair.changes {
+            let n = all.len();
+            let marks = c.marks.as_ref();
+            if let Some(side) = &c.base {
+                a.add(n, c, side, marks.map(|m| m.base.as_slice()));
+            }
+            if let Some(side) = &c.other {
+                b.add(n, c, side, marks.map(|m| m.other.as_slice()));
+            }
+            // A slide added or removed whole has nothing to point at on the
+            // missing side; its empty slide frame stands for it there.
+            let whole = matches!(c.kind, Kind::Slide)
+                && [&c.base, &c.other].iter().all(|side| side.as_ref().is_none_or(|side| side.shape.is_none()));
+            if whole {
+                if c.base.is_none() {
+                    a.slide.push(n);
+                }
+                if c.other.is_none() {
+                    b.slide.push(n);
+                }
+            }
+            all.push(Difference { source: Source::Slide(c), pair: Some(pair) });
+        }
+        sides.push((a, b));
+    }
+    for o in &comparison.objects {
+        all.push(Difference { source: Source::Deck(o), pair: None });
+    }
+    (all, sides)
+}
+
+/// The attributes that make an element a difference target: its numbers,
+/// the status of the first, and keyboard focus.
+fn target(numbers: &[usize], statuses: &[Status]) -> String {
+    let Some(&first) = numbers.first() else { return String::new() };
+    let list = numbers.iter().map(usize::to_string).collect::<Vec<_>>().join(" ");
+    format!(r#" data-d="{list}" data-s="{}" tabindex="-1""#, status_class(statuses[first]))
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+
+/// Font size in points from a run's or paragraph's effective formatting.
+fn points(format: &crate::model::Format) -> Option<f64> {
+    format.get("size").and_then(|s| s.trim_end_matches("pt").parse().ok())
+}
+
+fn bold(format: &crate::model::Format) -> bool {
+    format.get("bold").is_some_and(|v| v == "1" || v == "true")
+}
+
+/// The CSS for a paragraph: size relative to the slide's width, weight,
+/// alignment, and indent by outline level.
+fn paragraph_style(p: &Paragraph, slide_cx: f64) -> String {
+    let first = p.runs.iter().find(|r| !r.text.is_empty());
+    let size = first.and_then(|r| points(&r.effective)).or_else(|| points(&p.effective)).unwrap_or(DEFAULT_POINTS);
+    let mut style = format!("font-size:{:.3}cqw", size * EMU_PER_POINT * 100.0 / slide_cx);
+    if first.is_some_and(|r| bold(&r.effective)) {
+        style.push_str(";font-weight:700");
+    }
+    match p.effective.get("align").map(String::as_str) {
+        Some("ctr") => style.push_str(";text-align:center"),
+        Some("r") => style.push_str(";text-align:right"),
+        Some("just" | "dist") => style.push_str(";text-align:justify"),
+        _ => {}
+    }
+    if p.level > 0 {
+        let _ = write!(style, ";padding-left:{}em", f64::from(p.level) * 1.5);
+    }
+    style
+}
+
+/// A shape's paragraphs, each its own element so a difference can sit on it.
+fn paragraphs(out: &mut String, text: &[Paragraph], on: Option<&OnShape>, statuses: &[Status], slide_cx: f64) {
+    for (i, p) in text.iter().enumerate() {
+        let here = on.and_then(|on| on.paragraphs.get(&(i + 1)));
+        let numbers: Vec<usize> = here.map(|v| v.iter().map(|(n, _)| *n).collect()).unwrap_or_default();
+        let ranges: Vec<(u32, u32)> =
+            here.map(|v| v.iter().flat_map(|(_, m)| m.iter().copied()).collect()).unwrap_or_default();
+        let content = p.text();
+        let body = if content.is_empty() { "\u{200b}".to_owned() } else { marked(&content, &ranges) };
+        let _ = write!(
+            out,
+            r#"<p class="para{}" style="{}"{}>{body}</p>"#,
+            if numbers.is_empty() { "" } else { " d" },
+            paragraph_style(p, slide_cx),
+            target(&numbers, statuses)
+        );
+    }
+}
+
+/// A table as a grid on the slide, columns and rows in proportion to their
+/// saved widths and heights.
+fn table_grid(out: &mut String, table: &Table, on: Option<&OnShape>, statuses: &[Status], slide_cx: f64) {
+    let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0).max(table.widths.len());
+    let track = |sizes: &[i64], count: usize| {
+        (0..count)
+            .map(|i| match sizes.get(i) {
+                Some(&w) if w > 0 => format!("{w}fr"),
+                _ => "1fr".to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let _ = write!(
+        out,
+        r#"<div class="grid" style="grid-template-columns:{};grid-template-rows:{}">"#,
+        track(&table.widths, columns),
+        track(&table.heights, table.rows.len())
+    );
+    let missing = crate::model::Cell { text: Vec::new(), merged: true, span: (1, 1) };
+    for (r, row) in table.rows.iter().enumerate() {
+        // A short row's missing cells are drawn only to hold a difference,
+        // so only those positions are visited beyond the stored cells.
+        let mut visit: std::collections::BTreeSet<usize> = (0..row.len()).collect();
+        if let Some(on) = on {
+            let r1 = r + 1;
+            visit.extend(on.cells.range((r1, 1)..=(r1, usize::MAX)).map(|(&(_, c1), _)| c1 - 1));
+            visit.extend(on.columns.keys().map(|c1| c1 - 1));
+            if row.is_empty() && on.rows.contains_key(&r1) {
+                visit.insert(0);
+            }
+        }
+        for c in visit.into_iter().filter(|&c| c < columns) {
+            let cell = row.get(c).unwrap_or(&missing);
+            let (r1, c1) = (r + 1, c + 1);
+            let mut numbers: Vec<usize> = Vec::new();
+            if let Some(on) = on {
+                for list in [on.cells.get(&(r1, c1)), on.rows.get(&r1), on.columns.get(&c1)].into_iter().flatten() {
+                    numbers.extend(list);
+                }
+            }
+            // A cell covered by a merge is drawn by the cell that spans it,
+            // unless a difference sits on it.
+            if cell.merged && numbers.is_empty() {
+                continue;
+            }
+            let (cs, rs) = if cell.merged { (1, 1) } else { cell.span };
+            let _ = write!(
+                out,
+                r#"<div class="cell{}" style="grid-area:{r1}/{c1}/span {rs}/span {cs}"{}>"#,
+                if numbers.is_empty() { "" } else { " d" },
+                target(&numbers, statuses)
+            );
+            paragraphs(out, &cell.text, None, statuses, slide_cx);
+            out.push_str("</div>");
+        }
+    }
+    out.push_str("</div>");
+}
+
 /// One side's slide: shapes placed by their effective geometry through
-/// their groups, outlined by the status of the change on them.
+/// their groups, with their text and tables, and the differences on them.
 fn slide_box(
     out: &mut String,
-    slide: Option<(&Slide, usize)>,
-    size: Option<Size>,
-    marks: &ShapeMarks,
+    slide: Option<&Slide>,
+    size: Size,
+    on: &OnSide,
+    statuses: &[Status],
     image: Option<&String>,
 ) {
-    let size = size.unwrap_or(Size { cx: 12_192_000, cy: 6_858_000 });
     let ratio = format!("{} / {}", size.cx.max(1), size.cy.max(1));
-    let Some((slide, _)) = slide else {
-        let _ = write!(out, r#"<div class="slide none" style="aspect-ratio:{ratio}"><span>no slide</span></div>"#);
+    let Some(slide) = slide else {
+        let _ = write!(
+            out,
+            r#"<div class="slide none{}" style="aspect-ratio:{ratio}"{}><span>슬라이드 없음</span></div>"#,
+            if on.slide.is_empty() { "" } else { " d" },
+            target(&on.slide, statuses)
+        );
         return;
     };
-    let class = match (slide.hidden, image.is_some()) {
-        (true, true) => "slide hidden imaged",
-        (true, false) => "slide hidden",
-        (false, true) => "slide imaged",
-        (false, false) => "slide",
-    };
+    let mut class = String::from("slide");
+    for (flag, name) in [(slide.hidden, " hidden"), (image.is_some(), " imaged"), (!on.slide.is_empty(), " d")] {
+        if flag {
+            class.push_str(name);
+        }
+    }
     let background = image.map_or(String::new(), |uri| format!(";background-image:url('{uri}')"));
-    let _ = write!(out, r#"<div class="{class}" style="aspect-ratio:{ratio}{background}">"#);
+    let _ =
+        write!(out, r#"<div class="{class}" style="aspect-ratio:{ratio}{background}"{}>"#, target(&on.slide, statuses));
     let (w, h) = (size.cx.max(1) as f64, size.cy.max(1) as f64);
     // Shapes with no position written or inherited are listed under the
-    // slide instead, so a change on them still shows.
+    // slide instead, so a difference on them still shows.
     let mut unplaced = String::new();
     let mut leaf = 0usize;
     for (shape, at) in placed(slide) {
-        let key = if shape.kind == ShapeKind::Group {
+        let group = shape.kind == ShapeKind::Group;
+        let key = if group {
             Mark::Group(shape.id)
         } else {
             leaf += 1;
             Mark::Leaf(leaf)
         };
-        let (status, id) = marks.get(&key).map_or(("", ""), |(s, id)| (status_word(*s), id.as_str()));
-        let target = if id.is_empty() {
-            String::new()
-        } else {
-            format!(r#" data-change="{}" tabindex="0" role="button""#, esc(id))
-        };
+        let here = on.shapes.get(&key);
+        let whole = here.map(|o| o.whole.as_slice()).unwrap_or_default();
+        let marked_class = if whole.is_empty() { "" } else { " d" };
+        let mut inner = String::new();
+        if let Some(table) = &shape.table {
+            table_grid(&mut inner, table, here, statuses, w);
+        } else if let Some(text) = &shape.text {
+            paragraphs(&mut inner, text, here, statuses, w);
+        }
         let Some(p) = at else {
-            if shape.kind != ShapeKind::Group {
+            if !group {
                 let _ = write!(
                     unplaced,
-                    r#"<span class="shape unplaced {status}" title="{}"{target}>{}</span>"#,
+                    r#"<div class="shape unplaced{marked_class}" title="{}"{}>{inner}</div>"#,
                     esc(&shape.name),
-                    esc(&shape_text(shape))
+                    target(whole, statuses)
                 );
             }
             continue;
@@ -228,254 +493,262 @@ fn slide_box(
             p.cx * 100.0 / w,
             p.cy * 100.0 / h
         );
+        if shape.table.is_none() && !group {
+            let _ = write!(style, ";padding:{:.3}cqw {:.3}cqw", INSET_Y * 100.0 / w, INSET_X * 100.0 / w);
+        }
         if p.degrees != 0.0 {
             let _ = write!(style, ";transform:rotate({:.2}deg)", p.degrees);
         }
-        let group = shape.kind == ShapeKind::Group;
-        let text = if image.is_some() || group { String::new() } else { esc(&shape_text(shape)) };
         let _ = write!(
             out,
-            r#"<div class="shape {status} k-{:?}{}" style="{style}" title="{}"{target}>{text}</div>"#,
-            shape.kind,
+            r#"<div class="shape k-{}{}{marked_class}" style="{style}" title="{}"{}>{inner}</div>"#,
+            format!("{:?}", shape.kind).to_lowercase(),
             if group { " group" } else { "" },
-            esc(&shape.name)
+            esc(&shape.name),
+            target(whole, statuses)
         );
     }
     out.push_str("</div>");
     if !unplaced.is_empty() {
-        let _ =
-            write!(out, r#"<div class="unplaced-list" title="shapes with no position of their own">{unplaced}</div>"#);
+        let _ = write!(out, r#"<div class="unplaced-list" title="자체 위치가 없는 도형">{unplaced}</div>"#);
     }
 }
 
-/// Which drawn shape a change sits on: a leaf by its position (1-based, as
-/// the comparison numbers them), a group by its id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Mark {
-    Leaf(usize),
-    Group(Option<u32>),
-}
-
-/// Drawn shapes with the status and id of the first change on them.
-type ShapeMarks = HashMap<Mark, (Status, String)>;
-
-/// The shape positions each side's changes sit on, with the first change's
-/// status and id.
-fn shape_marks(pair: &SlidePair) -> (ShapeMarks, ShapeMarks) {
-    let (mut a, mut b) = (HashMap::new(), HashMap::new());
-    for c in &pair.changes {
-        for (side, map) in [(&c.base, &mut a), (&c.other, &mut b)] {
-            // Group changes carry position 0 and the group's id.
-            if let Some(shape) = side.as_ref().and_then(|s| s.shape.as_ref()) {
-                let key = if shape.position == 0 { Mark::Group(shape.id) } else { Mark::Leaf(shape.position) };
-                map.entry(key).or_insert((c.status, c.id.clone()));
-            }
-        }
-    }
-    (a, b)
-}
-
-fn side_text(side: Option<&crate::diff::Side>, marks: Option<&[(u32, u32)]>) -> String {
-    let Some(side) = side else { return "<span class=\"absent\">—</span>".to_owned() };
-    let mut out = String::new();
+/// Where a side of a change is, in words: the shape and the paragraph,
+/// cell, row, or column.
+fn location(side: &Side) -> String {
     let mut at = Vec::new();
     if let Some(shape) = &side.shape {
-        at.push(esc(&shape.name));
+        at.push(shape.name.clone());
     }
     if let Some(p) = side.paragraph {
-        at.push(format!("paragraph {p}"));
+        at.push(format!("{p}번째 문단"));
     }
     match (side.row, side.column) {
-        (Some(r), Some(c)) => at.push(format!("cell {r},{c}")),
-        (Some(r), None) => at.push(format!("row {r}")),
-        (None, Some(c)) => at.push(format!("column {c}")),
+        (Some(r), Some(c)) => at.push(format!("{r}행 {c}열")),
+        (Some(r), None) => at.push(format!("{r}행")),
+        (None, Some(c)) => at.push(format!("{c}열")),
         (None, None) => {}
     }
-    let _ = write!(
-        out,
-        r#"<div class="at">slide {}{}</div>"#,
-        side.slide,
-        at.iter().fold(String::new(), |mut s, a| {
-            let _ = write!(s, " · {a}");
-            s
-        })
-    );
-    if let Some(text) = &side.text {
-        let body = match marks {
-            Some(m) if !m.is_empty() => marked(text, m),
-            _ => esc(text),
-        };
-        let _ = write!(out, r#"<div class="text">{body}</div>"#);
-    }
-    out
+    at.join(" · ")
 }
 
-fn properties(out: &mut String, props: &[crate::diff::Property]) {
-    if props.is_empty() {
+/// A property value as text.
+fn shown(v: &Value) -> String {
+    match v {
+        Value::Null => "—".to_owned(),
+        Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// The page's data for one difference: what the tooltip and the off-slide
+/// list show.
+fn difference_data(d: &Difference<'_>) -> Value {
+    let props = |p: &[crate::diff::Property]| -> Vec<Value> {
+        p.iter().map(|p| json!([p.name, shown(&p.base), shown(&p.other)])).collect()
+    };
+    match d.source {
+        Source::Slide(c) => {
+            let side =
+                |s: &Option<Side>| s.as_ref().map(|s| json!({"slide": s.slide, "at": location(s), "text": s.text}));
+            json!({
+                "id": c.id,
+                "pair": d.pair.map(|p| p.id.as_str()),
+                "kind": kind_label(c.kind),
+                "status": status_class(c.status),
+                "label": status_label(c.status),
+                "base": side(&c.base),
+                "other": side(&c.other),
+                "props": props(&c.properties),
+            })
+        }
+        Source::Deck(o) => {
+            let name = |v: &Option<Value>| v.as_ref().map(|v| json!({"text": shown(v)}));
+            json!({
+                "id": o.id,
+                "pair": "objects",
+                "kind": kind_label(o.kind),
+                "status": status_class(o.status),
+                "label": status_label(o.status),
+                "base": name(&o.base),
+                "other": name(&o.other),
+                "props": props(&o.properties),
+            })
+        }
+    }
+}
+
+/// Differences that have no place on the slide (notes, comments, and
+/// shapes the drawing cannot find), as a short list under the slide.
+fn off_slide(out: &mut String, numbers: &[usize], all: &[Difference<'_>], statuses: &[Status], base: bool) {
+    if numbers.is_empty() {
         return;
     }
-    out.push_str("<table class=\"props\"><tr><th>property</th><th>base</th><th>other</th></tr>");
-    for p in props {
-        let show = |v: &serde_json::Value| match v {
-            serde_json::Value::Null => "—".to_owned(),
-            serde_json::Value::String(s) => esc(s),
-            v => esc(&v.to_string()),
-        };
-        let _ = write!(out, "<tr><td>{}</td><td>{}</td><td>{}</td></tr>", esc(p.name), show(&p.base), show(&p.other));
+    out.push_str(r#"<ul class="off">"#);
+    for &n in numbers {
+        let Source::Slide(c) = all[n].source else { continue };
+        let side = if base { c.base.as_ref() } else { c.other.as_ref() };
+        let text = side.and_then(|s| s.text.as_deref()).unwrap_or_default();
+        let _ =
+            write!(out, r#"<li class="d"{}><b>{}</b> {}</li>"#, target(&[n], statuses), kind_label(c.kind), esc(text));
     }
-    out.push_str("</table>");
+    out.push_str("</ul>");
 }
 
-fn change_row(out: &mut String, c: &Change) {
-    let marks: Option<&Marks> = c.marks.as_ref();
-    let _ = write!(
-        out,
-        r#"<div class="change {}" id="{}"><div class="head"><span class="kind">{}</span><span class="status">{}</span></div><div class="sides"><div>{}</div><div>{}</div></div>"#,
-        status_word(c.status),
-        esc(&c.id),
-        c.kind.as_str(),
-        status_word(c.status),
-        side_text(c.base.as_ref(), marks.map(|m| m.base.as_slice())),
-        side_text(c.other.as_ref(), marks.map(|m| m.other.as_slice())),
-    );
-    properties(out, &c.properties);
-    out.push_str("</div>");
-}
-
-fn object_row(out: &mut String, o: &ObjectChange) {
-    let name = |v: &Option<serde_json::Value>| {
-        v.as_ref().map_or("—".to_owned(), |v| esc(v.as_str().unwrap_or(&v.to_string())))
-    };
-    let _ = write!(
-        out,
-        r#"<div class="change {}" id="{}"><div class="head"><span class="kind">{}</span><span class="status">{}</span></div><div class="sides"><div>{}</div><div>{}</div></div>"#,
-        status_word(o.status),
-        esc(&o.id),
-        o.kind.as_str(),
-        status_word(o.status),
-        name(&o.base),
-        name(&o.other),
-    );
-    properties(out, &o.properties);
-    out.push_str("</div>");
+fn slide_label(r: Option<&crate::diff::SlideRef>) -> String {
+    r.map_or_else(|| "–".to_owned(), |r| r.index.to_string())
 }
 
 fn pair_title(pair: &SlidePair) -> String {
-    let at = |r: &Option<crate::diff::SlideRef>| r.as_ref().map_or("–".to_owned(), |r| r.index.to_string());
-    let title = pair.other.as_ref().or(pair.base.as_ref()).and_then(|r| r.title.clone()).unwrap_or_default();
-    format!("{} → {} {}", at(&pair.base), at(&pair.other), title)
+    pair.other.as_ref().or(pair.base.as_ref()).and_then(|r| r.title.clone()).unwrap_or_default()
 }
 
-const STYLE: &str = r"
-:root{--bg:#fff;--fg:#1d2330;--muted:#5d6676;--line:#d7dce4;--panel:#f5f7fa;--changed:#c77700;--added:#1d7f3a;--removed:#c0262d;--moved:#5b4ccf;--mark:#ffe08a}
-@media (prefers-color-scheme:dark){:root{--bg:#14171c;--fg:#e3e7ee;--muted:#98a2b3;--line:#323a46;--panel:#1c2027;--mark:#7a5d00}}
-*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
-header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px}
-h1{font-size:16px;margin:0 0 6px}.chips span{display:inline-block;margin:0 6px 4px 0;padding:1px 8px;border:1px solid var(--line);border-radius:10px;color:var(--muted)}
-.warn{color:var(--changed);font-size:13px;margin:4px 0 0}.tools{margin-top:6px}.tools button,.tools label{margin-right:10px;font:inherit}
-main{display:flex}nav{width:240px;flex:none;border-right:1px solid var(--line);padding:8px;position:sticky;top:var(--head,96px);max-height:calc(100vh - var(--head,96px));overflow:auto}
-nav a{display:block;padding:2px 6px;color:var(--fg);text-decoration:none;border-left:3px solid transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-nav a.changed{border-color:var(--changed)}nav a.added{border-color:var(--added)}nav a.removed{border-color:var(--removed)}nav a.moved{border-color:var(--moved)}nav a .n{color:var(--muted)}
-#pairs{flex:1;min-width:0;padding:12px 16px}section.pair{margin-bottom:28px}section.pair h2{font-size:14px;margin:0 0 6px}
-.panes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.panes>div{min-width:0}.pane-label{color:var(--muted);font-size:12px;margin-bottom:2px}
-.slide{position:relative;border:1px solid var(--line);background:#fff no-repeat center/100% 100%;overflow:hidden;width:100%}
-.slide.hidden{opacity:.55}.slide.none{display:flex;align-items:center;justify-content:center;background:repeating-linear-gradient(45deg,var(--panel),var(--panel) 8px,var(--bg) 8px,var(--bg) 16px)}
-.slide.none span{color:var(--muted)}
-.shape{position:absolute;border:1px dashed #b8c0cc;color:#333;font-size:clamp(6px,1.1vw,12px);line-height:1.2;overflow:hidden;padding:2px;white-space:pre-wrap;cursor:default}
-.imaged .shape:not(.changed):not(.added):not(.removed):not(.moved){border-color:transparent}
-.shape.changed{border:2px solid var(--changed);background:rgba(199,119,0,.08);cursor:pointer}.shape.added{border:2px solid var(--added);background:rgba(29,127,58,.08);cursor:pointer}
-.shape.removed{border:2px solid var(--removed);background:rgba(192,38,45,.08);cursor:pointer}.shape.moved{border:2px solid var(--moved);cursor:pointer}
-.unplaced-list{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.shape.unplaced{position:static;display:inline-block;max-width:100%;font-size:12px;color:var(--fg);border-color:var(--line)}
-.shape.group{border:1px dotted transparent;background:none;pointer-events:none}.shape.group.changed,.shape.group.moved{pointer-events:auto}
-section.pair,.change{scroll-margin-top:var(--head,140px)}body.only-changes nav a.same{display:none}
-.changes{margin-top:8px}.change{border:1px solid var(--line);border-left:4px solid var(--line);padding:6px 8px;margin:6px 0;background:var(--panel)}
-.change.changed{border-left-color:var(--changed)}.change.added{border-left-color:var(--added)}.change.removed{border-left-color:var(--removed)}.change.moved{border-left-color:var(--moved)}
-.change.current{outline:2px solid var(--fg)}.head .kind{font-weight:600;margin-right:8px}.head .status{color:var(--muted)}
-.sides{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.at{color:var(--muted);font-size:12px}.text{white-space:pre-wrap;overflow-wrap:anywhere}
-mark{background:var(--mark);color:inherit}.absent{color:var(--muted)}table.props{border-collapse:collapse;margin-top:4px;font-size:12px;width:100%}
-table.props td,table.props th{border:1px solid var(--line);padding:2px 6px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
-body.only-changes section.pair.same{display:none}
-nav details.run>summary{padding:2px 6px;color:var(--muted);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}nav details.run a{padding-left:18px}body.only-changes nav details.run{display:none}
-section.pair.same{margin-bottom:6px}section.pair.same>details>summary{cursor:pointer;color:var(--muted)}section.pair.same>details>summary h2{display:inline;font-weight:normal}section.pair.same>details[open]{margin-bottom:22px}
-@media (max-width:760px){main{display:block}nav{position:static;width:auto;max-height:none;border-right:0;border-bottom:1px solid var(--line)}.panes,.sides{grid-template-columns:minmax(0,1fr)}#pairs{padding:12px}header{padding:10px 12px}}
-";
+const STYLE: &str = include_str!("html/report.css");
+const SCRIPT: &str = include_str!("html/report.js");
 
-const SCRIPT: &str = r"
-(function(){
-var changes=[].slice.call(document.querySelectorAll('.change')),at=-1;
-function head(){document.documentElement.style.setProperty('--head',document.querySelector('header').offsetHeight+'px');}
-head();window.addEventListener('resize',head);
-function go(d){var shown=changes.filter(function(c){return c.offsetParent!==null});if(!shown.length)return;
-var cur=shown.indexOf(changes[at]);at=cur<0?(d>0?0:shown.length-1):(cur+d+shown.length)%shown.length;at=changes.indexOf(shown[at]);changes.forEach(function(c){c.classList.remove('current')});
-var c=changes[at];c.classList.add('current');c.scrollIntoView({block:'center'});}
-document.getElementById('next').onclick=function(){go(1)};document.getElementById('prev').onclick=function(){go(-1)};
-document.getElementById('only').onchange=function(e){document.body.classList.toggle('only-changes',e.target.checked)};
-var folds=[].slice.call(document.querySelectorAll('section.pair.same>details,nav details.run'));
-function reveal(id){var s=document.getElementById(id),d=s&&s.querySelector(':scope>details');if(d)d.open=true;
-[].forEach.call(document.querySelectorAll('nav details.run a'),function(a){if(a.getAttribute('href')==='#'+id)a.parentNode.open=true;});}
-function fromHash(){if(location.hash)reveal(decodeURIComponent(location.hash.slice(1)));}
-fromHash();window.addEventListener('hashchange',fromHash);
-document.querySelectorAll('nav a').forEach(function(a){a.addEventListener('click',function(){reveal(a.getAttribute('href').slice(1))})});
-document.getElementById('expand').onchange=function(e){folds.forEach(function(d){d.open=e.target.checked})};
-document.addEventListener('keydown',function(e){if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey)return;
-if(e.key==='n'||e.key==='j')go(1);if(e.key==='p'||e.key==='k')go(-1);});
-document.querySelectorAll('.shape[data-change]').forEach(function(s){
-s.onkeydown=function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();s.onclick();}};
-s.onclick=function(){
-var c=document.getElementById(s.getAttribute('data-change'));if(c){changes.forEach(function(x){x.classList.remove('current')});
-c.classList.add('current');at=changes.indexOf(c);c.scrollIntoView({block:'center'});}}});
-})();
-";
+/// JSON for an inline `<script>`: with `<`, `>`, and `&` escaped, no text
+/// can end the element early or put the parser in its `<!--` state.
+fn inline_json(value: &Value) -> String {
+    value.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026")
+}
 
 /// The report as one HTML document.
 pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation, report: &Report<'_>) -> String {
+    let (all, sides) = differences(comparison);
+    let statuses: Vec<Status> = all
+        .iter()
+        .map(|d| match d.source {
+            Source::Slide(c) => c.status,
+            Source::Deck(o) => o.status,
+        })
+        .collect();
     let mut out = String::new();
     let title = format!("{} → {}", comparison.base.file, comparison.other.file);
     let _ = write!(
         out,
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{}</title><style>{STYLE}</style></head><body>"#,
+        r#"<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{}</title><style>{STYLE}</style></head><body>"#,
         esc(&title)
     );
+    header(&mut out, comparison, report, all.len());
+    out.push_str("<main>");
+    slide_list(&mut out, comparison);
+    out.push_str(r#"<div id="pairs">"#);
+    for (pair, (on_a, on_b)) in comparison.slides.iter().zip(&sides) {
+        // An unchanged slide starts collapsed to its heading, so the changed
+        // slides are not lost among full-size copies of identical ones.
+        let collapsed = pair.status == Status::Same;
+        let _ = write!(
+            out,
+            r#"<section class="pair {}" id="{}">{}<h2><span class="no">{} → {}</span> {} <span class="status">{}</span></h2>{}<div class="panes">"#,
+            status_class(pair.status),
+            esc(&pair.id),
+            if collapsed { "<details><summary>" } else { "" },
+            slide_label(pair.base.as_ref()),
+            slide_label(pair.other.as_ref()),
+            esc(&pair_title(pair)),
+            status_label(pair.status),
+            if collapsed { "</summary>" } else { "" }
+        );
+        for (is_base, label, deck, r, on, images) in [
+            (true, &comparison.base.file, base, &pair.base, on_a, report.images.map(|i| &i.base)),
+            (false, &comparison.other.file, other, &pair.other, on_b, report.images.map(|i| &i.other)),
+        ] {
+            let slide = r.as_ref().and_then(|r| deck.slides.get(r.index.wrapping_sub(1)).map(|s| (s, r.index)));
+            let image = slide.and_then(|(_, n)| images.and_then(|m| m.get(&n)));
+            let _ = write!(
+                out,
+                r#"<div class="pane {}"><div class="pane-label"><span class="file">{}</span>{}</div>"#,
+                if is_base { "base" } else { "other" },
+                esc(label),
+                slide.map_or(String::new(), |(_, n)| format!(" <span class=\"no\">슬라이드 {n}</span>"))
+            );
+            slide_box(&mut out, slide.map(|(s, _)| s), deck.slide_size.unwrap_or(DEFAULT_SIZE), on, &statuses, image);
+            off_slide(&mut out, &on.off, &all, &statuses, is_base);
+            out.push_str("</div>");
+        }
+        out.push_str(if collapsed { "</div></details></section>" } else { "</div></section>" });
+    }
+    if !comparison.objects.is_empty() {
+        out.push_str(r#"<section class="pair changed" id="objects"><h2>프레젠테이션 전체 <span class="status">구역, 레이아웃, 마스터, 테마</span></h2><ul class="off deck">"#);
+        let first = all.len() - comparison.objects.len();
+        for (i, o) in comparison.objects.iter().enumerate() {
+            let name = o.other.as_ref().or(o.base.as_ref()).map(shown).unwrap_or_default();
+            let _ = write!(
+                out,
+                r#"<li class="d"{}><b>{}</b> {} <span class="status">{}</span></li>"#,
+                target(&[first + i], &statuses),
+                kind_label(o.kind),
+                esc(&name),
+                status_label(o.status)
+            );
+        }
+        out.push_str("</ul></section>");
+    }
+    let data: Vec<Value> = all.iter().map(difference_data).collect();
+    let _ = writeln!(
+        out,
+        r#"</div></main><div id="tip" role="tooltip" hidden></div><div id="desc" hidden></div><script type="application/json" id="diffs">{}</script><script>{SCRIPT}</script></body></html>"#,
+        inline_json(&Value::Array(data))
+    );
+    out
+}
+
+fn header(out: &mut String, comparison: &Comparison, report: &Report<'_>, total: usize) {
     let summary = crate::diff::summarize(comparison);
-    let _ = write!(out, "<header><h1>{}</h1><div class=\"chips\">", esc(&title));
-    for (n, what) in [
-        (summary.slides_changed, "slides changed"),
-        (summary.slides_only_other, "added"),
-        (summary.slides_only_base, "removed"),
-        (summary.slides_moved, "moved"),
+    let _ = write!(
+        out,
+        r#"<header><div class="files"><span class="file base">{}</span><span class="arrow">→</span><span class="file other">{}</span></div><div class="counts">"#,
+        esc(&comparison.base.file),
+        esc(&comparison.other.file)
+    );
+    for (n, what, class) in [
+        (summary.slides_changed, "변경", "changed"),
+        (summary.slides_only_other, "추가", "added"),
+        (summary.slides_only_base, "삭제", "removed"),
+        (summary.slides_moved, "이동", "moved"),
     ] {
-        let _ = write!(out, "<span>{n} {what}</span>");
+        if n > 0 {
+            let _ = write!(out, r#"<span class="count {class}"><b>{n}</b> 슬라이드 {what}</span>"#);
+        }
     }
-    for (kind, n) in summary.changes.iter().filter(|(_, n)| **n > 0) {
-        let _ = write!(out, "<span>{kind} {n}</span>");
-    }
-    out.push_str("</div>");
+    out.push_str(r#"</div><div class="ride"><button type="button" id="prev" title="이전 차이 (P)">이전</button><output id="pos" aria-live="polite">"#);
+    let _ = write!(out, "{}", if total == 0 { "차이 없음".to_owned() } else { format!("– / {total}") });
+    out.push_str(r#"</output><button type="button" id="next" title="다음 차이 (N)">다음</button></div><div class="toggles"><label><input type="checkbox" id="only"> 변경된 슬라이드만</label><label><input type="checkbox" id="expand"> 같은 슬라이드 펼치기</label></div>"#);
     for (code, message) in report.warnings {
-        let _ = write!(out, r#"<div class="warn">{}: {}</div>"#, esc(code), esc(message));
+        let _ = write!(out, r#"<p class="warn"><b>{}</b> {}</p>"#, esc(code), esc(message));
     }
-    out.push_str(r#"<div class="tools"><button id="prev">◀ previous (P)</button><button id="next">next (N) ▶</button><label><input type="checkbox" id="only"> changes only</label><label><input type="checkbox" id="expand"> expand unchanged</label></div></header><main><nav>"#);
-    // A run of two or more unchanged slides folds into one entry, as the
-    // slides themselves do, so the list leads with what changed.
+    out.push_str("</header>");
+}
+
+/// The slide list: a run of two or more unchanged slides folds into one
+/// entry, as the slides themselves do, so the list leads with what changed.
+fn slide_list(out: &mut String, comparison: &Comparison) {
+    out.push_str(r#"<nav aria-label="슬라이드">"#);
     for run in comparison.slides.chunk_by(|a, b| a.status == Status::Same && b.status == Status::Same) {
         let folded = run.len() > 1 && run[0].status == Status::Same;
         if folded {
-            let at = |p: &SlidePair| pair_title(p).split(' ').take(3).collect::<Vec<_>>().join(" ");
             let _ = write!(
                 out,
-                r#"<details class="run"><summary>{} unchanged <span class="n">{} … {}</span></summary>"#,
+                r#"<details class="run"><summary><span class="t">같은 슬라이드 {}장</span><span class="n">{}–{}</span></summary>"#,
                 run.len(),
-                esc(&at(&run[0])),
-                esc(&at(&run[run.len() - 1]))
+                slide_label(run[0].other.as_ref().or(run[0].base.as_ref())),
+                slide_label(run[run.len() - 1].other.as_ref().or(run[run.len() - 1].base.as_ref()))
             );
         }
         for pair in run {
             let _ = write!(
                 out,
-                r##"<a href="#{}" class="{}">{} <span class="n">{}</span></a>"##,
+                r##"<a href="#{}" class="{}"><span class="no">{}</span><span class="t">{}</span>{}</a>"##,
                 esc(&pair.id),
-                status_word(pair.status),
+                status_class(pair.status),
+                slide_label(pair.other.as_ref().or(pair.base.as_ref())),
                 esc(&pair_title(pair)),
-                if pair.changes.is_empty() { String::new() } else { format!("({})", pair.changes.len()) }
+                if pair.changes.is_empty() {
+                    String::new()
+                } else {
+                    format!("<span class=\"n\">{}</span>", pair.changes.len())
+                }
             );
         }
         if folded {
@@ -485,56 +758,11 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     if !comparison.objects.is_empty() {
         let _ = write!(
             out,
-            r##"<a href="#objects" class="changed">deck <span class="n">({})</span></a>"##,
+            r##"<a href="#objects" class="changed"><span class="no">전체</span><span class="t">프레젠테이션</span><span class="n">{}</span></a>"##,
             comparison.objects.len()
         );
     }
-    out.push_str(r#"</nav><div id="pairs">"#);
-    for pair in &comparison.slides {
-        let (ma, mb) = shape_marks(pair);
-        // An unchanged slide starts collapsed to its heading, so the changed
-        // slides are not lost among full-size copies of identical ones.
-        let collapsed = pair.status == Status::Same;
-        let _ = write!(
-            out,
-            r#"<section class="pair {}" id="{}">{}<h2>{} · {}</h2>{}<div class="panes">"#,
-            status_word(pair.status),
-            esc(&pair.id),
-            if collapsed { "<details><summary>" } else { "" },
-            esc(&pair_title(pair)),
-            status_word(pair.status),
-            if collapsed { "</summary>" } else { "" }
-        );
-        for (label, deck, r, marks, images) in [
-            (&comparison.base.file, base, &pair.base, &ma, report.images.map(|i| &i.base)),
-            (&comparison.other.file, other, &pair.other, &mb, report.images.map(|i| &i.other)),
-        ] {
-            let slide = r.as_ref().and_then(|r| deck.slides.get(r.index.wrapping_sub(1)).map(|s| (s, r.index)));
-            let image = slide.and_then(|(_, n)| images.and_then(|m| m.get(&n)));
-            let _ = write!(
-                out,
-                r#"<div><div class="pane-label">{}{}</div>"#,
-                esc(label),
-                slide.map_or(String::new(), |(_, n)| format!(" · slide {n}"))
-            );
-            slide_box(&mut out, slide, deck.slide_size, marks, image);
-            out.push_str("</div>");
-        }
-        out.push_str("</div><div class=\"changes\">");
-        for c in &pair.changes {
-            change_row(&mut out, c);
-        }
-        out.push_str(if collapsed { "</div></details></section>" } else { "</div></section>" });
-    }
-    if !comparison.objects.is_empty() {
-        out.push_str(r#"<section class="pair changed" id="objects"><h2>Deck · sections, layouts, masters, themes</h2><div class="changes">"#);
-        for o in &comparison.objects {
-            object_row(&mut out, o);
-        }
-        out.push_str("</div></section>");
-    }
-    let _ = writeln!(out, "</div></main><script>{SCRIPT}</script></body></html>");
-    out
+    out.push_str("</nav>");
 }
 
 /// Standard base64, for embedding slide images as `data:` URIs.
@@ -569,16 +797,25 @@ mod tests {
     /// overflow without creating a scroll container.
     #[test]
     fn page_overflow_keeps_header_and_nav_sticky() {
-        let rule = super::STYLE.split('}').find(|r| r.trim_start().starts_with("html,body{")).expect("html,body rule");
+        let style: String = super::STYLE.split_whitespace().collect();
+        let rule = style.split('}').find(|r| r.starts_with("html,body{")).expect("html,body rule");
         assert!(rule.contains("overflow-x:clip"), "{rule}");
         assert!(!["hidden", "auto", "scroll"].iter().any(|v| rule.contains(&format!("overflow-x:{v}"))), "{rule}");
-        assert!(super::STYLE.contains("header{position:sticky"));
-        assert!(super::STYLE.contains("position:sticky;top:var(--head"));
+        assert!(style.contains("header{position:sticky"));
+        assert!(style.contains("nav{position:sticky"));
     }
 
     #[test]
     fn marks_wrap_utf16_ranges() {
         assert_eq!(super::marked("a 한글 b", &[(2, 4)]), "a <mark>한글</mark> b");
         assert_eq!(super::marked("<x>", &[]), "&lt;x&gt;");
+    }
+
+    #[test]
+    fn inline_json_cannot_close_its_script() {
+        let value = serde_json::json!(["</script><b>", "<!--<script>", "a & b"]);
+        let text = super::inline_json(&value);
+        assert!(!text.contains('<') && !text.contains('>'), "{text}");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), value);
     }
 }
