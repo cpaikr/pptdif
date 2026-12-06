@@ -24,6 +24,9 @@ count as verified:
 - `.pptm`, template, and show content types, and the `vbaProject`
   relationship;
 - `custShowLst` for custom shows;
+- merged table cells' `gridSpan` and `rowSpan`, which the report uses to
+  draw a merged cell across its neighbours (the fixture's table has no
+  merges);
 - a placeholder with no `xfrm` taking its geometry from the layout, then
   the master;
 - which autofit values PowerPoint writes (`fontScale`, `lnSpcReduction`)

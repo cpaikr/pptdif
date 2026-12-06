@@ -44,8 +44,9 @@ the CLI. See [PLAN.md](PLAN.md).
   what it now inherits as well. Table styles, a paragraph's own `a:defRPr`,
   and fills and lines a shape inherits are not read (see [TODO.md](TODO.md)).
   `--format html -o FILE` writes a self-contained report: each slide pair
-  side by side with changed shapes outlined, the changes listed under it
-  with changed words marked, and next and previous navigation. Slides are
+  side by side with every difference drawn on both slides (shapes, changed
+  words, table cells), `n` and `p` to step through them, and the old and
+  new values on hover. Slides are
   drawn schematically; `--images` has PowerPoint (Windows) render the
   changed slides instead, which takes about a minute. The report never
   replaces a compared deck, and replaces another file only with `--force`.

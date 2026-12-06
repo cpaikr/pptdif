@@ -1,0 +1,529 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T14:46:48+00:00",
+  "title": "Design System: pptdif report",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Ground",
+        "tonalRamp": [
+          "oklch(15% 0.003 130)",
+          "oklch(25% 0.006 130)",
+          "oklch(35% 0.007 130)",
+          "oklch(45% 0.008 130)",
+          "oklch(55% 0.008 130)",
+          "oklch(70% 0.006 130)",
+          "oklch(85% 0.004 130)",
+          "oklch(95% 0.001 130)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "tonalRamp": [
+          "oklch(15% 0.002 120)",
+          "oklch(25% 0.004 120)",
+          "oklch(35% 0.005 120)",
+          "oklch(45% 0.006 120)",
+          "oklch(55% 0.006 120)",
+          "oklch(70% 0.005 120)",
+          "oklch(85% 0.003 120)",
+          "oklch(95% 0.001 120)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": [
+          "oklch(15% 0.012 255)",
+          "oklch(25% 0.021 255)",
+          "oklch(35% 0.027 255)",
+          "oklch(45% 0.030 255)",
+          "oklch(55% 0.030 255)",
+          "oklch(70% 0.024 255)",
+          "oklch(85% 0.013 255)",
+          "oklch(95% 0.004 255)"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Ink Soft",
+        "tonalRamp": [
+          "oklch(15% 0.012 255)",
+          "oklch(25% 0.021 255)",
+          "oklch(35% 0.027 255)",
+          "oklch(45% 0.030 255)",
+          "oklch(55% 0.030 255)",
+          "oklch(70% 0.024 255)",
+          "oklch(85% 0.013 255)",
+          "oklch(95% 0.004 255)"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "tonalRamp": [
+          "oklch(15% 0.005 130)",
+          "oklch(25% 0.008 130)",
+          "oklch(35% 0.011 130)",
+          "oklch(45% 0.012 130)",
+          "oklch(55% 0.012 130)",
+          "oklch(70% 0.010 130)",
+          "oklch(85% 0.005 130)",
+          "oklch(95% 0.002 130)"
+        ]
+      },
+      "sign": {
+        "role": "primary",
+        "displayName": "Sign Navy",
+        "tonalRamp": [
+          "oklch(15% 0.014 255)",
+          "oklch(25% 0.025 255)",
+          "oklch(35% 0.032 255)",
+          "oklch(45% 0.035 255)",
+          "oklch(55% 0.035 255)",
+          "oklch(70% 0.028 255)",
+          "oklch(85% 0.016 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "sign-ink": {
+        "role": "neutral",
+        "displayName": "Sign Ink",
+        "tonalRamp": [
+          "oklch(15% 0.002 120)",
+          "oklch(25% 0.004 120)",
+          "oklch(35% 0.005 120)",
+          "oklch(45% 0.006 120)",
+          "oklch(55% 0.006 120)",
+          "oklch(70% 0.005 120)",
+          "oklch(85% 0.003 120)",
+          "oklch(95% 0.001 120)"
+        ]
+      },
+      "sign-soft": {
+        "role": "neutral",
+        "displayName": "Sign Soft",
+        "tonalRamp": [
+          "oklch(15% 0.010 250)",
+          "oklch(25% 0.017 250)",
+          "oklch(35% 0.023 250)",
+          "oklch(45% 0.025 250)",
+          "oklch(55% 0.025 250)",
+          "oklch(70% 0.020 250)",
+          "oklch(85% 0.011 250)",
+          "oklch(95% 0.004 250)"
+        ]
+      },
+      "sign-raised": {
+        "role": "primary",
+        "displayName": "Sign Raised",
+        "tonalRamp": [
+          "oklch(15% 0.014 255)",
+          "oklch(25% 0.025 255)",
+          "oklch(35% 0.032 255)",
+          "oklch(45% 0.035 255)",
+          "oklch(55% 0.035 255)",
+          "oklch(70% 0.028 255)",
+          "oklch(85% 0.016 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "sign-raised-hover": {
+        "role": "primary",
+        "displayName": "Sign Raised Hover",
+        "tonalRamp": [
+          "oklch(15% 0.016 255)",
+          "oklch(25% 0.028 255)",
+          "oklch(35% 0.036 255)",
+          "oklch(45% 0.040 255)",
+          "oklch(55% 0.040 255)",
+          "oklch(70% 0.032 255)",
+          "oklch(85% 0.018 255)",
+          "oklch(95% 0.006 255)"
+        ]
+      },
+      "sign-raised-active": {
+        "role": "primary",
+        "displayName": "Sign Raised Active",
+        "tonalRamp": [
+          "oklch(15% 0.014 255)",
+          "oklch(25% 0.025 255)",
+          "oklch(35% 0.032 255)",
+          "oklch(45% 0.035 255)",
+          "oklch(55% 0.035 255)",
+          "oklch(70% 0.028 255)",
+          "oklch(85% 0.016 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "sign-edge": {
+        "role": "primary",
+        "displayName": "Sign Edge",
+        "tonalRamp": [
+          "oklch(15% 0.016 258)",
+          "oklch(25% 0.028 258)",
+          "oklch(35% 0.036 258)",
+          "oklch(45% 0.040 258)",
+          "oklch(55% 0.040 258)",
+          "oklch(70% 0.032 258)",
+          "oklch(85% 0.018 258)",
+          "oklch(95% 0.006 258)"
+        ]
+      },
+      "sign-warn": {
+        "role": "neutral",
+        "displayName": "Sign Warn",
+        "tonalRamp": [
+          "oklch(15% 0.032 60)",
+          "oklch(25% 0.056 60)",
+          "oklch(35% 0.072 60)",
+          "oklch(45% 0.080 60)",
+          "oklch(55% 0.080 60)",
+          "oklch(70% 0.064 60)",
+          "oklch(85% 0.036 60)",
+          "oklch(95% 0.012 60)"
+        ]
+      },
+      "track": {
+        "role": "neutral",
+        "displayName": "Track",
+        "tonalRamp": [
+          "oklch(15% 0.006 250)",
+          "oklch(25% 0.010 250)",
+          "oklch(35% 0.013 250)",
+          "oklch(45% 0.015 250)",
+          "oklch(55% 0.015 250)",
+          "oklch(70% 0.012 250)",
+          "oklch(85% 0.007 250)",
+          "oklch(95% 0.002 250)"
+        ]
+      },
+      "mark": {
+        "role": "neutral",
+        "displayName": "Marker",
+        "tonalRamp": [
+          "oklch(15% 0.048 85)",
+          "oklch(25% 0.084 85)",
+          "oklch(35% 0.108 85)",
+          "oklch(45% 0.120 85)",
+          "oklch(55% 0.120 85)",
+          "oklch(70% 0.096 85)",
+          "oklch(85% 0.054 85)",
+          "oklch(95% 0.018 85)"
+        ]
+      },
+      "line-changed": {
+        "role": "status",
+        "displayName": "Changed Orange",
+        "tonalRamp": [
+          "oklch(15% 0.068 50)",
+          "oklch(25% 0.119 50)",
+          "oklch(35% 0.153 50)",
+          "oklch(45% 0.170 50)",
+          "oklch(55% 0.170 50)",
+          "oklch(70% 0.136 50)",
+          "oklch(85% 0.077 50)",
+          "oklch(95% 0.026 50)"
+        ]
+      },
+      "line-added": {
+        "role": "status",
+        "displayName": "Added Green",
+        "tonalRamp": [
+          "oklch(15% 0.068 150)",
+          "oklch(25% 0.119 150)",
+          "oklch(35% 0.153 150)",
+          "oklch(45% 0.170 150)",
+          "oklch(55% 0.170 150)",
+          "oklch(70% 0.136 150)",
+          "oklch(85% 0.077 150)",
+          "oklch(95% 0.026 150)"
+        ]
+      },
+      "line-removed": {
+        "role": "status",
+        "displayName": "Removed Red",
+        "tonalRamp": [
+          "oklch(15% 0.076 27)",
+          "oklch(25% 0.133 27)",
+          "oklch(35% 0.171 27)",
+          "oklch(45% 0.190 27)",
+          "oklch(55% 0.190 27)",
+          "oklch(70% 0.152 27)",
+          "oklch(85% 0.086 27)",
+          "oklch(95% 0.028 27)"
+        ]
+      },
+      "line-moved": {
+        "role": "status",
+        "displayName": "Moved Blue",
+        "tonalRamp": [
+          "oklch(15% 0.068 262)",
+          "oklch(25% 0.119 262)",
+          "oklch(35% 0.153 262)",
+          "oklch(45% 0.170 262)",
+          "oklch(55% 0.170 262)",
+          "oklch(70% 0.136 262)",
+          "oklch(85% 0.077 262)",
+          "oklch(95% 0.026 262)"
+        ]
+      },
+      "text-changed": {
+        "role": "status",
+        "displayName": "Changed Orange Text",
+        "tonalRamp": [
+          "oklch(15% 0.056 50)",
+          "oklch(25% 0.098 50)",
+          "oklch(35% 0.126 50)",
+          "oklch(45% 0.140 50)",
+          "oklch(55% 0.140 50)",
+          "oklch(70% 0.112 50)",
+          "oklch(85% 0.063 50)",
+          "oklch(95% 0.021 50)"
+        ]
+      },
+      "text-added": {
+        "role": "status",
+        "displayName": "Added Green Text",
+        "tonalRamp": [
+          "oklch(15% 0.056 150)",
+          "oklch(25% 0.098 150)",
+          "oklch(35% 0.126 150)",
+          "oklch(45% 0.140 150)",
+          "oklch(55% 0.140 150)",
+          "oklch(70% 0.112 150)",
+          "oklch(85% 0.063 150)",
+          "oklch(95% 0.021 150)"
+        ]
+      },
+      "text-removed": {
+        "role": "status",
+        "displayName": "Removed Red Text",
+        "tonalRamp": [
+          "oklch(15% 0.068 27)",
+          "oklch(25% 0.119 27)",
+          "oklch(35% 0.153 27)",
+          "oklch(45% 0.170 27)",
+          "oklch(55% 0.170 27)",
+          "oklch(70% 0.136 27)",
+          "oklch(85% 0.077 27)",
+          "oklch(95% 0.026 27)"
+        ]
+      },
+      "text-moved": {
+        "role": "status",
+        "displayName": "Moved Blue Text",
+        "tonalRamp": [
+          "oklch(15% 0.060 262)",
+          "oklch(25% 0.105 262)",
+          "oklch(35% 0.135 262)",
+          "oklch(45% 0.150 262)",
+          "oklch(55% 0.150 262)",
+          "oklch(70% 0.120 262)",
+          "oklch(85% 0.068 262)",
+          "oklch(95% 0.022 262)"
+        ]
+      },
+      "slide-paper": {
+        "role": "neutral",
+        "displayName": "Slide Paper",
+        "tonalRamp": [
+          "oklch(15% 0.000 0)",
+          "oklch(25% 0.000 0)",
+          "oklch(35% 0.000 0)",
+          "oklch(45% 0.000 0)",
+          "oklch(55% 0.000 0)",
+          "oklch(70% 0.000 0)",
+          "oklch(85% 0.000 0)",
+          "oklch(95% 0.000 0)"
+        ]
+      },
+      "slide-ink": {
+        "role": "neutral",
+        "displayName": "Slide Ink",
+        "tonalRamp": [
+          "oklch(15% 0.000 0)",
+          "oklch(25% 0.000 0)",
+          "oklch(35% 0.000 0)",
+          "oklch(45% 0.000 0)",
+          "oklch(55% 0.000 0)",
+          "oklch(70% 0.000 0)",
+          "oklch(85% 0.000 0)",
+          "oklch(95% 0.000 0)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Before and after values in the tooltip."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Position counter in the sign band."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "File names in the band and slide pair headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Page default, tabular numerals."
+      },
+      "body-small": {
+        "displayName": "Body Small",
+        "purpose": "Counts, toggles, slide list rows, status words, tooltip text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Pane labels, list slide numbers, tooltip head and property tables."
+      },
+      "label-badge": {
+        "displayName": "Badge",
+        "purpose": "Change count pills."
+      }
+    },
+    "shadows": [
+      {
+        "name": "slide",
+        "value": "0 1px 2px rgba(27,36,48,0.12), 0 4px 14px rgba(27,36,48,0.08)",
+        "purpose": "Every drawn slide."
+      },
+      {
+        "name": "tooltip",
+        "value": "0 2px 4px rgba(27,36,48,0.18), 0 12px 32px rgba(27,36,48,0.22)",
+        "purpose": "The floating tooltip sign."
+      },
+      {
+        "name": "current-halo",
+        "value": "0 0 0 6px color-mix(in srgb, var(--c) 45%, transparent)",
+        "purpose": "The current difference, with a 3px navy outline."
+      },
+      {
+        "name": "focus-ring",
+        "value": "outline: 2px solid #2f6fd8; outline-offset: 2px",
+        "purpose": "Keyboard focus on every interactive element."
+      }
+    ],
+    "motion": [
+      {
+        "name": "arrive",
+        "value": "420ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Current difference halo contracts from 22px on arrival; removed under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Ride Button",
+      "kind": "button",
+      "refersTo": "button-ride",
+      "description": "Previous/next difference buttons inside the sign band.",
+      "html": "<div class=\"ds-band-sample\"><button class=\"ds-ride\">이전</button> <button class=\"ds-ride\">다음</button></div>",
+      "css": ".ds-band-sample{background:#1f2a37;padding:12px 20px;display:flex;gap:6px;font:14px/1.5 system-ui, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif} .ds-ride{min-width:64px;padding:7px 14px;border:1px solid #44536a;border-radius:6px;background:#2a3747;color:#f4f5f2;font:inherit;cursor:pointer} .ds-ride:hover{background:#34445a} .ds-ride:active{background:#233040} .ds-ride:focus-visible{outline:2px solid #2f6fd8;outline-offset:2px}"
+    },
+    {
+      "name": "Sign Band",
+      "kind": "nav",
+      "refersTo": "sign-band",
+      "description": "Sticky header: compared files, status counts, ride, position counter.",
+      "html": "<header class=\"ds-sign\"><div class=\"ds-files\">A.pptx <span class=\"ds-arrow\">→</span> B.pptx</div><div class=\"ds-counts\"><span class=\"ds-count ds-c-changed\"><b>3</b> 슬라이드 변경</span><span class=\"ds-count ds-c-added\"><b>1</b> 슬라이드 추가</span><span class=\"ds-count ds-c-removed\"><b>1</b> 슬라이드 삭제</span><span class=\"ds-count ds-c-moved\"><b>2</b> 슬라이드 이동</span></div><output class=\"ds-pos\">3 / 12</output></header>",
+      "css": ".ds-sign{display:grid;grid-template-columns:1fr auto;row-gap:4px;column-gap:28px;align-items:center;padding:12px 20px;background:#1f2a37;color:#f4f5f2;border-bottom:4px solid #8b949e;font:14px/1.5 system-ui, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;font-variant-numeric:tabular-nums} .ds-files{font-size:16px;font-weight:700} .ds-arrow{color:#b9c3cf;font-weight:400} .ds-counts{grid-row:2;display:flex;flex-wrap:wrap;gap:6px 14px;color:#b9c3cf;font-size:13px} .ds-count{display:inline-flex;align-items:center;gap:6px} .ds-count b{color:#f4f5f2} .ds-count::before{content:'';width:10px;height:10px;border-radius:50%} .ds-c-changed::before{background:#e26b0a} .ds-c-added::before{background:#00a84d} .ds-c-removed::before{box-shadow:inset 0 0 0 2px #d12c2c} .ds-c-moved::before{background:#2f6fd8;border-radius:2px} .ds-pos{grid-row:1/3;grid-column:2;min-width:96px;text-align:center;font-size:20px;font-weight:700;letter-spacing:-0.01em}"
+    },
+    {
+      "name": "Metro Slide List",
+      "kind": "nav",
+      "refersTo": "slide-list",
+      "description": "Slide list as a metro line: one station per slide, shape and colour by status.",
+      "html": "<nav class=\"ds-line\"><a class=\"ds-st ds-same\" href=\"#\"><span class=\"ds-no\">1</span><span class=\"ds-t\">Title</span></a><a class=\"ds-st ds-changed ds-here\" href=\"#\"><span class=\"ds-no\">2</span><span class=\"ds-t\">Summary</span><span class=\"ds-n\">4</span></a><a class=\"ds-st ds-removed\" href=\"#\"><span class=\"ds-no\">3</span><span class=\"ds-t\">Appendix</span><span class=\"ds-n\">1</span></a><a class=\"ds-st ds-moved\" href=\"#\"><span class=\"ds-no\">4</span><span class=\"ds-t\">Notes</span><span class=\"ds-n\">1</span></a></nav>",
+      "css": ".ds-line{width:248px;padding:16px 12px 16px 0;background:#eef0ec;font:13px/1.5 system-ui, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;font-variant-numeric:tabular-nums} .ds-st{position:relative;display:grid;grid-template-columns:28px 30px 1fr auto;align-items:center;min-height:30px;padding-right:6px;color:#1b2430;text-decoration:none} .ds-st::before{content:'';position:absolute;left:12px;top:0;bottom:0;width:4px;background:#8b949e} .ds-st::after{content:'';position:absolute;left:9px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:#f8f9f6;box-shadow:0 0 0 2px #8b949e} .ds-changed::after{width:14px;height:14px;left:7px;margin-top:-7px;background:#e26b0a;box-shadow:0 0 0 3px #f8f9f6,0 0 0 4px #e26b0a} .ds-removed::after{width:14px;height:14px;left:7px;margin-top:-7px;background:#f8f9f6;box-shadow:inset 0 0 0 3px #d12c2c} .ds-moved::after{width:14px;height:14px;left:7px;margin-top:-7px;border-radius:3px;background:#2f6fd8;box-shadow:none} .ds-here{font-weight:700} .ds-here::after{box-shadow:0 0 0 3px #f8f9f6,0 0 0 5px #1f2a37} .ds-no{grid-column:2;color:#4a5563;font-size:12px;text-align:right;padding-right:8px} .ds-t{grid-column:3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ds-same .ds-t{color:#4a5563} .ds-st:hover .ds-t{text-decoration:underline;text-underline-offset:3px} .ds-st:focus-visible{outline:2px solid #2f6fd8;outline-offset:2px} .ds-n{grid-column:4;min-width:22px;padding:0 6px;border-radius:10px;background:#1f2a37;color:#f4f5f2;font-size:11px;font-weight:700;line-height:18px;text-align:center}"
+    },
+    {
+      "name": "Difference Marks",
+      "kind": "custom",
+      "refersTo": "difference-mark",
+      "description": "On-slide outlines by status, with a shape cue beyond colour; hover and current states.",
+      "html": "<div class=\"ds-slide\"><div class=\"ds-d\" style=\"--c:#e26b0a;left:6%;top:10%;width:40%;height:18%\">changed</div><div class=\"ds-d ds-rm\" style=\"--c:#d12c2c;left:54%;top:10%;width:40%;height:18%\">removed</div><div class=\"ds-d\" style=\"--c:#00a84d;left:6%;top:40%;width:40%;height:18%\">added</div><div class=\"ds-d ds-mv\" style=\"--c:#2f6fd8;left:54%;top:40%;width:40%;height:18%\">moved</div><div class=\"ds-d ds-cur\" style=\"--c:#e26b0a;left:6%;top:70%;width:88%;height:18%\">current</div></div>",
+      "css": ".ds-slide{position:relative;width:360px;aspect-ratio:16/9;background:#fff;color:#222;font:12px/1.2 system-ui, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;box-shadow:0 1px 2px rgba(27,36,48,.12),0 4px 14px rgba(27,36,48,.08)} .ds-d{position:absolute;padding:2px 4px;cursor:pointer;outline:2px solid var(--c);outline-offset:1px;background-color:color-mix(in srgb,var(--c) 9%,transparent)} .ds-d:hover{background-color:color-mix(in srgb,var(--c) 22%,transparent);outline-width:3px} .ds-rm{outline-style:dashed} .ds-mv{outline-style:double;outline-width:4px} .ds-cur{outline:3px solid #1f2a37;box-shadow:0 0 0 6px color-mix(in srgb,var(--c) 45%,transparent);animation:ds-arrive 420ms cubic-bezier(0.16,1,0.3,1)} @keyframes ds-arrive{from{box-shadow:0 0 0 22px color-mix(in srgb,var(--c) 0%,transparent)}} @media (prefers-reduced-motion:reduce){.ds-cur{animation:none}}"
+    },
+    {
+      "name": "Tooltip Sign",
+      "kind": "card",
+      "refersTo": "tooltip",
+      "description": "What changed and both values, under a navy head striped in the status colour.",
+      "html": "<div class=\"ds-tip\"><div class=\"ds-tip-head\"><span class=\"ds-kind\">텍스트</span><span class=\"ds-status\">변경</span><span class=\"ds-at\">Table 1, r2c3</span><span class=\"ds-at\">3 / 12</span></div><div class=\"ds-values\"><span class=\"ds-old\">12</span><span class=\"ds-arrow\">→</span><span class=\"ds-new\">15</span></div></div>",
+      "css": ".ds-tip{--c:#e26b0a;max-width:440px;padding-bottom:8px;border-radius:8px;overflow:hidden;background:#f8f9f6;color:#1b2430;font:13px/1.5 system-ui, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 2px 4px rgba(27,36,48,.18),0 12px 32px rgba(27,36,48,.22)} .ds-tip-head{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#1f2a37;color:#f4f5f2;border-bottom:4px solid var(--c);font-size:12px} .ds-kind{font-weight:700} .ds-status{padding:0 6px;border-radius:3px;background:var(--c);color:#fff;font-weight:600} .ds-at{color:#b9c3cf} .ds-values{display:flex;align-items:baseline;gap:10px;padding:10px 12px 2px;font-size:22px;font-weight:700;letter-spacing:-0.01em} .ds-old{color:#4a5563;font-weight:400;text-decoration:line-through;text-decoration-color:#d12c2c;text-decoration-thickness:2px} .ds-arrow{color:#4a5563;font-weight:400}"
+    },
+    {
+      "name": "Slide Pair Heading",
+      "kind": "custom",
+      "refersTo": "slide-number-tag",
+      "description": "Pair heading with navy slide number tag and status word in its text shade.",
+      "html": "<h2 class=\"ds-h\"><span class=\"ds-tag\">3 → 4</span> Summary <span class=\"ds-st-changed\">변경</span></h2><h2 class=\"ds-h\"><span class=\"ds-tag\">5 → 5</span> Appendix <span class=\"ds-st-added\">추가</span></h2>",
+      "css": ".ds-h{display:flex;align-items:baseline;gap:10px;margin:0 0 10px;font:700 16px/1.5 system-ui, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;color:#1b2430} .ds-tag{padding:1px 8px;border-radius:4px;background:#1f2a37;color:#f4f5f2;font-size:13px;white-space:nowrap} .ds-st-changed,.ds-st-added{font-size:13px;font-weight:400} .ds-st-changed{color:#a94c00} .ds-st-added{color:#00753a}"
+    },
+    {
+      "name": "Off-slide Item",
+      "kind": "chip",
+      "refersTo": "off-slide-item",
+      "description": "Notes, comments and deck-level changes with no place on a slide.",
+      "html": "<ul class=\"ds-off\"><li style=\"--c:#e26b0a\"><b>노트</b> Speaker note text <span class=\"ds-s\">변경</span></li><li style=\"--c:#d12c2c\"><b>메모</b> Comment text <span class=\"ds-s\">삭제</span></li></ul>",
+      "css": ".ds-off{list-style:none;margin:0;padding:0;display:grid;gap:6px;font:13px/1.5 system-ui, 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;color:#1b2430} .ds-off li{padding:6px 10px;border-radius:6px;background:#f8f9f6;outline:2px solid var(--c);outline-offset:-2px;cursor:pointer} .ds-off li:hover{background:color-mix(in srgb,var(--c) 14%,#f8f9f6)} .ds-off b{margin-right:8px} .ds-s{margin-left:8px;color:#4a5563}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Metro Sign",
+    "overview": "The report reads like Seoul metro signage. A dark sign band carries what is compared, the counts, and the ride through the differences; the slide list is drawn as a metro line with one station per slide; and the four line colours are the only status vocabulary. Everything else is a pale, quiet ground so the slides and their marks carry the page.\n\nThe slides are the change list. Each difference is outlined where it sits on both slides, numbered across the report, and stepped through by key, with a sign-styled tooltip giving both values. There are no change tables beside the slides. Density is high and calm: small type, tabular numbers, thin rules, and colour spent only on differences.",
+    "keyCharacteristics": [
+      "Dark sign band (header, tooltip head) on a pale grey-green ground.",
+      "Four line colours as status: orange changed, green added, red removed, blue moved.",
+      "Every status has a shape cue as well as a colour: solid, dashed, double, filled, ring, square.",
+      "Slides drawn to scale, with type in container units of the slide width.",
+      "One file, system fonts, nothing fetched."
+    ],
+    "rules": [
+      {
+        "name": "The Four Lines Rule",
+        "body": "Orange, green, red, and blue mean changed, added, removed, and moved, everywhere and only that. Never use them for decoration, links, or emphasis.",
+        "section": "colors"
+      },
+      {
+        "name": "The Not By Colour Alone Rule",
+        "body": "Every status carries a second cue: removed is dashed or a ring, moved is a double outline or a square, added and changed are filled stations. A new status mark must have one too.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Numerals are tabular everywhere (`font-variant-numeric: tabular-nums`) so counters and figures do not jitter.",
+        "section": "typography"
+      },
+      {
+        "name": "The Struck Old Value Rule",
+        "body": "An old value is soft ink, regular weight, struck through in Removed Red (2px, 1px in long text); the new value is full ink. An arrow sits between them.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "**Do** keep the sign band navy (`sign`) and put only comparison identity, counts, navigation, and toggles in it.",
+      "**Do** mark every difference on the slide where it sits, in its status colour, with its shape cue.",
+      "**Do** set status words on the pale ground in the darker `text-*` shades, not the line colours.",
+      "**Do** use tabular numerals and the system stack; the report must work offline as one file.",
+      "**Do** give every interactive element the 2px Moved Blue focus ring with a 2px offset."
+    ],
+    "donts": [
+      "**Don't** add a change table or list beside the slides; the slides are the change list.",
+      "**Don't** use the four line colours for anything but status.",
+      "**Don't** convey a status by colour alone.",
+      "**Don't** add motion beyond the arrival of the current difference, and never without a reduced-motion fallback.",
+      "**Don't** fetch fonts, images, or scripts; everything is inline."
+    ]
+  }
+}

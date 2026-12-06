@@ -35,8 +35,9 @@ Status:
   masters, and themes compare once, and slides report inherited values
   only where they write something different.
 - M4 is done: `compare --format html -o FILE` writes the self-contained
-  report (slide pairs side by side, changed shapes outlined, changes with
-  word marks, navigation, "changes only", phone layout); `--images` has
+  report (slide pairs side by side with every difference drawn on the
+  slides, word marks, keyboard stepping, hover values, "changes only",
+  phone layout); `--images` has
   PowerPoint render the changed slides (one PowerPoint session for both
   decks: about 50 seconds, most of it PowerPoint starting).
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
@@ -234,10 +235,11 @@ the same error codes, with `powerpoint_failed` in place of `excel_failed`.
 
 ## HTML report
 
-- **Layout:** xldif's: a top bar with summary chips and warnings,
-  previous and next change (`N`/`P`/`J`/`K`), a "changes only" toggle, a
-  slide list with a change count per slide, and two panes side by side
-  that scroll together.
+- **Layout:** a top bar with counts and warnings, previous and next
+  difference with the current position ("3 / 16"), "changes only" and
+  "expand unchanged" toggles, a slide list with a change count per slide,
+  and the two slides of each pair side by side. Labels are Korean; the
+  readers are the maintainer's colleagues (see [PRODUCT.md](PRODUCT.md)).
 - **Slides:** each pane shows its slides in aligned order; an inserted or
   deleted slide has a hatched placeholder opposite it, and moved slides
   are marked. An unchanged slide starts collapsed to its heading
@@ -250,8 +252,16 @@ the same error codes, with `powerpoint_failed` in place of `excel_failed`.
   positions and group transforms (`chOff`, `chExt`) applied.
 - **Without PowerPoint:** a schematic slide, shape outlines at their
   positions with their text, with a warning naming the fallback.
-- **Details:** clicking a shape shows each side's text with word marks and
-  its changed properties.
+- **Differences on the slides:** there is no separate change list. Every
+  change is drawn where it sits on both slides: a changed shape, paragraph
+  (changed words marked), or table cell (the table is drawn as a grid from
+  `gridCol` widths, `tr` heights, and spans) is outlined in its status
+  colour. Changes with no place on the slide (notes, comments, deck-wide
+  objects) are listed under the slide. Differences are numbered across the
+  report: `n`/`j` and `p`/`k`/Shift+N step through them across slides,
+  and hovering one lights it and its counterpart and shows both values
+  ("81 → 941") and changed properties in a tooltip. The change data is
+  embedded as JSON in the page; the JSON contract is unchanged.
 - **Size:** only changed slides carry images; unchanged ones are listed.
   Image size and export time are measured in M4 before limits are set.
 

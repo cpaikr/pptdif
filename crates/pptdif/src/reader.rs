@@ -940,12 +940,22 @@ fn read_table(parser: &mut Parser<'_>, budget: &mut Budget) -> Result<Table, Err
                     budget.take()?;
                     depth += 1;
                     table.rows.push(Vec::new());
+                    table.heights.push(e.plain_attr("h").and_then(|h| h.parse().ok()).unwrap_or(0));
+                }
+                "gridCol" => {
+                    depth += 1;
+                    table.widths.push(e.plain_attr("w").and_then(|w| w.parse().ok()).unwrap_or(0));
                 }
                 "tc" => {
                     budget.take()?;
                     depth += 1;
                     let flag = |name: &str| matches!(e.plain_attr(name), Some("1" | "true"));
-                    cell = Some(Cell { text: Vec::new(), merged: flag("hMerge") || flag("vMerge") });
+                    let span = |name: &str| e.plain_attr(name).and_then(|v| v.parse().ok()).unwrap_or(1usize).max(1);
+                    cell = Some(Cell {
+                        text: Vec::new(),
+                        merged: flag("hMerge") || flag("vMerge"),
+                        span: (span("gridSpan"), span("rowSpan")),
+                    });
                 }
                 "txBody" => {
                     let text = read_text_body(parser, budget)?;

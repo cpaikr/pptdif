@@ -47,23 +47,50 @@ fn the_report_is_one_self_contained_document() {
     for external in ["src=\"http", "href=\"http", "url(http", "<link", "@import"] {
         assert!(!html.contains(external), "{external}");
     }
-    // Every slide pair and every change appears, by id.
+    // Every slide pair appears by id, and every change is in the page's data.
     for pair in &c.slides {
         assert!(html.contains(&format!("id=\"{}\"", pair.id)));
         for change in &pair.changes {
-            assert!(html.contains(&format!("id=\"{}\"", change.id)), "{}", change.id);
+            assert!(html.contains(&format!("\"id\":\"{}\"", change.id)), "{}", change.id);
         }
     }
-    // Slide text is escaped; changed words are marked.
+    // Slide text is escaped; changed words are marked where they sit.
     assert!(html.contains("Plan &lt;draft&gt;") && !html.contains("Plan <draft>"));
-    assert!(html.contains("<mark>steel</mark>"));
-    // The moved box is outlined on both sides and points at its change.
-    // The edited bullet's placeholder has no position in this synthetic layout,
-    // so it is listed under the slide; the moved box is drawn in place.
-    let outlined =
-        html.matches(r#"class="shape changed"#).count() + html.matches(r#"class="shape unplaced changed"#).count();
-    assert_eq!(outlined, 4, "text and geometry on both sides");
-    assert!(html.contains("data-change=\"p2:geometry:s5:s5\""));
+    assert!(html.contains("<mark>steel</mark>") && html.contains("<mark>timber</mark>"));
+    // The separate change list is gone: differences are on the slides.
+    assert!(!html.contains("class=\"change "));
+    // The moved box is marked on both sides as one difference; the edited
+    // bullet's paragraph is marked on both sides as another.
+    let data = &html[html.find(r#"id="diffs">"#).unwrap()..];
+    let diffs: serde_json::Value =
+        serde_json::from_str(&data[data.find('>').unwrap() + 1..data.find("</script>").unwrap()]).unwrap();
+    // Every difference has a place on the page.
+    for n in 0..diffs.as_array().unwrap().len() {
+        let n = n.to_string();
+        assert!(
+            html.split("data-d=\"").skip(1).any(|s| s[..s.find('"').unwrap()].split(' ').any(|x| x == n)),
+            "difference {n} is not drawn"
+        );
+    }
+    let geometry = diffs.as_array().unwrap().iter().position(|d| d["id"] == "p2:geometry:s5:s5").unwrap();
+    assert_eq!(html.matches(&format!(r#"data-d="{geometry}" data-s="changed""#)).count(), 2);
+    let text = diffs.as_array().unwrap().iter().position(|d| d["kind"] == "텍스트").unwrap();
+    assert_eq!(html.matches(r#"class="para d" "#).count(), 2);
+    assert!(html.contains(&format!(r#"data-d="{text}""#)));
+}
+
+#[test]
+fn table_cells_are_drawn_and_marked_on_the_slide() {
+    let table =
+        |value: &str| RawSlide::new(1, &pptdif_fixtures::table(4, "Table 1", &[&["Unit", "A"], &["Value", value]]));
+    let (a, b) = (deck(vec![table("81")]), deck(vec![table("941")]));
+    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let html = render(&c, &a, &b, &Report::default());
+    // One cell differs: it is a marked grid cell on each side, and the
+    // data carries both values for the tooltip.
+    assert_eq!(html.matches(r#"class="cell d""#).count(), 2, "{html}");
+    assert!(html.contains("grid-area:2/2/span 1/span 1"));
+    assert!(html.contains(r#""text":"81""#) && html.contains(r#""text":"941""#));
 }
 
 #[test]
@@ -82,8 +109,8 @@ fn a_deck_against_itself_reports_no_changes() {
     let (a, _) = pair();
     let c = diff::compare("a.pptx", &a, "a.pptx", &a, CompareOptions::default());
     let html = render(&c, &a, &a, &Report::default());
-    assert!(!html.contains("class=\"change "));
-    assert!(html.contains("pair same"));
+    assert!(!html.contains("data-d="));
+    assert!(html.contains("pair same") && html.contains("차이 없음"));
 }
 
 #[test]
