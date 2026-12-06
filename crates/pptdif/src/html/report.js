@@ -82,7 +82,8 @@
     }
     box.appendChild(row);
   }
-  function show(list, anchor) {
+  function show(list, anchor, pin) {
+    tip.classList.toggle('pinned', !!pin);
     tip.textContent = '';
     list.slice(0, 4).forEach(function (n) { describe(n, tip); });
     if (list.length > 4) tip.appendChild(el('div', 'tip-more', '외 ' + (list.length - 4) + '건'));
@@ -97,6 +98,7 @@
   }
   function hide() {
     tip.hidden = true;
+    tip.classList.remove('pinned');
   }
 
   function light(list, cls) {
@@ -115,9 +117,12 @@
     reveal(first);
     at[n].forEach(reveal);
     if (scroll) first.scrollIntoView({ block: 'center' });
+    // The focused difference is described by the tooltip it pins.
+    if (pinned) pinned.removeAttribute('aria-describedby');
+    show([n], first, true);
+    first.setAttribute('aria-describedby', 'tip');
     first.focus({ preventScroll: true });
     pinned = first;
-    show([n], first);
     var section = first.closest('section.pair');
     if (section) {
       [].forEach.call(document.querySelectorAll('nav a.here'), function (a) { a.classList.remove('here'); });
@@ -141,7 +146,11 @@
     var k = e.key;
     if (k === 'n' || k === 'j') step(1);
     else if (k === 'p' || k === 'k' || k === 'N') step(-1);
-    else if (k === 'Escape') { pinned = null; hide(); }
+    else if (k === 'Escape') {
+      if (pinned) pinned.removeAttribute('aria-describedby');
+      pinned = null;
+      hide();
+    }
     else return;
     e.preventDefault();
   });
@@ -153,7 +162,7 @@
     var t = e.target.closest && e.target.closest('[data-d]');
     if (!t) {
       light([], 'hov');
-      if (pinned) show([cur], pinned); else hide();
+      if (pinned) show([cur], pinned, true); else hide();
       return;
     }
     var list = numbers(t);
@@ -165,7 +174,7 @@
     if (t) select(numbers(t)[0], false);
   });
   window.addEventListener('scroll', function () {
-    if (!tip.hidden && pinned) show([cur], pinned);
+    if (!tip.hidden && pinned) show([cur], pinned, true);
   }, { passive: true });
 
   // Unchanged slides and runs of them start folded.

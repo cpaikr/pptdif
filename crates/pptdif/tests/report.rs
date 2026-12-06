@@ -57,6 +57,9 @@ fn the_report_is_one_self_contained_document() {
     // Slide text is escaped; changed words are marked where they sit.
     assert!(html.contains("Plan &lt;draft&gt;") && !html.contains("Plan <draft>"));
     assert!(html.contains("<mark>steel</mark>") && html.contains("<mark>timber</mark>"));
+    // The added slide's missing side is its empty frame, marked as the
+    // counterpart of the slide on the other side.
+    assert_eq!(html.matches(r#"class="slide none d""#).count(), 1);
     // The separate change list is gone: differences are on the slides.
     assert!(!html.contains("class=\"change "));
     // The moved box is marked on both sides as one difference; the edited

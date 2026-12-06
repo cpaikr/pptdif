@@ -307,9 +307,13 @@ ul.off.deck { max-width: 880px; }
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 2px 4px rgba(27, 36, 48, 0.18), 0 12px 32px rgba(27, 36, 48, 0.22);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   pointer-events: none;
   font-size: 13px;
 }
+/* The tooltip of the current difference stays put and can be scrolled. */
+#tip.pinned { pointer-events: auto; overscroll-behavior: contain; }
 .tip-diff { --c: var(--changed); padding-bottom: 8px; }
 .tip-diff.s-added { --c: var(--added); }
 .tip-diff.s-removed { --c: var(--removed); }
@@ -330,13 +334,14 @@ ul.off.deck { max-width: 880px; }
 .s-changed .tip-status, .s-added .tip-status { color: #111; }
 .tip-at { color: var(--sign-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .tip-n { color: var(--sign-soft); }
-.tip-values { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 2px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+.tip-values > * { min-width: 0; overflow-wrap: anywhere; }
+.tip-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 10px 12px 2px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
 .tip-old { color: var(--ink-soft); text-decoration: line-through; text-decoration-color: var(--removed); text-decoration-thickness: 2px; font-weight: 400; }
 .tip-new { color: var(--ink); }
 .tip-arrow { color: var(--ink-soft); font-weight: 400; }
 dl.tip-long { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 8px 12px 0; }
 dl.tip-long dt { color: var(--ink-soft); font-size: 12px; }
-dl.tip-long dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }
+dl.tip-long dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 dl.tip-long dd.tip-old { text-decoration-thickness: 1px; }
 table.tip-props { margin: 8px 12px 0; border-collapse: collapse; font-size: 12px; }
 table.tip-props th { padding: 1px 10px 1px 0; text-align: left; font-weight: 600; color: var(--ink-soft); }

@@ -283,10 +283,16 @@ fn differences(comparison: &Comparison) -> (Vec<Difference<'_>>, Vec<(OnSide, On
                 b.add(n, c, side, marks.map(|m| m.other.as_slice()));
             }
             // A slide added or removed whole has nothing to point at on the
-            // missing side; its slide frame stands for it.
-            if c.base.is_none() && c.other.is_none() {
-                a.slide.push(n);
-                b.slide.push(n);
+            // missing side; its empty slide frame stands for it there.
+            let whole = matches!(c.kind, Kind::Slide)
+                && [&c.base, &c.other].iter().all(|side| side.as_ref().is_none_or(|side| side.shape.is_none()));
+            if whole {
+                if c.base.is_none() {
+                    a.slide.push(n);
+                }
+                if c.other.is_none() {
+                    b.slide.push(n);
+                }
             }
             all.push(Difference { source: Source::Slide(c), pair: Some(pair) });
         }
@@ -379,8 +385,18 @@ fn table_grid(out: &mut String, table: &Table, on: Option<&OnShape>, statuses: &
     );
     let missing = crate::model::Cell { text: Vec::new(), merged: true, span: (1, 1) };
     for (r, row) in table.rows.iter().enumerate() {
-        // A short row's missing cells are drawn only to hold a difference.
-        for c in 0..columns {
+        // A short row's missing cells are drawn only to hold a difference,
+        // so only those positions are visited beyond the stored cells.
+        let mut visit: std::collections::BTreeSet<usize> = (0..row.len()).collect();
+        if let Some(on) = on {
+            let r1 = r + 1;
+            visit.extend(on.cells.range((r1, 1)..=(r1, usize::MAX)).map(|(&(_, c1), _)| c1 - 1));
+            visit.extend(on.columns.keys().map(|c1| c1 - 1));
+            if row.is_empty() && on.rows.contains_key(&r1) {
+                visit.insert(0);
+            }
+        }
+        for c in visit.into_iter().filter(|&c| c < columns) {
             let cell = row.get(c).unwrap_or(&missing);
             let (r1, c1) = (r + 1, c + 1);
             let mut numbers: Vec<usize> = Vec::new();
