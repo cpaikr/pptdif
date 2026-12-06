@@ -51,7 +51,11 @@ the CLI. See [PLAN.md](PLAN.md).
   changed slides instead, which takes about a minute. The report never
   replaces a compared deck, and replaces another file only with `--force`.
 
-All accept `--format text`. Run `pptdif <command> --help` for details.
+- `pptdif version [--check]` prints the version and release target; with
+  `--check`, how it compares with the latest published release.
+
+`inspect`, `text`, and `compare` accept `--format text`. Run
+`pptdif <command> --help` for details.
 
 | Path | Purpose |
 |---|---|
@@ -72,6 +76,20 @@ Download the Windows archive from the
 source on any platform; see
 [installation](skills/pptdif/references/installation.md).
 
+### Update checks
+
+A successful `compare` that prints JSON asks GitHub for the latest release
+when its cached answer is a day old (a failed request is retried after an
+hour) and, when it has something
+to report, such as a newer release, adds an `advisories` list to the
+envelope; the result and exit status never change. The request goes to
+`github.com` and its release asset host, takes at most 1.5 seconds, and is
+cached under the user cache directory (`%LOCALAPPDATA%\pptdif\cache` on
+Windows; `PPTDIF_CACHE_DIR` overrides it). `pptdif version --check` reports
+the check on request. Set `PPTDIF_NO_UPDATE_CHECK=1` to turn checks off.
+pptdif never installs updates; see
+[installation](skills/pptdif/references/installation.md#updating).
+
 ## Building
 
 ```bash
@@ -83,8 +101,9 @@ The executable is `target/release/pptdif` (`pptdif.exe` on Windows).
 ## Output
 
 Every command prints one JSON object to stdout,
-`{ok, command, result, warnings, error, metadata}`, and exits 0 on success,
-1 on failure, and 2 on an invalid invocation. Help, `--version`, and
+`{ok, command, result, warnings, error, metadata}` (plus `advisories` when
+an update check has something to report), and exits 0 on success, 1 on
+failure, and 2 on an invalid invocation. Help, `--version`, and
 `--format text` views are plain text.
 
 ## Checks

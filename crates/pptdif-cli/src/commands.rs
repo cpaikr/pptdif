@@ -156,6 +156,16 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             });
             Ok(Output::Json { result, warnings })
         }
+        Command::Version { check } => {
+            let mut result = serde_json::json!({
+                "version": crate::VERSION,
+                "target": crate::release_check::TARGET,
+            });
+            if check {
+                result["releaseCheck"] = json(&crate::release_check::explicit_check());
+            }
+            Ok(Output::Json { result, warnings: Vec::new() })
+        }
     }
 }
 

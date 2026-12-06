@@ -43,6 +43,13 @@ Status:
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
   invented demo pair) and a release workflow that builds the Windows x64
   archive when a `v*` tag is pushed. v0.0.1 is released.
+- Update checks are implemented (2026-12-06; see "Update checks") but
+  unreleased. v0.0.1 has neither the check nor a release manifest, so its
+  users are never notified; v0.0.2 is the first release with both. After
+  publishing it, `pptdif version --check` on v0.0.2 should report
+  `comparison: equal` (once any evidence it cached before publication is a
+  day old, or `release-check-v1.json` is removed), and v0.0.2 users first
+  see a notice when v0.0.3 is published.
 - Next action: real decks in `fixtures/private/` check slide pairing and
   inheritance ([TODO.md](TODO.md)).
 
@@ -232,6 +239,57 @@ envelope `{ok, command, result, warnings, error, metadata}`, or plain text
 for help, `--version`, and `--format text`), stderr empty, exit 0/1/2, and
 the same error codes, with `powerpoint_failed` in place of `excel_failed`.
 `metadata` is `{tool: "pptdif", version, contract}`.
+
+## Update checks
+
+pptdif follows the mytech CLI version checking practice as darty applies
+it (`cpaikr/darty`, `plans/cli-version-checking.md`, v0.6.3), without
+darty's `upgrade` command: pptdif never installs anything.
+
+- **Where.** `crates/pptdif-cli/src/release_check.rs`; the library has no
+  network access. The only request is a GET of
+  `https://github.com/cpaikr/pptdif/releases/latest/download/release-manifest.json`
+  (github.com and its asset host, not the rate-limited REST API). A 404
+  means the latest published release has no manifest; it is cached as
+  `no_stable_release` for a day and stays quiet, so every release must
+  carry one (the workflow writes it).
+- **Which commands.** Only a successful `compare` that prints a JSON
+  envelope (stdout JSON, or the summary envelope of `-o`) checks. Help,
+  `--version`, `version`, invalid invocations, and failures stay local.
+  `inspect` and `text` stay local too: agents run them in bulk while
+  reading a deck, and the comparison is the step that ends a task.
+  `--format text` without `-o` prints plain text with no place for a
+  notice, and stderr stays empty, so it does not check.
+- **Output.** An optional top-level `advisories` array of
+  `{code, message, check}`, omitted when empty, so output is byte-identical
+  without one; contract 1 is unchanged. Codes: `update_available`,
+  `update_incomplete_distribution`, `update_check_stale`,
+  `update_check_unavailable`, `update_check_problem`,
+  `version_uncomparable`. Fresh `equal`, `ahead`, and `no_stable_release`
+  stay quiet. `pptdif version --check` always reports the full check as
+  `result.releaseCheck`; problems are part of it, exit 0.
+- **Distribution.** Archives are named by Rust target triple; this build's
+  is `x86_64-pc-windows-msvc` on Windows x64, and other platforms build
+  from source, which every tagged release supports. A newer release
+  without this build's archive is `incomplete_distribution`. The notice
+  names both update paths: the archive and `cargo install ... --tag`.
+- **Cache and budget.** `release-check-v1.json` under the user cache
+  directory (`PPTDIF_CACHE_DIR` overrides it), replaced atomically. Refresh
+  after 24 hours; after a failure, retry after 1 hour. The attempt is saved
+  before any request, and an incidental check refreshes only when that
+  save succeeds, so a broken cache cannot make every comparison a request.
+  One 1.5 second budget covers connecting, the redirect, and the body
+  (at most 64 KiB); a fetch past it is abandoned on its thread.
+- **Opt-out and tests.** `PPTDIF_NO_UPDATE_CHECK` (non-empty, not `0`)
+  skips all inspection, cache, and network work, and makes
+  `version --check` report the opt-out. `PPTDIF_RELEASE_ORIGIN` replaces
+  github.com in debug builds only, for the subprocess tests; release
+  builds ignore it and require HTTPS. TLS is rustls with the operating
+  system's trust store.
+- **Release.** The release workflow writes `release-manifest.json`
+  (version, tag, source revision, one `{target, archive, sha256}` per
+  archive) and creates the release as a draft, publishing it once every
+  asset is attached.
 
 ## HTML report
 

@@ -12,8 +12,11 @@ struct Run {
     stderr: String,
 }
 
+/// Runs pptdif with update checks off, so these tests stay offline;
+/// `tests/release_check.rs` covers the checks.
 fn pptdif<const N: usize>(args: [&str; N]) -> Run {
-    let out = Command::new(env!("CARGO_BIN_EXE_pptdif")).args(args).output().unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_pptdif")).args(args).env("PPTDIF_NO_UPDATE_CHECK", "1").output().unwrap();
     Run {
         code: out.status.code().unwrap(),
         stdout: String::from_utf8(out.stdout).unwrap(),
