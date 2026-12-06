@@ -13,6 +13,7 @@ contents.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -27,6 +28,10 @@ ALLOWED_FIELDS = {"name", "description", "license", "compatibility", "metadata",
 EXEMPT_DIRS = {"agents", "evals"}
 
 errors: list[str] = []
+
+# The smoke and corpus runs compare decks, which would otherwise ask GitHub
+# for the latest release; the CLI tests cover that check offline.
+os.environ["PPTDIF_NO_UPDATE_CHECK"] = "1"
 
 
 def fail(msg: str) -> None:

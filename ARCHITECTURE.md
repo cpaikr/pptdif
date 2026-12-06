@@ -59,7 +59,9 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   hidden PowerPoint opens both decks read-only in one session and exports
   the changed slides as PNG into a scratch folder removed before the
   command returns. PowerPoint draws; it never reads a deck for the
-  comparison.
+  comparison. [release_check.rs](crates/pptdif-cli/src/release_check.rs)
+  is pptdif's only network access: the cached, advisory update check
+  (PLAN.md, "Update checks"). The library never touches the network.
 - [`crates/pptdif-fixtures`](crates/pptdif-fixtures/src/lib.rs) assembles
   synthetic decks from hand-written XML parts (and image and chart parts)
   for tests. No shipped crate depends on it.
@@ -120,6 +122,10 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   `{ok, command, result, warnings, error, metadata}`, or plain text for
   help, `--version`, and successful `--format text` views. Failures are
   always JSON. stderr stays empty.
+- A success may carry `advisories`, a list of `{code, message, check}`
+  notices about pptdif itself (an update, or a problem checking for one),
+  apart from `result` and `warnings`. The key is omitted when there are
+  none, and an advisory never changes `ok`, the result, or the exit status.
 - Exit 0 means `ok: true`; 1 is an execution failure with a stable
   `error.code` (`file_not_found`, `invalid_archive`, `unsupported_format`,
   `invalid_xml`, `invalid_argument`, `output_exists`, `io_error`, and
@@ -131,7 +137,11 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 ## Verification
 
 - [`crates/pptdif-cli/tests/cli.rs`](crates/pptdif-cli/tests/cli.rs) runs
-  the executable as an external process and checks the process contract.
+  the executable as an external process and checks the process contract,
+  with update checks off;
+  [`crates/pptdif-cli/tests/release_check.rs`](crates/pptdif-cli/tests/release_check.rs)
+  covers the update check against a local release origin
+  (`PPTDIF_RELEASE_ORIGIN`, honored by debug builds only).
 - [`crates/pptdif/tests/reader.rs`](crates/pptdif/tests/reader.rs) reads
   synthetic decks, including shapes writer libraries never produce
   (markup-compatibility blocks, OLE previews, nested groups).
