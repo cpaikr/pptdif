@@ -60,8 +60,28 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           merge-multiple: true
+      - name: Write the release manifest
+        shell: bash
+        # pptdif's update check reads this through GitHub's latest-release
+        # link (crates/pptdif-cli/src/release_check.rs): the version, its
+        # tag, and one entry per archive, named by its Rust target triple.
+        run: |
+          for archive in pptdif-*.zip; do
+            target=${archive#"pptdif-$GITHUB_REF_NAME-"}
+            sha256=$(sha256sum "$archive" | cut -d' ' -f1)
+            jq -n --arg target "${target%.zip}" --arg archive "$archive" --arg sha256 "$sha256" \
+              '{$target, $archive, $sha256}'
+          done > targets.jsonl
+          jq -s --arg version "${GITHUB_REF_NAME#v}" --arg tag "$GITHUB_REF_NAME" --arg rev "$GITHUB_SHA" \
+            '{$version, $tag, sourceRevision: $rev, targets: .}' targets.jsonl > release-manifest.json
+          jq . release-manifest.json
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes pptdif-*.zip
+        # A draft first, published once every asset is attached, so the
+        # latest release never lacks its manifest or an archive it lists.
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes \
+            pptdif-*.zip release-manifest.json
+          gh release edit "$GITHUB_REF_NAME" --draft=false

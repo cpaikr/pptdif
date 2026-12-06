@@ -18,6 +18,8 @@ serde.workspace = true
 serde_json.workspace = true
 pptdif.workspace = true
 same-file.workspace = true
+humantime.workspace = true
+ureq.workspace = true
 
 [lints]
 workspace = true

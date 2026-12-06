@@ -7,6 +7,7 @@ mod cli;
 mod commands;
 mod envelope;
 mod powerpoint;
+mod release_check;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
@@ -43,30 +44,51 @@ fn command_name(argv: &[String]) -> String {
     argv.iter().skip(1).find(|a| !a.starts_with('-')).cloned().unwrap_or_default()
 }
 
-/// Runs a command with a panic turned into an `internal_error` failure, so
-/// a bug still ends in one JSON document, exit status 1, and an empty
-/// stderr.
-fn guarded(run: impl FnOnce() -> Result<commands::Output, Failure>) -> Result<commands::Output, Failure> {
-    static PANIC: Mutex<Option<String>> = Mutex::new(None);
-    // The hook replaces the default one, which writes to stderr, while the
-    // command runs; it keeps the message and source location for the
-    // envelope instead.
-    let default_hook = std::panic::take_hook();
+static PANIC: Mutex<Option<String>> = Mutex::new(None);
+
+/// Replaces the default panic hook, which writes to stderr, for the whole
+/// process (the release check's helper thread included). The hook keeps
+/// the message and source location for `guarded` instead.
+fn capture_panics() {
     std::panic::set_hook(Box::new(|info| {
         if let Ok(mut slot) = PANIC.lock() {
             *slot = Some(info.to_string());
         }
     }));
-    // Nothing the command touched is used again after a panic.
-    let outcome = catch_unwind(AssertUnwindSafe(run));
-    std::panic::set_hook(default_hook);
-    outcome.unwrap_or_else(|_| {
+}
+
+/// Runs `run`, turning a panic into its message with whitespace collapsed.
+fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+    // Nothing the closure touched is used again after a panic.
+    catch_unwind(AssertUnwindSafe(run)).map_err(|_| {
         let detail = PANIC.lock().ok().and_then(|mut slot| slot.take()).unwrap_or_default();
-        Err(Failure::internal(&detail.split_whitespace().collect::<Vec<_>>().join(" ")))
+        detail.split_whitespace().collect::<Vec<_>>().join(" ")
     })
 }
 
+/// Whether a successful run of `command` that prints a JSON envelope checks
+/// for updates. Only a comparison does: help, `--version`, `version`, invalid
+/// invocations, and failures stay local, as do `inspect` and `text`, which
+/// agents run in bulk while reading a deck. `--format text` without `-o`
+/// prints plain text, which has no place for an advisory. The files the
+/// command read or wrote come along so the check never touches one of them.
+fn update_check_files(command: &cli::Command) -> Option<Vec<std::path::PathBuf>> {
+    match command {
+        cli::Command::Compare { base, other, output, .. } => {
+            Some([Some(base), Some(other), output.as_ref()].into_iter().flatten().cloned().collect())
+        }
+        _ => None,
+    }
+}
+
+/// The update advisories to attach. A bug in the check costs the advisory,
+/// never the command.
+fn update_advisories(files: &[std::path::PathBuf]) -> Vec<serde_json::Value> {
+    guarded(|| release_check::incidental_advisory(files)).ok().flatten().into_iter().collect()
+}
+
 fn main() -> ExitCode {
+    capture_panics();
     // Paths stay OS strings: a deck's name need not be valid Unicode. The
     // lossy form only names the command in messages.
     let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -94,10 +116,13 @@ fn main() -> ExitCode {
         }
     };
     let name = cli.command.name();
-    match guarded(|| commands::run(cli.command)) {
+    let checks = update_check_files(&cli.command);
+    match guarded(|| commands::run(cli.command)).unwrap_or_else(|detail| Err(Failure::internal(&detail))) {
         Ok(commands::Output::Text(text)) => finish(&text, ExitCode::SUCCESS),
         Ok(commands::Output::Json { result, warnings }) => {
-            finish(&Envelope::success(name, result, &warnings).render(cli.pretty), ExitCode::SUCCESS)
+            let envelope = Envelope::success(name, result, &warnings)
+                .with_advisories(checks.map_or_else(Vec::new, |files| update_advisories(&files)));
+            finish(&envelope.render(cli.pretty), ExitCode::SUCCESS)
         }
         Err(failure) => {
             finish(&Envelope::failure(name, &failure).render(cli.pretty), ExitCode::from(failure.exit_code()))
@@ -127,9 +152,15 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_becomes_an_internal_error() {
-        let failure = super::guarded(|| panic!("boom")).err().expect("a failure");
+    fn a_panic_becomes_its_message() {
+        let default_hook = std::panic::take_hook();
+        super::capture_panics();
+        let detail = super::guarded(|| -> () { panic!("boom") });
+        // Other tests in this binary keep libtest's panic reporting.
+        std::panic::set_hook(default_hook);
+        let detail = detail.expect_err("a panic");
+        assert!(detail.contains("boom") && detail.contains("main.rs"), "{detail}");
+        let failure = crate::envelope::Failure::internal(&detail);
         assert_eq!((failure.code, failure.exit_code()), ("internal_error", 1));
-        assert!(failure.message.contains("boom") && failure.message.contains("main.rs"), "{}", failure.message);
     }
 }

@@ -17,6 +17,12 @@ Output:
   Views accept --format text for a compact listing; failures stay JSON.
   --pretty indents JSON. Help and --version are plain text.
 
+Updates:
+  A JSON compare checks once a day for a newer pptdif release and, when
+  there is something to report, adds an advisories list to the envelope;
+  it never changes the result or exit status. pptdif version --check
+  reports the check. PPTDIF_NO_UPDATE_CHECK=1 turns checks off.
+
 pptdif reads .pptx and .pptm files (and their template and show variants)
 as saved; it needs no PowerPoint. A not_compared warning names content it
 does not compare: SmartArt, embedded objects, media, ink, animations, custom
@@ -188,6 +194,22 @@ Reading the result:
         #[arg(long)]
         images: bool,
     },
+    /// This pptdif's version and release target; with --check, how it
+    /// compares with the latest published release.
+    #[command(after_help = "Examples:
+  pptdif version
+  pptdif version --check
+
+--check reports how this version compares with the latest release, using
+what pptdif learned from GitHub in the last day or asking again (at most
+once an hour after a failed attempt), how fresh that evidence is, and any
+problem reaching it; problems are part of the result, not a failure. PPTDIF_NO_UPDATE_CHECK=1 turns checks off. pptdif never installs
+anything.")]
+    Version {
+        /// Compare with the latest published release.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 impl Command {
@@ -196,6 +218,7 @@ impl Command {
             Self::Inspect { .. } => "inspect",
             Self::Text { .. } => "text",
             Self::Compare { .. } => "compare",
+            Self::Version { .. } => "version",
         }
     }
 }
