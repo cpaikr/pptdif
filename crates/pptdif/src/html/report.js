@@ -3,6 +3,9 @@
   var D = JSON.parse(document.getElementById('diffs').textContent);
   var tip = document.getElementById('tip');
   var pos = document.getElementById('pos');
+  // The current difference's description, apart from the tooltip, which
+  // hovering refills with other differences.
+  var desc = document.getElementById('desc');
   var cur = -1;
   var pinned = null;
 
@@ -117,10 +120,10 @@
     reveal(first);
     at[n].forEach(reveal);
     if (scroll) first.scrollIntoView({ block: 'center' });
-    // The focused difference is described by the tooltip it pins.
     if (pinned) pinned.removeAttribute('aria-describedby');
     show([n], first, true);
-    first.setAttribute('aria-describedby', 'tip');
+    desc.textContent = tip.innerText;
+    first.setAttribute('aria-describedby', 'desc');
     first.focus({ preventScroll: true });
     pinned = first;
     var section = first.closest('section.pair');
@@ -146,6 +149,11 @@
     var k = e.key;
     if (k === 'n' || k === 'j') step(1);
     else if (k === 'p' || k === 'k' || k === 'N') step(-1);
+    else if ((k === 'ArrowDown' || k === 'ArrowUp' || k === 'PageDown' || k === 'PageUp') && pinned && !tip.hidden && tip.scrollHeight > tip.clientHeight) {
+      // A long pinned tooltip scrolls from the keyboard.
+      var line = k.indexOf('Page') === 0 ? tip.clientHeight - 24 : 40;
+      tip.scrollBy(0, k === 'ArrowDown' || k === 'PageDown' ? line : -line);
+    }
     else if (k === 'Escape') {
       if (pinned) pinned.removeAttribute('aria-describedby');
       pinned = null;

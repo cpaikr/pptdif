@@ -688,7 +688,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     let data: Vec<Value> = all.iter().map(difference_data).collect();
     let _ = writeln!(
         out,
-        r#"</div></main><div id="tip" role="tooltip" hidden></div><script type="application/json" id="diffs">{}</script><script>{SCRIPT}</script></body></html>"#,
+        r#"</div></main><div id="tip" role="tooltip" hidden></div><div id="desc" hidden></div><script type="application/json" id="diffs">{}</script><script>{SCRIPT}</script></body></html>"#,
         inline_json(&Value::Array(data))
     );
     out
