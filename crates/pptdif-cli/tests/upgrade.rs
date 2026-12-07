@@ -237,6 +237,9 @@ fn upgrade_replaces_the_running_executable_after_verifying_it() {
 
     let current = envelope(&fixture.run(Some(CURRENT), &["upgrade"]), true);
     assert_eq!(current["result"]["status"], "up_to_date");
+    // The replaced image no longer runs, so even an upgrade with nothing to
+    // install removes it.
+    assert_eq!(fixture.leftovers(".pptdif-old-"), 0);
     let ahead = envelope(&fixture.run(Some("999.0.0"), &["upgrade"]), true);
     assert_eq!(ahead["result"]["status"], "ahead");
 }

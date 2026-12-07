@@ -240,6 +240,9 @@ fn executable_from_archive(archive: &[u8], root: &str) -> Result<Vec<u8>, Failur
             return Err(invalid(&format!("holds an unexpected entry {name}")));
         }
     }
+    if let Some(missing) = ARCHIVE_EXTRAS.iter().find(|extra| !extras.iter().any(|file| file == *extra)) {
+        return Err(invalid(&format!("has no {root}/{missing}")));
+    }
     executable.ok_or_else(|| invalid(&format!("has no {root}/{ARCHIVE_EXECUTABLE}")))
 }
 
@@ -399,6 +402,10 @@ pub fn run(check: bool) -> Result<Report, Failure> {
     // A real upgrade reads the manifest under the lock, so one that waited
     // on another never installs an older release than that one did.
     let _lock = if check { None } else { Some(installation.lock()?) };
+    // Leftovers go even when no upgrade follows; `--check` changes nothing.
+    if !check {
+        installation.remove_leftovers();
+    }
     let (origin, https_only) = release_check::release_origin();
     let manifest_url = format!("{origin}{}", release_check::LATEST_MANIFEST_PATH);
     let body = http::get(&manifest_url, https_only, MANIFEST_TIMEOUT, MAX_MANIFEST_BYTES)
@@ -425,7 +432,6 @@ pub fn run(check: bool) -> Result<Report, Failure> {
         return Ok(installation.report(Status::UpdateAvailable, &release));
     }
 
-    installation.remove_leftovers();
     let archive_url = format!("{origin}{}{}/{}", release_check::DOWNLOAD_PATH_PREFIX, release.tag, archive.name);
     let bytes = http::get(&archive_url, https_only, ARCHIVE_TIMEOUT, MAX_ARCHIVE_BYTES)
         .map_err(|error| get_failure("release archive", error))?
@@ -603,8 +609,15 @@ mod tests {
             zip(&entries)
         };
         assert_eq!(executable_from_archive(&packed(&[]), root).unwrap(), b"exe");
-        let without_directory = zip(&[(&format!("{root}/pptdif.exe"), b"exe")]);
+        let without_directory = zip(&[
+            (&format!("{root}/pptdif.exe"), b"exe"),
+            (&format!("{root}/README.md"), b"readme"),
+            (&format!("{root}/LICENSE.md"), b"license"),
+        ]);
         assert_eq!(executable_from_archive(&without_directory, root).unwrap(), b"exe");
+        let without_license =
+            zip(&[(&format!("{root}/pptdif.exe"), b"exe"), (&format!("{root}/README.md"), b"readme")]);
+        assert_eq!(executable_from_archive(&without_license, root).unwrap_err().code, "release_invalid");
 
         for (extra, why) in [
             ((format!("{root}/other.dll")), "an unexpected file"),
