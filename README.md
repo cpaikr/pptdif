@@ -6,7 +6,7 @@ matched by content, so an inserted or reordered slide is one change, not
 every slide after it. Agents read its JSON; people will read its
 side-by-side HTML report. It needs no PowerPoint.
 
-**Status:** milestones M0 to M5 are done; v0.0.1 is the first release.
+**Status:** milestones M0 to M5 are done; v0.0.2 is the latest release.
 `inspect`, `text`, and `compare` (JSON, text, and a self-contained HTML
 report) cover slides, shapes, text, notes, geometry, formatting (inherited
 through layouts, masters, and themes, and checked against PowerPoint),
