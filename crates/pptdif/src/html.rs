@@ -6,7 +6,7 @@
 //! The report draws what the comparison paired (`Comparison::slides`); it
 //! never pairs anything again, so it cannot disagree with the JSON. Slides
 //! are schematic (shapes with their text and tables) unless the caller hands
-//! in slide images, which PowerPoint renders; differences are then outlined
+//! in slide images, which PowerPoint renders; differences are then tinted
 //! over them. Everything is inline: no external URL is fetched.
 
 use std::collections::{BTreeMap, HashMap};

@@ -248,21 +248,21 @@ body.only-changes section.pair.same { display: none; }
 .imaged .cell { border-color: transparent; }
 mark { background: var(--mark); color: inherit; border-radius: 2px; }
 
-/* Differences: a coloured outline by status, and a shape cue beyond colour. */
-.d { --c: var(--changed); cursor: pointer; }
+/* Differences: a tint by status, no border, so neighbouring differences
+   (a row of table cells) stay readable; the one border belongs to the
+   current difference. Removed and moved carry a hatch as a cue beyond
+   colour. On the slide, multiply keeps its own text and rules showing. */
+.d { --c: var(--changed); --tint: color-mix(in srgb, var(--c) 24%, transparent); cursor: pointer; }
 .d[data-s="added"] { --c: var(--added); }
 .d[data-s="removed"] { --c: var(--removed); }
 .d[data-s="moved"] { --c: var(--moved); }
-.shape.d, .para.d, .cell.d {
-  outline: 2px solid var(--c);
-  outline-offset: 1px;
-  background-color: color-mix(in srgb, var(--c) 9%, transparent);
-}
-.d[data-s="removed"] { outline-style: dashed; }
-.d[data-s="moved"] { outline-style: double; outline-width: 4px; }
+.shape.d, .para.d, .cell.d { outline: 0; background-color: var(--tint); }
+.slide .shape.d, .slide .para.d, .slide .cell.d { mix-blend-mode: multiply; }
+:is(.shape, .para, .cell).d[data-s="removed"] { background-image: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--c) 30%, transparent) 4px 6px); }
+:is(.shape, .para, .cell).d[data-s="moved"] { background-image: repeating-linear-gradient(0deg, transparent 0 4px, color-mix(in srgb, var(--c) 30%, transparent) 4px 6px); }
 .cell.d { position: relative; z-index: 1; }
 .slide.d { box-shadow: 0 0 0 3px var(--c), 0 4px 14px rgba(27, 36, 48, 0.08); }
-.d.hov { background-color: color-mix(in srgb, var(--c) 22%, transparent); outline-width: 3px; z-index: 3; }
+.d.hov { --tint: color-mix(in srgb, var(--c) 40%, transparent); z-index: 3; }
 .d.cur {
   outline: 3px solid var(--sign);
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 45%, transparent);

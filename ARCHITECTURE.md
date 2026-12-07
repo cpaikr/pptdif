@@ -170,7 +170,7 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - [`crates/pptdif/tests/report.rs`](crates/pptdif/tests/report.rs) checks
   the report is one self-contained document holding every pair and change,
   escaped, with changes marked on both slides (shapes, changed words,
-  table cells) and images under the outlines; the
+  table cells) and images under the tints; the
   CLI tests cover `-o`, `--force`, and never replacing a deck. The report
   was checked in a browser on the demo pair
   (`cargo run -p pptdif-fixtures --example write_demo -- DIR`) and on an
