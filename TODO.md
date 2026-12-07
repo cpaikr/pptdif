@@ -13,6 +13,12 @@ holds what is left. Remove an item when it lands.
 
 ## Verification
 
+- **First real `pptdif upgrade`.** v0.0.2 to v0.0.3 on Windows: confirms
+  the archive layout `upgrade` expects (`7z a` writing
+  `pptdif-<tag>-<target>/` entries with `/` separators, so
+  `upgrade.rs` accepts `\` too) and the replacement outside tests.
+  Record the result in PLAN.md, "Upgrade".
+
 Facts the code relies on that need a PowerPoint-saved deck before they
 count as verified:
 

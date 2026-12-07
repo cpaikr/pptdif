@@ -50,6 +50,10 @@ Status:
   `comparison: equal` (once any evidence it cached before publication is a
   day old, or `release-check-v1.json` is removed), and v0.0.2 users first
   see a notice when v0.0.3 is published.
+- `pptdif upgrade` is implemented (2026-12-07; see "Upgrade") and also
+  first ships in v0.0.2. Its first real replacement is v0.0.2 to v0.0.3 on
+  Windows, which verifies the archive layout it expects
+  ([TODO.md](TODO.md)).
 - Next action: real decks in `fixtures/private/` check slide pairing and
   inheritance ([TODO.md](TODO.md)).
 
@@ -231,6 +235,8 @@ input and exporting slide images.
   [--slide N] [--kind KIND,...] [--limit N] [--all] [--tolerance PT]
   [--align content|position] [--force]`. HTML requires `-o`; it never
   overwrites an input.
+- `pptdif version [--check]` and `pptdif upgrade [--check]`: see "Update
+  checks" and "Upgrade".
 
 ## Process contract
 
@@ -243,8 +249,8 @@ the same error codes, with `powerpoint_failed` in place of `excel_failed`.
 ## Update checks
 
 pptdif follows the mytech CLI version checking practice as darty applies
-it (`cpaikr/darty`, `plans/cli-version-checking.md`, v0.6.3), without
-darty's `upgrade` command: pptdif never installs anything.
+it (`cpaikr/darty`, `plans/cli-version-checking.md`, v0.6.3). Checks never
+install anything; `pptdif upgrade` (below) does, on request.
 
 - **Where.** `crates/pptdif-cli/src/release_check.rs`; the library has no
   network access. The only request is a GET of
@@ -272,7 +278,8 @@ darty's `upgrade` command: pptdif never installs anything.
   is `x86_64-pc-windows-msvc` on Windows x64, and other platforms build
   from source, which every tagged release supports. A newer release
   without this build's archive is `incomplete_distribution`. The notice
-  names both update paths: the archive and `cargo install ... --tag`.
+  names the update path for this build: `pptdif upgrade` for a release
+  archive build, `cargo install ... --tag` for a source build.
 - **Cache and budget.** `release-check-v1.json` under the user cache
   directory (`PPTDIF_CACHE_DIR` overrides it), replaced atomically. Refresh
   after 24 hours; after a failure, retry after 1 hour. The attempt is saved
@@ -290,6 +297,57 @@ darty's `upgrade` command: pptdif never installs anything.
   (version, tag, source revision, one `{target, archive, sha256}` per
   archive) and creates the release as a draft, publishing it once every
   asset is attached.
+
+## Upgrade
+
+`pptdif upgrade` follows darty's upgrade (`cpaikr/darty`,
+`plans/cli-upgrade.md`, v0.7.0), asked for by the owner on 2026-12-07,
+without its installers and receipts.
+
+- **Ownership.** pptdif has no installer, so the build records its origin:
+  the release workflow sets `PPTDIF_ARCHIVE_TARGET` when it builds the
+  archive, and only an executable built with it replaces itself. A source
+  build (`cargo install`, a checkout) fails with `unmanaged_installation`
+  before any request, so `upgrade` never fights cargo over an executable.
+  `pptdif version` reports `installation: release_archive | source`. Unlike
+  darty's receipt, this does not pin the executable's path or digest: an
+  archive's `pptdif.exe` may be moved anywhere and still upgrades in place.
+- **Release discovery and trust.** The same latest-release manifest as the
+  check (15 s timeout), then
+  `releases/download/<tag>/pptdif-<tag>-<target>.zip` (at most 64 MiB,
+  300 s). The manifest's archive name must be exactly that and its
+  `sha256` must match the bytes; the archive must hold exactly
+  `pptdif-<tag>-<target>/{pptdif.exe, README.md, LICENSE.md}` as regular
+  files; the staged executable must print `pptdif <version>` for
+  `--version` within 10 seconds. GitHub immutable releases are not
+  enabled, so trust rests on these checks and the maintainer-only release
+  workflow.
+- **Replacement.** Stage as `.pptdif-new-<pid>.exe` beside the executable
+  and refuse when its canonical path leaves the directory (a packaged
+  app's shell redirecting writes). Windows renames the running executable
+  aside to `.pptdif-old-<pid>.exe` and moves the new one in; Unix keeps a
+  hard-link backup and renames over it. A failed move restores the old
+  executable, or fails with `upgrade_recovery_required` naming the rename
+  that restores it. The next upgrade removes leftovers.
+- **Concurrency.** `.pptdif-upgrade.lock` beside the executable, held with
+  `File::try_lock` (Rust 1.89, the reason for the toolchain bump) before
+  the manifest is read, so an upgrade that waited on another never
+  installs an older release than that one did; a second upgrade fails with
+  `upgrade_in_progress`. The OS releases the lock when a process dies; the
+  lock file stays. A process killed between moving the old executable
+  aside and moving the new one in leaves only `.pptdif-old-<pid>.exe`,
+  which the installation guide says to rename back.
+- **Output.** One envelope; `result` is `{status, currentVersion,
+  latestVersion, target, releaseUrl, executable}` with `status`
+  `up_to_date`, `ahead`, `update_available` or `incomplete_distribution`
+  (`--check` only), or `upgraded`. `--check` downloads no archive. A
+  missing target archive fails a real upgrade with `release_incomplete`.
+  stderr stays empty (no progress lines, unlike darty), keeping the process
+  contract. `PPTDIF_NO_UPDATE_CHECK` does not apply.
+- **Tests.** Debug builds honor `PPTDIF_FIXTURE_ARCHIVE_TARGET` and
+  `PPTDIF_FIXTURE_VERSION` so `tests/upgrade.rs` can run a copied test
+  executable as an older archive build against a local origin. Passed on
+  Windows 11 x64 on 2026-12-07, replacing the running executable.
 
 ## HTML report
 
