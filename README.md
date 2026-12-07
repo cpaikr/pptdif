@@ -51,8 +51,11 @@ the CLI. See [PLAN.md](PLAN.md).
   changed slides instead, which takes about a minute. The report never
   replaces a compared deck, and replaces another file only with `--force`.
 
-- `pptdif version [--check]` prints the version and release target; with
-  `--check`, how it compares with the latest published release.
+- `pptdif version [--check]` prints the version, release target, and how
+  pptdif was installed; with `--check`, how it compares with the latest
+  published release.
+- `pptdif upgrade [--check]` replaces a release archive's `pptdif.exe` with
+  the latest release; `--check` only reports what it would do.
 
 `inspect`, `text`, and `compare` accept `--format text`. Run
 `pptdif <command> --help` for details.
@@ -87,7 +90,18 @@ envelope; the result and exit status never change. The request goes to
 cached under the user cache directory (`%LOCALAPPDATA%\pptdif\cache` on
 Windows; `PPTDIF_CACHE_DIR` overrides it). `pptdif version --check` reports
 the check on request. Set `PPTDIF_NO_UPDATE_CHECK=1` to turn checks off.
-pptdif never installs updates; see
+Checks never install anything.
+
+### Upgrading
+
+`pptdif upgrade` installs the latest release over an executable extracted
+from a release archive: it downloads this platform's archive, checks it
+against the SHA-256 in the release manifest, runs the new executable to
+confirm its version, and swaps it in. The replaced executable stays beside
+it as `.pptdif-old-<pid>.exe` until the next upgrade removes it.
+`pptdif upgrade --check` reports what an upgrade would do without
+downloading the archive. A build from source fails with
+`unmanaged_installation`; update it with cargo. See
 [installation](skills/pptdif/references/installation.md#updating).
 
 ## Building

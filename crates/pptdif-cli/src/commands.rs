@@ -160,11 +160,15 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             let mut result = serde_json::json!({
                 "version": crate::VERSION,
                 "target": crate::release_check::TARGET,
+                "installation": crate::upgrade::installation(),
             });
             if check {
                 result["releaseCheck"] = json(&crate::release_check::explicit_check());
             }
             Ok(Output::Json { result, warnings: Vec::new() })
+        }
+        Command::Upgrade { check } => {
+            Ok(Output::Json { result: json(&crate::upgrade::run(check)?), warnings: Vec::new() })
         }
     }
 }

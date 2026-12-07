@@ -20,9 +20,13 @@ pptdif.workspace = true
 same-file.workspace = true
 humantime.workspace = true
 ureq.workspace = true
+sha2.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 pptdif-fixtures.workspace = true
+sha2.workspace = true
+zip.workspace = true

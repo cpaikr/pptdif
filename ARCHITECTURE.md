@@ -62,9 +62,13 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   hidden PowerPoint opens both decks read-only in one session and exports
   the changed slides as PNG into a scratch folder removed before the
   command returns. PowerPoint draws; it never reads a deck for the
-  comparison. [release_check.rs](crates/pptdif-cli/src/release_check.rs)
-  is pptdif's only network access: the cached, advisory update check
-  (PLAN.md, "Update checks"). The library never touches the network.
+  comparison. pptdif reaches the network only through
+  [http.rs](crates/pptdif-cli/src/http.rs), for GitHub release files: the
+  cached, advisory update check in
+  [release_check.rs](crates/pptdif-cli/src/release_check.rs), and the
+  explicit self-replacement in [upgrade.rs](crates/pptdif-cli/src/upgrade.rs),
+  which only a release archive build performs (PLAN.md, "Update checks" and
+  "Upgrade"). The library never touches the network.
 - [`crates/pptdif-fixtures`](crates/pptdif-fixtures/src/lib.rs) assembles
   synthetic decks from hand-written XML parts (and image and chart parts)
   for tests. No shipped crate depends on it.
@@ -132,7 +136,11 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - Exit 0 means `ok: true`; 1 is an execution failure with a stable
   `error.code` (`file_not_found`, `invalid_archive`, `unsupported_format`,
   `invalid_xml`, `invalid_argument`, `output_exists`, `io_error`, and
-  `internal_error` for a panic, which is a bug); 2 is an invalid invocation
+  `internal_error` for a panic, which is a bug; `upgrade` adds
+  `unmanaged_installation`, `release_unavailable`, `release_invalid`,
+  `release_incomplete`, `verification_failed`, `version_uncomparable`,
+  `upgrade_in_progress`, `upgrade_failed`, and
+  `upgrade_recovery_required`); 2 is an invalid invocation
   (`invalid_invocation`).
 - Bare `pptdif` prints exactly `pptdif --help`.
 - `metadata` is `{tool: "pptdif", version, contract}`.
@@ -144,7 +152,11 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   with update checks off;
   [`crates/pptdif-cli/tests/release_check.rs`](crates/pptdif-cli/tests/release_check.rs)
   covers the update check against a local release origin
-  (`PPTDIF_RELEASE_ORIGIN`, honored by debug builds only).
+  (`PPTDIF_RELEASE_ORIGIN`, honored by debug builds only), and
+  [`crates/pptdif-cli/tests/upgrade.rs`](crates/pptdif-cli/tests/upgrade.rs)
+  has a copied test executable, posing as an older release archive build,
+  upgrade itself from one (`PPTDIF_FIXTURE_ARCHIVE_TARGET` and
+  `PPTDIF_FIXTURE_VERSION`, also debug only).
 - [`crates/pptdif/tests/reader.rs`](crates/pptdif/tests/reader.rs) reads
   synthetic decks, including shapes writer libraries never produce
   (markup-compatibility blocks, OLE previews, nested groups).

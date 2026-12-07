@@ -12,7 +12,7 @@ platforms, build from source.
 
 ## From source
 
-With a Rust toolchain (1.88 or later):
+With a Rust toolchain (1.89 or later):
 
 ```bash
 cargo install --locked --git https://github.com/cpaikr/pptdif pptdif-cli
@@ -30,17 +30,31 @@ and use `target/release/pptdif` (`pptdif.exe` on Windows).
 
 A JSON `compare` checks GitHub for the latest release when its cached
 answer is a day old (after a failed request, an hour) and, when one is newer, adds an `update_available` advisory to its
-envelope naming the version and the release page. `pptdif version --check`
-reports the check on request. To update, repeat how pptdif was installed: download the
-newer archive and replace `pptdif.exe`, or rerun the `cargo install`
-command above with `--tag v<version>` (for example `--tag v0.0.2`).
-pptdif never updates itself.
+envelope naming the version and how to update. `pptdif version --check`
+reports the check on request, and its `installation` says how pptdif was
+installed.
+
+- From a release archive (`installation: release_archive`): run
+  `pptdif upgrade`. It downloads the newer archive, verifies its SHA-256
+  and version, and replaces `pptdif.exe` in place; `pptdif upgrade --check`
+  only reports what it would do. Releases before v0.0.2 have no `upgrade`
+  command: download the archive and replace `pptdif.exe` once by hand.
+- From source (`installation: source`): rerun the `cargo install` command
+  above with `--tag v<version>` (for example `--tag v0.0.3`).
+  `pptdif upgrade` refuses with `unmanaged_installation`.
+
+pptdif never updates itself without `pptdif upgrade`. If an upgrade fails,
+its `error.message` says whether the installation was left unchanged, and
+`upgrade_recovery_required` names the one rename that restores it. If an
+upgrade was killed and `pptdif.exe` is missing, rename the
+`.pptdif-old-<pid>.exe` beside it back to `pptdif.exe`.
 
 The check needs `github.com`; it adds at most 1.5 seconds to a comparison
 and caches what it learned under `%LOCALAPPDATA%\pptdif\cache` (Windows),
 `~/Library/Caches/pptdif` (macOS), or `$XDG_CACHE_HOME/pptdif` or
 `~/.cache/pptdif` (elsewhere); `PPTDIF_CACHE_DIR` moves it.
-`PPTDIF_NO_UPDATE_CHECK=1` turns checks off.
+`PPTDIF_NO_UPDATE_CHECK=1` turns checks off; it does not affect
+`pptdif upgrade`, which asks GitHub only when run.
 
 ## After installing
 

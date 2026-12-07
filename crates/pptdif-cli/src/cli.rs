@@ -22,6 +22,8 @@ Updates:
   there is something to report, adds an advisories list to the envelope;
   it never changes the result or exit status. pptdif version --check
   reports the check. PPTDIF_NO_UPDATE_CHECK=1 turns checks off.
+  pptdif upgrade installs the latest release over a release archive's
+  pptdif.exe; pptdif never updates itself otherwise.
 
 pptdif reads .pptx and .pptm files (and their template and show variants)
 as saved; it needs no PowerPoint. A not_compared warning names content it
@@ -203,10 +205,32 @@ Reading the result:
 --check reports how this version compares with the latest release, using
 what pptdif learned from GitHub in the last day or asking again (at most
 once an hour after a failed attempt), how fresh that evidence is, and any
-problem reaching it; problems are part of the result, not a failure. PPTDIF_NO_UPDATE_CHECK=1 turns checks off. pptdif never installs
-anything.")]
+problem reaching it; problems are part of the result, not a failure.
+PPTDIF_NO_UPDATE_CHECK=1 turns checks off. installation says how this
+pptdif was installed: release_archive (pptdif upgrade updates it) or source
+(cargo install updates it).")]
     Version {
         /// Compare with the latest published release.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Replace this pptdif.exe with the latest release.
+    #[command(after_help = "Examples:
+  pptdif upgrade --check
+  pptdif upgrade
+
+Only an executable from a release archive upgrades itself; one built from
+source (cargo install) fails with unmanaged_installation and names the cargo
+command that updates it. upgrade asks GitHub for the latest release, downloads this
+platform's archive, checks it against the release's SHA-256, runs the new
+executable to confirm its version, and swaps it in beside the running one,
+which stays as .pptdif-old-<pid>.exe until the next upgrade removes it.
+result.status is up_to_date, ahead, update_available or
+incomplete_distribution (with --check), or upgraded. --check downloads no
+archive. PPTDIF_NO_UPDATE_CHECK does not apply: upgrade is always explicit.")]
+    Upgrade {
+        /// Report what an upgrade would do without downloading or changing
+        /// anything.
         #[arg(long)]
         check: bool,
     },
@@ -219,6 +243,7 @@ impl Command {
             Self::Text { .. } => "text",
             Self::Compare { .. } => "compare",
             Self::Version { .. } => "version",
+            Self::Upgrade { .. } => "upgrade",
         }
     }
 }
