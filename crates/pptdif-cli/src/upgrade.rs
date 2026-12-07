@@ -202,8 +202,9 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The executable from a release archive, which must hold exactly the
 /// files the release workflow packs, under `root`.
-// Unverified: the layout follows what the workflow's `7z a` writes; it is
-// first observed when a release with `upgrade` upgrades to a later one.
+// Observed in the v0.0.2 archive: `7z a` writes a root directory entry and
+// the three files, with `/` separators. `\` is still accepted in case a
+// later 7-Zip writes it.
 fn executable_from_archive(archive: &[u8], root: &str) -> Result<Vec<u8>, Failure> {
     let invalid = |detail: &str| unchanged("release_invalid", &format!("The release archive {detail}"));
     let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|_| invalid("is not a readable zip archive"))?;
