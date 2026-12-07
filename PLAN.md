@@ -45,8 +45,8 @@ Status:
   archive when a `v*` tag is pushed. v0.0.1 and v0.0.2 are released.
 - Update checks (2026-12-06; see "Update checks") first ship in v0.0.2
   (released 2026-12-07). v0.0.1 has neither the check nor a release
-  manifest, so its users are never notified. After publication, `pptdif version --check` on v0.0.2 should report
-  `comparison: equal` (once any evidence it cached before publication is a
+  manifest, so its users are never notified. After publication,
+  `pptdif version --check` on v0.0.2 should report `comparison: equal` (once any evidence it cached before publication is a
   day old, or `release-check-v1.json` is removed), and v0.0.2 users first
   see a notice when v0.0.3 is published.
 - `pptdif upgrade` (2026-12-07; see "Upgrade") also first ships in
