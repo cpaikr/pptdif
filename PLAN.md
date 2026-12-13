@@ -380,8 +380,10 @@ without its installers and receipts.
   `gridCol` widths, `tr` heights, and spans) is outlined in its status
   colour. Changes with no place on the slide (notes, comments, deck-wide
   objects) are listed under the slide. Differences are numbered across the
-  report: `n`/`j` and `p`/`k`/Shift+N step through them across slides,
-  and hovering one lights it and its counterpart and shows both values
+  report: `n`/`j` and `p`/`k` step through them across slides, with Shift
+  to the first one on the next or previous changed slide (keycaps under the
+  slide list name the keys), and hovering one lights it and its
+  counterpart and shows both values
   ("81 → 941") and changed properties in a tooltip. A long changed text is
   shown there once, with removed words struck and added ones marked where
   they sit and long unchanged stretches cut to their ends, and so is a text

@@ -54,6 +54,8 @@ fn the_report_is_one_self_contained_document() {
             assert!(html.contains(&format!("\"id\":\"{}\"", change.id)), "{}", change.id);
         }
     }
+    // The keys that step through the changes are named beside the slides.
+    assert!(html.contains("<kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>다음 변경 슬라이드</dd>"));
     // Slide text is escaped; changed words are marked where they sit.
     assert!(html.contains("Plan &lt;draft&gt;") && !html.contains("Plan <draft>"));
     assert!(html.contains("<mark>steel</mark>") && html.contains("<mark>timber</mark>"));
@@ -137,6 +139,8 @@ fn a_deck_against_itself_reports_no_changes() {
     let c = diff::compare("a.pptx", &a, "a.pptx", &a, CompareOptions::default());
     let html = render(&c, &a, &a, &Report::default());
     assert!(!html.contains("data-d="));
+    // With nothing to step through, no keys are offered.
+    assert!(!html.contains("<kbd>"));
     assert!(html.contains("pair same") && html.contains("차이 없음"));
 }
 

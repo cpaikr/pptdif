@@ -157,14 +157,33 @@
     var n = cur < 0 ? (delta > 0 ? 0 : D.length - 1) : (cur + delta + D.length) % D.length;
     select(n, true);
   }
+  // The first difference of each slide (and of the deck-wide changes), in
+  // report order; a slide without differences is passed over.
+  var starts = [];
+  D.forEach(function (d, n) {
+    if (!n || section(n) !== section(n - 1)) starts.push(n);
+  });
+  function section(n) {
+    return at[n][0] && at[n][0].closest('section.pair');
+  }
+  function stepSlide(delta) {
+    if (!starts.length) return;
+    var i = starts.filter(function (n) { return n <= cur; }).length - 1;
+    if (i < 0) i = delta > 0 ? 0 : starts.length - 1;
+    else i = (i + delta + starts.length) % starts.length;
+    select(starts[i], true);
+  }
   document.getElementById('next').onclick = function () { step(1); };
   document.getElementById('prev').onclick = function () { step(-1); };
 
   document.addEventListener('keydown', function (e) {
-    if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     var k = e.key;
-    if (k === 'n' || k === 'j') step(1);
-    else if (k === 'p' || k === 'k' || k === 'N') step(-1);
+    // Shift is read from the event, so Caps Lock does not change the step.
+    var letter = k.toLowerCase();
+    var go = e.shiftKey ? stepSlide : step;
+    if (letter === 'n' || letter === 'j') go(1);
+    else if (letter === 'p' || letter === 'k') go(-1);
     else if ((k === 'ArrowDown' || k === 'ArrowUp' || k === 'PageDown' || k === 'PageUp') && pinned && !tip.hidden && tip.scrollHeight > tip.clientHeight) {
       // A long pinned tooltip scrolls from the keyboard.
       var line = k.indexOf('Page') === 0 ? tip.clientHeight - 24 : 40;
