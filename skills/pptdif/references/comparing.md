@@ -82,6 +82,11 @@ added, removed, or holding other slides), `layout` and `master`
 - Pairing is by content: two slides that share a title and most text pair
   even when one was rewritten. When a pairing looks wrong, compare with
   `--align position` or read both slides with `pptdif text`.
+- A table deleted and pasted again with new figures still pairs, and its
+  cells are compared, when its row names and first-row headings mostly
+  match. Otherwise (rows named only by years, or a title row above the
+  headings, with most figures changed) it is listed as one `shape` removed
+  and one added.
 - `not_compared` content (SmartArt, embedded objects, media, ink,
   animations) can change without a change being listed; say so when it is
   present and matters.

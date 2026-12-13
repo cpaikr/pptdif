@@ -156,7 +156,13 @@ input and exporting slide images.
    2. the same `cNvPr` id and the same name (stable within one file's save
       history, not across decks assembled by copy-and-paste);
    3. content similarity (text tokens, picture hash, table content) with
-      geometry as a tie-break, best pair first, ties by index.
+      geometry as a tie-break, best pair first, ties by index;
+   4. for tables, their labels (each row's first cell holding a word, and
+      the first row; the less alike of the two at least `MIN_SIMILARITY`),
+      content deciding among tables with the same labels. A table pasted
+      again with new figures keeps nothing else. Rows named only by
+      numbers or years, and a title banner above the header, give it
+      nothing to go by.
 
    The rest are `onlyBase` or `onlyOther`. Group shapes pair first, then
    their children. A changed z-order is a property of the shape.
