@@ -8,3 +8,8 @@ __pycache__/
 
 # Rust build output.
 /target/
+
+# sjskills.toml selects project skills; the skill copies and
+# .sjskills/state.json are tracked, transaction scratch is local.
+/.sjskills/quarantine/
+/.sjskills/recovery/
