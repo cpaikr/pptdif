@@ -120,6 +120,83 @@ fn tables_report_cells_rows_and_columns() {
 }
 
 #[test]
+fn a_table_pasted_again_with_new_figures_pairs_by_its_labels() {
+    let base: &[&[&str]] =
+        &[&["", "2026", "2027"], &["Timber", "10", "20"], &["Steel", "30", "40"], &["Total", "40", "60"]];
+    let other: &[&[&str]] = &[
+        &["", "2026", "2027"],
+        &["Timber", "11", "21"],
+        &["Steel", "31", "41"],
+        &["Glass", "5", "6"],
+        &["Total", "47", "68"],
+    ];
+    // Another id and name, and no figure in common.
+    let a = deck(vec![one(&table(10, "Table 9", base))]);
+    let b = deck(vec![one(&table(6, "Table 5", other))]);
+    for (c, added) in [(compare(&a, &b), Status::OnlyOther), (compare(&b, &a), Status::OnlyBase)] {
+        assert!(of(&c, Kind::Shape).iter().all(|x| x.status == Status::Changed), "{:?}", changes(&c));
+        let cells = of(&c, Kind::Table);
+        assert_eq!(cells.iter().filter(|x| x.status == Status::Changed).count(), 6, "{:?}", changes(&c));
+        assert_eq!(cells.iter().filter(|x| x.status == added).count(), 1, "{:?}", changes(&c));
+    }
+}
+
+#[test]
+fn of_tables_with_the_same_labels_the_closest_pair() {
+    let t = |id: u32, name: &str, v: [&str; 6]| {
+        let rows: &[&[&str]] =
+            &[&["", "2026", "2027"], &["Timber", v[0], v[1]], &["Steel", v[2], v[3]], &["Glass", v[4], v[5]]];
+        table(id, name, rows)
+    };
+    let north = t(10, "North", ["10", "20", "30", "40", "15", "25"]);
+    let south = t(11, "South", ["50", "60", "70", "80", "55", "65"]);
+    // Pasted again in the other order, each keeping one figure: too few
+    // for content alone to pair them.
+    let south_again = t(20, "Table 1", ["51", "61", "71", "80", "56", "66"]);
+    let north_again = t(21, "Table 2", ["10", "22", "32", "42", "17", "27"]);
+    let c = compare(&deck(vec![one(&[north, south].concat())]), &deck(vec![one(&[south_again, north_again].concat())]));
+    let mut pairs: Vec<(String, String)> = of(&c, Kind::Table)
+        .iter()
+        .map(|x| {
+            let name = |s: &Option<diff::Side>| s.as_ref().unwrap().shape.as_ref().unwrap().name.clone();
+            (name(&x.base), name(&x.other))
+        })
+        .collect();
+    pairs.sort();
+    pairs.dedup();
+    assert_eq!(pairs, [("North".into(), "Table 2".into()), ("South".into(), "Table 1".into())]);
+}
+
+#[test]
+fn tables_sharing_only_headings_row_markers_or_a_total_stay_apart() {
+    let unpaired = |x: &[&[&str]], y: &[&[&str]]| {
+        let c = compare(&deck(vec![one(&table(10, "Table 9", x))]), &deck(vec![one(&table(6, "Table 5", y))]));
+        let statuses: Vec<Status> = of(&c, Kind::Shape).iter().map(|x| x.status).collect();
+        assert!(of(&c, Kind::Table).is_empty(), "{:?}", changes(&c));
+        assert!(statuses.contains(&Status::OnlyBase) && statuses.contains(&Status::OnlyOther), "{:?}", changes(&c));
+    };
+    unpaired(
+        &[&["", "2026", "2027", "2028"], &["Timber", "10", "20", "30"]],
+        &[&["", "2026", "2027", "2028"], &["Wages", "7", "8", "9"]],
+    );
+    unpaired(
+        &[&["No.", "Name", "Cost"], &["1", "Timber", "10"], &["2", "Steel", "20"]],
+        &[&["No.", "Name", "Cost"], &["1", "Wages", "7"], &["2", "Rent", "8"]],
+    );
+    // No row but the total has a name.
+    unpaired(
+        &[&["No.", "2026", "2027"], &["1", "10", "20"], &["2", "30", "50"], &["Total", "40", "70"]],
+        &[&["No.", "2026", "2027"], &["1", "11", "21"], &["2", "31", "51"], &["Total", "42", "72"]],
+    );
+    for (first, second) in [("1", "2"), ("A", "B"), ("가.", "나.")] {
+        unpaired(
+            &[&["No.", "Name", "Cost"], &[first, "Timber", "10"], &[second, "Steel", "20"], &["Total", "", "30"]],
+            &[&["No.", "Name", "Cost"], &[first, "Wages", "7"], &[second, "Rent", "8"], &["Total", "", "15"]],
+        );
+    }
+}
+
+#[test]
 fn chart_series_values_and_additions_are_reported() {
     let slide = |series: &[(&str, &[f64])]| {
         one(&chart_frame(7, "Chart 6", "rIdC")).part(

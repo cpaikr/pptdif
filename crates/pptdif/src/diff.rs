@@ -7,7 +7,8 @@
 //!   similarity regardless of order, so a slide that moved and was edited
 //!   is still one slide. A pair outside the longest in-order run is moved.
 //! - **Shapes** are a set: they pair by placeholder, then by id and name,
-//!   then by name, then by content ([`pair_shapes`]).
+//!   then by name, then by content, and tables then by their row and
+//!   column labels ([`pair_shapes`]).
 //! - **Paragraphs** of a paired shape, and of the notes, align as a
 //!   sequence, so a new bullet is one change.
 //!
@@ -528,7 +529,8 @@ fn shape_item(shape: &Shape) -> Item {
 
 /// Pairs shapes in steps, each over what is still unpaired, and each only
 /// where the key is unique on both sides: placeholder type and index; id
-/// and name; name; then content similarity among shapes of one kind.
+/// and name; name; then content similarity among shapes of one kind; then,
+/// for tables, their row and column labels.
 fn pair_shapes(a: &[&Shape], b: &[&Shape], work: &mut Work) -> Vec<(usize, usize)> {
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     let (mut used_a, mut used_b) = (HashSet::new(), HashSet::new());
@@ -578,12 +580,39 @@ fn pair_shapes(a: &[&Shape], b: &[&Shape], work: &mut Work) -> Vec<(usize, usize
     // A shape with nothing in it (only its kind token) has nothing to be
     // recognised by once its identity failed to match: it stays unpaired.
     let telling = |it: &Item| it.tokens.len() > 1;
-    pairs.extend(best_first(
+    let alike = best_first(
         &free_a,
         &free_b,
         |i, j| {
             let (x, y) = (&items_a[i], &items_b[j]);
             if a[i].kind == b[j].kind && telling(x) && telling(y) { align::similarity(x, y) } else { 0.0 }
+        },
+        work,
+    );
+    for &(i, j) in &alike {
+        used_a.insert(i);
+        used_b.insert(j);
+    }
+    pairs.extend(alike);
+
+    // A table pasted again with new figures keeps neither its identity nor
+    // most of its cells, only its labels. Content ranks the candidates, so
+    // of several tables with the same labels the closest pair.
+    let labels = |side: &[&Shape]| -> Vec<Option<(Item, Item)>> {
+        side.iter().map(|s| s.table.as_ref().map(objects::table_labels)).collect()
+    };
+    let (labels_a, labels_b) = (labels(a), labels(b));
+    let tables_a: Vec<usize> = free_a.into_iter().filter(|i| !used_a.contains(i) && labels_a[*i].is_some()).collect();
+    let tables_b: Vec<usize> = free_b.into_iter().filter(|j| !used_b.contains(j) && labels_b[*j].is_some()).collect();
+    pairs.extend(best_first(
+        &tables_a,
+        &tables_b,
+        |i, j| {
+            let (Some((rows_a, columns_a)), Some((rows_b, columns_b))) = (&labels_a[i], &labels_b[j]) else {
+                return 0.0;
+            };
+            let labels = align::similarity(rows_a, rows_b).min(align::similarity(columns_a, columns_b));
+            if labels >= MIN_SIMILARITY { labels + align::similarity(&items_a[i], &items_b[j]) } else { 0.0 }
         },
         work,
     ));

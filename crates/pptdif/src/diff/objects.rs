@@ -263,6 +263,28 @@ fn columns(table: &Table) -> usize {
     table.rows.iter().map(Vec::len).max().unwrap_or(0)
 }
 
+/// What names a table's rows and its columns (its first row, without the
+/// corner cell). A row is named by its first cell holding a word: a number
+/// or a lone letter before it (`1`, `A`, `가.`) only counts rows, and would
+/// make any two numbered tables alike. A row without a word goes by all its
+/// cells, so a shared total cannot speak for the rows above it. A column's
+/// name may be a year.
+pub(super) fn table_labels(table: &Table) -> (Item, Item) {
+    let item = |labels: &mut dyn Iterator<Item = String>| {
+        let mut tokens: Vec<u64> = labels.map(|l| normalize(&l)).filter(|l| !l.is_empty()).map(|l| hash(&l)).collect();
+        tokens.sort_unstable();
+        Item { key: None, tokens, shape: 0 }
+    };
+    let width = table.rows.first().map_or(0, Vec::len);
+    let is_word = |text: &String| text.chars().filter(|c| c.is_alphabetic()).nth(1).is_some();
+    let mut rows = (1..table.rows.len()).map(|r| {
+        let cells: Vec<String> = (0..table.rows[r].len()).map(|c| cell_text(table, r, c)).collect();
+        cells.iter().find(|text| is_word(text)).cloned().unwrap_or_else(|| cells.join(" "))
+    });
+    let mut columns = (1..width).map(|c| cell_text(table, 0, c));
+    (item(&mut rows), item(&mut columns))
+}
+
 /// Columns align first, by their cells' text with the header as label;
 /// rows then align by their cells in aligned columns, so an inserted
 /// column cannot break row matching.

@@ -27,8 +27,8 @@ the CLI. See [PLAN.md](PLAN.md).
   changed.
   Slides pair by title and text, so an inserted or reordered slide is one
   change and a slide moved and edited is still one slide; shapes pair by
-  placeholder, id, name, and content; paragraphs align, so a new bullet is
-  one change. Each change has a stable id and both sides' slide, shape,
+  placeholder, id, name, and content (a replaced table by its labels);
+  paragraphs align, so a new bullet is one change. Each change has a stable id and both sides' slide, shape,
   paragraph, and text. Fields (slide numbers, dates) compare by kind, so
   renumbered footers are not changes. Beyond text it reports geometry
   (beyond a tolerance, half a point by default; a placeholder that writes
