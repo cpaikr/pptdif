@@ -143,14 +143,17 @@ fn a_table_pasted_again_with_new_figures_pairs_by_its_labels() {
 
 #[test]
 fn of_tables_with_the_same_labels_the_closest_pair() {
-    let t = |id: u32, name: &str, v: [&str; 4]| {
-        table(id, name, &[&["", "2026", "2027"], &["Timber", v[0], v[1]], &["Steel", v[2], v[3]]])
+    let t = |id: u32, name: &str, v: [&str; 6]| {
+        let rows: &[&[&str]] =
+            &[&["", "2026", "2027"], &["Timber", v[0], v[1]], &["Steel", v[2], v[3]], &["Glass", v[4], v[5]]];
+        table(id, name, rows)
     };
-    let north = t(10, "North", ["10", "20", "30", "40"]);
-    let south = t(11, "South", ["50", "60", "70", "80"]);
-    // Pasted again in the other order, each keeping one figure.
-    let south_again = t(20, "Table 1", ["51", "61", "71", "80"]);
-    let north_again = t(21, "Table 2", ["10", "22", "32", "42"]);
+    let north = t(10, "North", ["10", "20", "30", "40", "15", "25"]);
+    let south = t(11, "South", ["50", "60", "70", "80", "55", "65"]);
+    // Pasted again in the other order, each keeping one figure: too few
+    // for content alone to pair them.
+    let south_again = t(20, "Table 1", ["51", "61", "71", "80", "56", "66"]);
+    let north_again = t(21, "Table 2", ["10", "22", "32", "42", "17", "27"]);
     let c = compare(&deck(vec![one(&[north, south].concat())]), &deck(vec![one(&[south_again, north_again].concat())]));
     let mut pairs: Vec<(String, String)> = of(&c, Kind::Table)
         .iter()
@@ -179,6 +182,11 @@ fn tables_sharing_only_headings_row_markers_or_a_total_stay_apart() {
     unpaired(
         &[&["No.", "Name", "Cost"], &["1", "Timber", "10"], &["2", "Steel", "20"]],
         &[&["No.", "Name", "Cost"], &["1", "Wages", "7"], &["2", "Rent", "8"]],
+    );
+    // No row but the total has a name.
+    unpaired(
+        &[&["No.", "2026", "2027"], &["1", "10", "20"], &["2", "30", "50"], &["Total", "40", "70"]],
+        &[&["No.", "2026", "2027"], &["1", "11", "21"], &["2", "31", "51"], &["Total", "42", "72"]],
     );
     for (first, second) in [("1", "2"), ("A", "B"), ("가.", "나.")] {
         unpaired(

@@ -266,7 +266,9 @@ fn columns(table: &Table) -> usize {
 /// What names a table's rows and its columns (its first row, without the
 /// corner cell). A row is named by its first cell holding a word: a number
 /// or a lone letter before it (`1`, `A`, `가.`) only counts rows, and would
-/// make any two numbered tables alike. A column's name may be a year.
+/// make any two numbered tables alike. A row without a word goes by all its
+/// cells, so a shared total cannot speak for the rows above it. A column's
+/// name may be a year.
 pub(super) fn table_labels(table: &Table) -> (Item, Item) {
     let item = |labels: &mut dyn Iterator<Item = String>| {
         let mut tokens: Vec<u64> = labels.map(|l| normalize(&l)).filter(|l| !l.is_empty()).map(|l| hash(&l)).collect();
@@ -274,9 +276,11 @@ pub(super) fn table_labels(table: &Table) -> (Item, Item) {
         Item { key: None, tokens, shape: 0 }
     };
     let width = table.rows.first().map_or(0, Vec::len);
-    let word = |text: &String| text.chars().filter(|c| c.is_alphabetic()).nth(1).is_some();
-    let mut rows = (1..table.rows.len())
-        .filter_map(|r| (0..table.rows[r].len()).map(|c| cell_text(table, r, c)).find(|text| word(text)));
+    let is_word = |text: &String| text.chars().filter(|c| c.is_alphabetic()).nth(1).is_some();
+    let mut rows = (1..table.rows.len()).map(|r| {
+        let cells: Vec<String> = (0..table.rows[r].len()).map(|c| cell_text(table, r, c)).collect();
+        cells.iter().find(|text| is_word(text)).cloned().unwrap_or_else(|| cells.join(" "))
+    });
     let mut columns = (1..width).map(|c| cell_text(table, 0, c));
     (item(&mut rows), item(&mut columns))
 }
