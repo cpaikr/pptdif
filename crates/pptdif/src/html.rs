@@ -1,13 +1,16 @@
 //! The self-contained HTML report: each slide pair side by side, shapes,
 //! paragraphs, and table cells drawn where they sit, with every difference
 //! marked on both slides. N and P step through the differences; hovering one
-//! lights it on both sides and shows both values.
+//! lights it on both sides and shows both values, or a long changed text once
+//! with its changes in place.
 //!
 //! The report draws what the comparison paired (`Comparison::slides`); it
 //! never pairs anything again, so it cannot disagree with the JSON. Slides
 //! are schematic (shapes with their text and tables) unless the caller hands
 //! in slide images, which PowerPoint renders; differences are then tinted
 //! over them. Everything is inline: no external URL is fetched.
+
+mod redline;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -16,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::diff::{Change, Comparison, Kind, ObjectChange, Side, SlidePair, Status};
 use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table};
+use redline::Part;
 
 /// Slide images by 1-based slide position, as `data:` URIs.
 #[derive(Debug, Default, Clone)]
@@ -542,6 +546,28 @@ fn shown(v: &Value) -> String {
     }
 }
 
+/// A difference's text once, as `[part, text]` pieces: a text both sides
+/// have (its format or place changed), or a changed paragraph by its word
+/// marks. Null when one side has no text or the two share too little to be
+/// read as one.
+fn merged(c: &Change) -> Value {
+    let text = |side: &Option<Side>| side.as_ref().and_then(|s| s.text.clone());
+    let (Some(base), Some(other)) = (text(&c.base), text(&c.other)) else { return Value::Null };
+    let parts = match &c.marks {
+        _ if base == other => vec![(Part::Same, base)],
+        Some(marks) => redline::weave(&base, &other, marks),
+        None => return Value::Null,
+    };
+    parts
+        .into_iter()
+        .map(|(part, text)| match part {
+            Part::Same => json!(["same", redline::fold(&text)]),
+            Part::Old => json!(["old", text]),
+            Part::New => json!(["new", text]),
+        })
+        .collect()
+}
+
 /// The page's data for one difference: what the tooltip and the off-slide
 /// list show.
 fn difference_data(d: &Difference<'_>) -> Value {
@@ -561,6 +587,7 @@ fn difference_data(d: &Difference<'_>) -> Value {
                 "base": side(&c.base),
                 "other": side(&c.other),
                 "props": props(&c.properties),
+                "merged": merged(c),
             })
         }
         Source::Deck(o) => {

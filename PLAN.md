@@ -382,7 +382,11 @@ without its installers and receipts.
   objects) are listed under the slide. Differences are numbered across the
   report: `n`/`j` and `p`/`k`/Shift+N step through them across slides,
   and hovering one lights it and its counterpart and shows both values
-  ("81 → 941") and changed properties in a tooltip. The change data is
+  ("81 → 941") and changed properties in a tooltip. A long changed text is
+  shown there once, with removed words struck and added ones marked where
+  they sit and long unchanged stretches cut to their ends, and so is a text
+  whose format or place alone changed; a text rewritten too far to mark its
+  words shows both versions. The change data is
   embedded as JSON in the page; the JSON contract is unchanged.
 - **Size:** only changed slides carry images; unchanged ones are listed.
   Image size and export time are measured in M4 before limits are set.
