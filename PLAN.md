@@ -42,19 +42,19 @@ Status:
   decks: about 50 seconds, most of it PowerPoint starting).
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
   invented demo pair) and a release workflow that builds the Windows x64
-  archive when a `v*` tag is pushed. v0.0.1, v0.0.2, and
-  v0.0.3 are released.
+  archive when a `v*` tag is pushed. v0.0.1 to v0.0.3 are
+  released.
 - Update checks (2026-12-06; see "Update checks") first ship in v0.0.2
   (released 2026-12-07). v0.0.1 has neither the check nor a release
   manifest, so its users are never notified. The published v0.0.2
   archive reports `comparison: equal` and `distribution: complete` from
   `pptdif version --check` once evidence cached before publication is
   gone (a day old, or `release-check-v1.json` removed), and
-  `upgrade --check` reports `up_to_date` (2026-12-07). v0.0.2 users
-  first see a notice when v0.0.3 is published.
+  `upgrade --check` reports `up_to_date` (2026-12-07). Once v0.0.3
+  was published, v0.0.2 reported it as `newer` (2026-12-14).
 - `pptdif upgrade` (2026-12-07; see "Upgrade") also first ships in
   v0.0.2, whose archive has the layout it expects. Its first real
-  replacement is v0.0.2 to v0.0.3 on Windows ([TODO.md](TODO.md)).
+  replacement, v0.0.2 to v0.0.3 on Windows, succeeded (2026-12-14).
 - Next action: real decks in `fixtures/private/` check slide pairing and
   inheritance ([TODO.md](TODO.md)).
 
@@ -336,6 +336,9 @@ without its installers and receipts.
   hard-link backup and renames over it. A failed move restores the old
   executable, or fails with `upgrade_recovery_required` naming the rename
   that restores it. The next upgrade removes leftovers.
+  Observed from v0.0.2 to v0.0.3 on Windows: the executable then matched
+  the published archive's, with `.pptdif-old-<pid>.exe` and the lock file
+  left beside it.
 - **Concurrency.** `.pptdif-upgrade.lock` beside the executable, held with
   `File::try_lock` (Rust 1.89, the reason for the toolchain bump) before
   the manifest is read, so an upgrade that waited on another never
