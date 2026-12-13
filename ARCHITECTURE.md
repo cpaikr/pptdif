@@ -31,7 +31,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     drawn from a comparison and the two decks, with optional slide images;
     its stylesheet and script are [html/report.css](crates/pptdif/src/html/report.css)
     and [html/report.js](crates/pptdif/src/html/report.js), inlined at
-    build time;
+    build time, and [html/redline.rs](crates/pptdif/src/html/redline.rs)
+    weaves a changed paragraph's two sides into the tooltip's one text;
   - [align.rs](crates/pptdif/src/align.rs): sequence alignment (anchors on
     unique content, similarity in the gaps, moves), for slides and
     paragraphs;

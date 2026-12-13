@@ -3,7 +3,7 @@
 use pptdif::diff::{self, CompareOptions};
 use pptdif::html::{Images, Report, render};
 use pptdif::model::Presentation;
-use pptdif_fixtures::{RawDeck, RawSlide, content_slide, placed_box, text_shape};
+use pptdif_fixtures::{RawDeck, RawSlide, content_slide, paragraphs_shape, placed_box, text_shape};
 
 const INCH: i64 = 914_400;
 
@@ -80,6 +80,30 @@ fn the_report_is_one_self_contained_document() {
     let text = diffs.as_array().unwrap().iter().position(|d| d["kind"] == "텍스트").unwrap();
     assert_eq!(html.matches(r#"class="para d" "#).count(), 2);
     assert!(html.contains(&format!(r#"data-d="{text}""#)));
+    // The tooltip's text: the sentence once, its changed word in place.
+    assert_eq!(
+        diffs[text]["merged"],
+        serde_json::json!([
+            ["same", "Order the "],
+            ["old", "timber"],
+            ["new", "steel"],
+            ["same", " railings this week"]
+        ])
+    );
+    // A change without texts has none.
+    assert!(diffs[geometry]["merged"].is_null());
+}
+
+#[test]
+fn a_text_only_its_format_changed_is_shown_once() {
+    let slide = |properties: &str| {
+        let run = format!("<a:r>{properties}<a:t>Order the railings</a:t></a:r>");
+        deck(vec![RawSlide::new(1, &paragraphs_shape(3, "Body", Some(("body", 1)), &[&run]))])
+    };
+    let (a, b) = (slide(""), slide(r#"<a:rPr b="1"/>"#));
+    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let html = render(&c, &a, &b, &Report::default());
+    assert!(html.contains(r#""merged":[["same","Order the railings"]]"#));
 }
 
 #[test]

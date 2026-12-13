@@ -33,7 +33,8 @@
     }
   }
 
-  // The tooltip: what changed and both values, built as text.
+  // The tooltip: what changed, as both values or as one text with the
+  // changed words marked, built as text.
   function el(tag, cls, text) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -56,12 +57,27 @@
     var a = d.base && d.base.text, b = d.other && d.other.text;
     if (a != null || b != null) {
       var short = (a || '').length <= 24 && (b || '').length <= 24 && (a || '').indexOf('\n') < 0 && (b || '').indexOf('\n') < 0;
-      if (short) {
+      if (short && a !== b) {
         var line = el('div', 'tip-values');
         line.appendChild(el('span', 'tip-old', value(a)));
         line.appendChild(el('span', 'tip-arrow', '→'));
         line.appendChild(el('span', 'tip-new', value(b)));
         row.appendChild(line);
+      } else if (d.merged) {
+        // One text with the changed words in place. The spoken labels stand
+        // in for the colours where only the text is read, and a changed line
+        // break gets a sign, having no ink of its own to mark.
+        var text = el('p', 'tip-merged');
+        d.merged.forEach(function (m) {
+          if (m[0] === 'same') return text.appendChild(document.createTextNode(m[1]));
+          var old = m[0] === 'old';
+          var edit = el(old ? 'del' : 'ins');
+          edit.appendChild(el('span', 'spoken', old ? '[삭제: ' : '[추가: '));
+          edit.appendChild(document.createTextNode(m[1].replace(/\n/g, old ? '↵' : '↵\n')));
+          edit.appendChild(el('span', 'spoken', ']'));
+          text.appendChild(edit);
+        });
+        row.appendChild(text);
       } else {
         var grid = el('dl', 'tip-long');
         grid.appendChild(el('dt', null, '이전'));
