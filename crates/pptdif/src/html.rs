@@ -1,8 +1,8 @@
 //! The self-contained HTML report: each slide pair side by side, shapes,
 //! paragraphs, and table cells drawn where they sit, with every difference
-//! marked on both slides. N and P step through the differences; hovering one
-//! lights it on both sides and shows both values, or a long changed text once
-//! with its changes in place.
+//! marked on both slides. N and P step through the differences, with Shift
+//! from slide to slide; hovering one lights it on both sides and shows both
+//! values, or a long changed text once with its changes in place.
 //!
 //! The report draws what the comparison paired (`Comparison::slides`); it
 //! never pairs anything again, so it cannot disagree with the JSON. Slides
@@ -659,7 +659,12 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     );
     header(&mut out, comparison, report, all.len());
     out.push_str("<main>");
+    out.push_str(r#"<div class="side">"#);
     slide_list(&mut out, comparison);
+    if !all.is_empty() {
+        key_list(&mut out);
+    }
+    out.push_str("</div>");
     out.push_str(r#"<div id="pairs">"#);
     for (pair, (on_a, on_b)) in comparison.slides.iter().zip(&sides) {
         // An unchanged slide starts collapsed to its heading, so the changed
@@ -792,6 +797,23 @@ fn slide_list(out: &mut String, comparison: &Comparison) {
     out.push_str("</nav>");
 }
 
+/// The keys `report.js` answers to, under the slide list. J and K, which do
+/// the same as N and P, are left out to keep it short.
+fn key_list(out: &mut String) {
+    out.push_str(r#"<div class="keys" role="group" aria-label="단축키"><dl>"#);
+    for (keys, action) in [
+        (&["N"][..], "다음 차이"),
+        (&["P"], "이전 차이"),
+        (&["Shift", "N"], "다음 변경 슬라이드"),
+        (&["Shift", "P"], "이전 변경 슬라이드"),
+        (&["Esc"], "설명 닫기"),
+    ] {
+        let caps = keys.iter().map(|key| format!("<kbd>{key}</kbd>")).collect::<Vec<_>>().join(" + ");
+        let _ = write!(out, "<dt>{caps}</dt><dd>{action}</dd>");
+    }
+    out.push_str("</dl></div>");
+}
+
 /// Standard base64, for embedding slide images as `data:` URIs.
 pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -829,7 +851,7 @@ mod tests {
         assert!(rule.contains("overflow-x:clip"), "{rule}");
         assert!(!["hidden", "auto", "scroll"].iter().any(|v| rule.contains(&format!("overflow-x:{v}"))), "{rule}");
         assert!(style.contains("header{position:sticky"));
-        assert!(style.contains("nav{position:sticky"));
+        assert!(style.contains(".side{position:sticky"));
     }
 
     #[test]

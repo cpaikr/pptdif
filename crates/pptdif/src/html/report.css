@@ -87,13 +87,20 @@ header {
 
 main { display: flex; align-items: flex-start; }
 
-/* The slide list drawn as one line: a station per slide. */
-nav {
+/* Beside the slides: the slide list scrolls, the keys under it stay on screen. */
+.side {
   position: sticky;
   top: var(--head, 96px);
   flex: none;
+  display: flex;
+  flex-direction: column;
   width: 248px;
-  max-height: calc(100vh - var(--head, 96px));
+  height: calc(100vh - var(--head, 96px));
+}
+/* The slide list drawn as one line: a station per slide. */
+nav {
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   padding: 16px 12px 24px 0;
   scrollbar-width: thin;
@@ -167,6 +174,37 @@ nav details.run > summary .n { color: var(--ink-soft); font-size: 12px; }
 nav details.run > summary:hover { color: var(--ink); }
 nav details.run[open] > summary { color: var(--ink); }
 body.only-changes nav details.run, body.only-changes nav a.same { display: none; }
+
+.keys {
+  flex: none;
+  padding: 12px;
+  border-top: 1px solid var(--rule);
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+.keys dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: baseline;
+  margin: 0;
+}
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; }
+.keys kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 11px/16px var(--font);
+  text-align: center;
+}
+/* No keyboard to speak of, or no height to spare beside the list. */
+@media (pointer: coarse), (max-height: 559.98px) { .keys { display: none; } }
 
 #pairs { flex: 1; min-width: 0; padding: 20px 24px 40vh; }
 
@@ -359,7 +397,7 @@ table.tip-props td { padding: 1px 6px 1px 0; overflow-wrap: anywhere; }
   header { grid-template-columns: minmax(0, 1fr); grid-template-areas: "files" "counts" "ride" "toggles" "warn"; }
   main { display: block; }
   /* The pair headings already list every slide in order. */
-  nav { display: none; }
+  .side { display: none; }
   .panes { grid-template-columns: minmax(0, 1fr); }
   #pairs { padding: 16px 12px; }
 }

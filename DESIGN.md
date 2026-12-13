@@ -189,7 +189,7 @@ A neutral paper-and-signage palette with four saturated line colours reserved fo
 
 ## Layout
 
-A sticky sign band across the top, a sticky 248px slide list on the left, and slide pairs filling the rest as two equal columns with a 20px gap. The slide list's top offset follows the measured band height (`--head`). Pairs are separated by 40px; unchanged pairs fold to a one-line heading with 8px below. The pairs column ends with 40vh of padding so the last difference can be centred.
+A sticky sign band across the top, a sticky 248px column on the left (the slide list over the key list), and slide pairs filling the rest as two equal columns with a 20px gap. The slide list's top offset follows the measured band height (`--head`). Pairs are separated by 40px; unchanged pairs fold to a one-line heading with 8px below. The pairs column ends with 40vh of padding so the last difference can be centred.
 
 Spacing steps are 4, 6, 8, 10, 12, 16, 20, 24, and 40px. Below 900px the band stacks into one column, the slide list is hidden (pair headings already list every slide), and the panes stack.
 
@@ -212,7 +212,10 @@ Small, functional corners: 2px on highlights, 3px on tooltip status chips and mo
 Navy band with file names joined by an arrow, status counts with their station marks, prev/next ride buttons around the position counter ("3 / 12"), and two toggles: changed slides only, and expand unchanged slides. A warning line spans the band's width when the comparison reports one.
 
 ### Ride buttons
-Raised navy (6px radius, 7px 14px padding, 64px minimum), lighter on hover, darker on press. Keys n/j and p/k/N step through differences; Escape dismisses the tooltip.
+Raised navy (6px radius, 7px 14px padding, 64px minimum), lighter on hover, darker on press. Keys n/j and p/k step through differences, with Shift from changed slide to changed slide; Escape dismisses the tooltip.
+
+### Key list
+Pinned to the bottom left under the slide list, which scrolls above it, behind a 1px rule. Each row is a key as a keycap (surface fill, 1px rule border with a 2px bottom, 3px radius, 600 11px ink) and what it does in soft ink Label text. Hidden on touch devices, in windows under 560px high, below 900px wide, and when there are no differences.
 
 ### Slide list (metro line)
 A 4px track through every row; a station per slide, filled, ring, or square by status, ringed in navy where you are. Rows show slide number, title, and a navy count pill. Unchanged runs fold into one dashed row that opens on click.
