@@ -7,15 +7,16 @@
 //! one `not_compared` warning, so "no changes" never silently covers it.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::align::fnv;
 use crate::model::{
-    Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Master, MasterDef,
-    Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, Size, Slide, THEME_COLORS, Table,
-    Template, Theme, Warning,
+    Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line, Master,
+    MasterDef, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, Size, Slide,
+    TABLE_OPTIONS, THEME_COLORS, Table, Template, Theme, Warning,
 };
 use crate::package::{Limits, Package, Relationship};
 use crate::xml::{Element, Event, Parser};
@@ -176,6 +177,13 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         masters.push(read_master(pkg, &rel.target, &mut ctx)?);
     }
 
+    let mut table_styles = HashMap::new();
+    if let Some(rel) = rels.values().find(|r| r.kind == "tableStyles" && !r.external)
+        && let Some(text) = pkg.read_text(&rel.target)?
+    {
+        table_styles = read_table_styles(&text, &rel.target, &mut ctx.budget)?;
+    }
+
     let mut slides = Vec::new();
     // PowerPoint lists each slide part once; a part listed again would be
     // read again, so it is refused.
@@ -190,7 +198,8 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                 format!("{main}: {} is listed as more than one slide", rel.target),
             ));
         }
-        let slide = read_slide(pkg, &rel.target, *id, &mut ctx)?;
+        let mut slide = read_slide(pkg, &rel.target, *id, &mut ctx)?;
+        name_table_styles(&mut slide.shapes, &table_styles);
         unread.count_shapes(&slide);
         slides.push(slide);
     }
@@ -647,8 +656,60 @@ fn read_slide<R: Read + Seek>(pkg: &mut Package<R>, part: &str, id: u32, ctx: &m
     Ok(slide)
 }
 
+/// The content hash of an image part, read once.
+fn image_hash<R: Read + Seek>(pkg: &mut Package<R>, part: &str, ctx: &mut Context) -> Result<Option<u64>, Error> {
+    if let Some(hash) = ctx.images.get(part) {
+        return Ok(*hash);
+    }
+    let hash = pkg.read_bytes(part)?.map(|bytes| fnv(&[&bytes]));
+    ctx.images.insert(part.to_owned(), hash);
+    Ok(hash)
+}
+
+/// The longest description of a fill or line part kept whole. Placeholders
+/// copy what they inherit, so a longer one is kept as its hash.
+const MAX_DESCRIPTION: usize = 1024;
+
+/// A fill or line part as compared: a picture fill's images by content (an
+/// external one by address), since relationship ids are the file's own, and
+/// an overlong description by its hash.
+fn settle<R: Read + Seek>(
+    pkg: &mut Package<R>,
+    description: &mut String,
+    rels: &HashMap<&str, &Relationship>,
+    ctx: &mut Context,
+) -> Result<(), Error> {
+    if description.starts_with("blipFill") {
+        let mut out = String::with_capacity(description.len());
+        let mut rest = description.as_str();
+        while let Some(at) = ["embed=", "link="].iter().filter_map(|k| rest.find(k).map(|i| i + k.len())).min() {
+            let end = rest[at..].find([',', ')']).map_or(rest.len(), |i| at + i);
+            out.push_str(&rest[..at]);
+            match rels.get(&rest[at..end]) {
+                Some(rel) if rel.external => out.push_str(&rel.target),
+                Some(rel) => match image_hash(pkg, &rel.target, ctx)? {
+                    Some(hash) => {
+                        let _ = write!(out, "image:{hash:016x}");
+                    }
+                    None => out.push_str(&rel.target),
+                },
+                None => out.push_str(&rest[at..end]),
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        *description = out;
+    }
+    if description.len() > MAX_DESCRIPTION {
+        let name: String = description.chars().take_while(char::is_ascii_alphanumeric).take(32).collect();
+        *description = format!("{name}:{:016x}", fnv(&[description.as_bytes()]));
+    }
+    Ok(())
+}
+
 /// Fills in what shapes name by relationship: each picture's image part
-/// and content hash, and each chart's cached data.
+/// and content hash, the images of picture fills, and each chart's cached
+/// data.
 fn resolve_parts<R: Read + Seek>(
     pkg: &mut Package<R>,
     shapes: &mut [Shape],
@@ -657,6 +718,14 @@ fn resolve_parts<R: Read + Seek>(
 ) -> Result<(), Error> {
     for shape in shapes {
         resolve_parts(pkg, &mut shape.children, rels, ctx)?;
+        let lines = shape.line.iter_mut().flat_map(|l| l.attributes.values_mut().chain(l.parts.values_mut()));
+        let tables = shape
+            .table
+            .iter_mut()
+            .flat_map(|t| t.fill.iter_mut().chain(t.rows.iter_mut().flatten().filter_map(|cell| cell.fill.as_mut())));
+        for description in shape.fill.iter_mut().chain(lines).chain(tables) {
+            settle(pkg, description, rels, ctx)?;
+        }
         // A linked picture has no part: its target address is what it is.
         if let Some(image) = &mut shape.image
             && let Some(rel) = rels.get(image.rid.as_str()).filter(|r| r.external)
@@ -666,15 +735,8 @@ fn resolve_parts<R: Read + Seek>(
         if let Some(image) = &mut shape.image
             && let Some(rel) = rels.get(image.rid.as_str()).filter(|r| !r.external)
         {
-            let hash = if let Some(hash) = ctx.images.get(&rel.target) {
-                *hash
-            } else {
-                let hash = pkg.read_bytes(&rel.target)?.map(|bytes| fnv(&[&bytes]));
-                ctx.images.insert(rel.target.clone(), hash);
-                hash
-            };
+            image.hash = image_hash(pkg, &rel.target, ctx)?;
             image.part = Some(rel.target.clone());
-            image.hash = hash;
         }
         if let Some(chart) = &mut shape.chart
             && let Some(rel) = rels.get(chart.rid.as_str()).filter(|r| r.kind == "chart" && !r.external)
@@ -866,6 +928,70 @@ fn read_xfrm(parser: &mut Parser<'_>, e: &Element) -> Result<Geometry, Error> {
     }
 }
 
+/// A line (`a:ln`), its start tag just read, through its end tag.
+fn read_line(parser: &mut Parser<'_>, e: &Element) -> Result<Line, Error> {
+    let mut line = Line { attributes: e.attrs.iter().cloned().collect(), ..Line::default() };
+    loop {
+        match parser.next()? {
+            Event::Start(c) => match Line::PARTS.iter().position(|names| names.contains(&c.name.as_str())) {
+                Some(part) => {
+                    line.parts.insert(part, describe(parser, &c)?);
+                }
+                None => parser.skip_element()?,
+            },
+            Event::End(_) | Event::Eof => return Ok(line),
+            Event::Text(_) => {}
+        }
+    }
+}
+
+/// The fill written in the properties just started (a table's `a:tblPr`,
+/// a cell's `a:tcPr`), and the table style id when they name one.
+fn read_table_properties(parser: &mut Parser<'_>) -> Result<(Option<String>, Option<String>), Error> {
+    let (mut fill, mut style) = (None, None);
+    loop {
+        match parser.next()? {
+            Event::Start(e) => match e.name.as_str() {
+                "tableStyleId" => style = Some(parser.text_until_end(&[])?.trim().to_uppercase()),
+                name if FILLS.contains(&name) => fill = Some(describe(parser, &e)?),
+                _ => parser.skip_element()?,
+            },
+            Event::End(_) | Event::Eof => return Ok((fill, style)),
+            Event::Text(_) => {}
+        }
+    }
+}
+
+/// The names of the table styles the deck defines (`ppt/tableStyles.xml`),
+/// by GUID in upper case. PowerPoint writes the ones its tables use.
+fn read_table_styles(text: &str, part: &str, budget: &mut Budget) -> Result<HashMap<String, String>, Error> {
+    let mut names = HashMap::new();
+    let mut parser = Parser::new(text, part);
+    loop {
+        match parser.next()? {
+            Event::Start(e) if e.name == "tblStyle" => {
+                budget.take()?;
+                if let (Some(id), Some(name)) = (e.plain_attr("styleId"), e.plain_attr("styleName")) {
+                    names.insert(id.to_uppercase(), name.to_owned());
+                }
+                parser.skip_element()?;
+            }
+            Event::Eof => return Ok(names),
+            _ => {}
+        }
+    }
+}
+
+/// Names the style of every table among `shapes`, at any depth.
+fn name_table_styles(shapes: &mut [Shape], names: &HashMap<String, String>) {
+    for shape in shapes {
+        name_table_styles(&mut shape.children, names);
+        if let Some(table) = &mut shape.table {
+            table.style_name = table.style.as_ref().and_then(|id| names.get(id)).cloned();
+        }
+    }
+}
+
 /// A shape's own properties (`spPr`, `grpSpPr`), its start tag just read:
 /// geometry, outline, fill, and line.
 fn read_shape_properties(parser: &mut Parser<'_>, shape: &mut Shape) -> Result<(), Error> {
@@ -883,7 +1009,7 @@ fn read_shape_properties(parser: &mut Parser<'_>, shape: &mut Shape) -> Result<(
                     let path = describe(parser, &e)?;
                     shape.outline = Some(format!("custom:{:016x}", fnv(&[path.as_bytes()])));
                 }
-                "ln" => shape.line = Some(describe(parser, &e)?),
+                "ln" => shape.line = Some(read_line(parser, &e)?).filter(|l| *l != Line::default()),
                 name if FILLS.contains(&name) => shape.fill = Some(describe(parser, &e)?),
                 _ => parser.skip_element()?,
             },
@@ -955,7 +1081,18 @@ fn read_table(parser: &mut Parser<'_>, budget: &mut Budget) -> Result<Table, Err
                         text: Vec::new(),
                         merged: flag("hMerge") || flag("vMerge"),
                         span: (span("gridSpan"), span("rowSpan")),
+                        fill: None,
                     });
+                }
+                "tblPr" => {
+                    table.options = TABLE_OPTIONS.map(|name| matches!(e.plain_attr(name), Some("1" | "true")));
+                    (table.fill, table.style) = read_table_properties(parser)?;
+                }
+                "tcPr" => {
+                    let (fill, _) = read_table_properties(parser)?;
+                    if let Some(c) = cell.as_mut() {
+                        c.fill = fill;
+                    }
                 }
                 "txBody" => {
                     let text = read_text_body(parser, budget)?;
@@ -1172,16 +1309,29 @@ fn read_text_body_styled(
     let mut paragraph_depth = 0usize;
     // The current run's properties.
     let mut format = Format::new();
+    // The paragraph's own `a:defRPr`, which its runs take after what they
+    // write and before the shape's list style (observed in PowerPoint on a
+    // deck edited to carry one, 2026-12-14; PowerPoint itself writes none
+    // in the fixtures).
+    let mut default_format = Format::new();
+    let with_default = |mut format: Format, default: &Format| {
+        crate::inherit::inherit(&mut format, default);
+        format
+    };
     let mut depth = 1usize;
     loop {
         match parser.next()? {
             Event::Start(e) => match e.name.as_str() {
                 "lstStyle" => style = Some(read_list_style(parser, budget)?),
+                "defRPr" if paragraph_depth > 0 && depth == paragraph_depth + 1 => {
+                    default_format = read_run_format(parser, &e)?;
+                }
                 "AlternateContent" | "bodyPr" | "endParaRPr" | "defRPr" => parser.skip_element()?,
                 "p" => {
                     budget.take()?;
                     depth += 1;
                     paragraph_depth = depth;
+                    default_format = Format::new();
                     paragraphs.push(Paragraph {
                         level: 0,
                         format: Format::new(),
@@ -1242,7 +1392,8 @@ fn read_text_body_styled(
                         }
                         None => RunKind::Text,
                     };
-                    p.runs.push(Run { kind, text, format: format.clone(), effective: Format::new() });
+                    let format = with_default(format.clone(), &default_format);
+                    p.runs.push(Run { kind, text, format, effective: Format::new() });
                 }
                 "br" => {
                     depth += 1;
@@ -1272,7 +1423,7 @@ fn read_text_body_styled(
                     p.runs.push(Run {
                         kind: RunKind::Field(kind),
                         text: String::new(),
-                        format: Format::new(),
+                        format: default_format.clone(),
                         effective: Format::new(),
                     });
                 }

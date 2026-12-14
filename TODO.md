@@ -5,8 +5,11 @@ holds what is left. Remove an item when it lands.
 
 ## Next
 
-- **Inheritance not read:** table styles, a paragraph's own `a:defRPr`,
-  and shape fills and lines inherited from the layout.
+- **Formatting not read:** what a table style gives each cell (a changed
+  style, option, or background is one change on the table), cell borders,
+  margins, and anchoring, and the fill, line, and font a drawn shape takes
+  from the theme through its `p:style` (a shape given another preset style
+  shows no change).
 - **Alignment on real decks.** Review slide pairing on real version pairs
   once `fixtures/private/` has some; tune boilerplate (footers, logos)
   that repeats on most slides out of the slide tokens if it misleads.
@@ -24,11 +27,11 @@ count as verified:
 - `.pptm`, template, and show content types, and the `vbaProject`
   relationship;
 - `custShowLst` for custom shows;
-- merged table cells' `gridSpan` and `rowSpan`, which the report uses to
-  draw a merged cell across its neighbours (the fixture's table has no
-  merges);
 - a chart point with its own number format (`c:pt` `formatCode`); the
   fixture has one format per value cache (`c:numCache` `c:formatCode`);
+- a paragraph's own `a:defRPr`: PowerPoint applied one added by hand, after
+  the run's own properties and before the list style (size and bold, drawn
+  and reported, 2026-12-14), but wrote none itself in the fixtures;
 - a placeholder with no `xfrm` taking its geometry from the layout, then
   the master;
 - which autofit values PowerPoint writes (`fontScale`, `lnSpcReduction`)
@@ -39,4 +42,7 @@ Observed in `fixtures/powerpoint/powerpoint-saved.pptx` (2026-11-26) and
 asserted in `crates/pptdif/tests/powerpoint_saved.rs`: `show="0"` on hidden
 slides, `<p:timing>` only on animated slides, sections in the `p14`
 extension listing `sldId` ids, modern comments, and the `graphicData` URIs
-for tables, charts, and SmartArt.
+for tables, charts, and SmartArt. In `powerpoint-styled.pptx`
+(2026-12-14): table style ids and names, style options, table and cell
+fills, merged cells, and placeholders without a fill or line whose master
+has one.

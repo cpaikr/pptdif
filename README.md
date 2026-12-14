@@ -41,14 +41,16 @@ the CLI. See [PLAN.md](PLAN.md).
   no position of its own is not compared until inheritance is resolved), formatting as written
   (runs and paragraphs of unchanged text, a shape's outline, fill, and
   line), z-order and grouping, tables (columns and rows aligned, then
-  cells), pictures by image content, charts' cached series, comments with
+  cells, with their own fills; a table's style, style options, and
+  background as one change on the table), pictures by image content, charts' cached series, comments with
   their authors and replies, and the deck's sections. Formatting and
   geometry show the values in effect, inherited through the layout,
   master, theme, and default style; a slide reports them only where it
   writes something different, and a changed layout, master, or theme is
   one change under `objects`. A slide that moves to another layout reports
-  what it now inherits as well. Table styles, a paragraph's own `a:defRPr`,
-  and fills and lines a shape inherits are not read (see [TODO.md](TODO.md)).
+  what it now inherits as well. Cell borders, what a table style gives each
+  cell, and a drawn shape's preset style are not read (see
+  [TODO.md](TODO.md)).
   `--format html -o FILE` writes a self-contained report: each slide pair
   side by side with every difference drawn on both slides (shapes, changed
   words, table cells), `n` and `p` to step through them (with Shift, from
@@ -71,7 +73,7 @@ the CLI. See [PLAN.md](PLAN.md).
 | [crates/pptdif](crates/pptdif/) | The library: reader, model, alignment, and comparison |
 | [crates/pptdif-cli](crates/pptdif-cli/) | The `pptdif` executable |
 | [crates/pptdif-fixtures](crates/pptdif-fixtures/) | Synthetic test decks |
-| [fixtures/powerpoint](fixtures/powerpoint/) | A deck PowerPoint saved, with invented content |
+| [fixtures/powerpoint](fixtures/powerpoint/) | Decks PowerPoint saved, with invented content |
 | [skills/pptdif](skills/pptdif/SKILL.md) | The agent skill: routing, [comparing](skills/pptdif/references/comparing.md), [installation](skills/pptdif/references/installation.md) |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Boundaries, invariants, and the process contract |
 | [PLAN.md](PLAN.md) | Design decisions and milestones |

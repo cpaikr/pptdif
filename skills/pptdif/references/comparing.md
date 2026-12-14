@@ -55,7 +55,7 @@ moved. Each change has a stable
 | `notes` | a paragraph of the speaker notes |
 | `geometry` | position, size (points), rotation, or flip changed beyond `--tolerance` |
 | `format` | formatting of unchanged text (bold, size, font, colour, alignment, bullets, spacing), or a shape's outline, fill, or line |
-| `table` | a table's row or column added, removed, or moved, a cell's text or merge state, or a cell's formatting |
+| `table` | a table's row or column added, removed, or moved, a cell's text, merge state, fill, or formatting; on the table itself, its style (by name), style options (`firstRow`, `bandRow`, ...), or background `fill` |
 | `picture` | a picture's image (compared by content) or crop |
 | `chart` | a chart's kinds or title, or a series added, removed, reordered, or its categories or values (as the chart last drew them) |
 | `comment` | a comment added, removed, or edited, or its author or replies |

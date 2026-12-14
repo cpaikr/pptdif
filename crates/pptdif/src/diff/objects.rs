@@ -16,8 +16,8 @@ use super::{
 };
 use crate::align::{self, Item, Options, longest_increasing};
 use crate::model::{
-    Chart, Comment, Format, Geometry, LevelStyle, Levels, MasterDef, Paragraph, Presentation, RunKind, Series, Shape,
-    Table, Theme,
+    Chart, Comment, Format, Geometry, LevelStyle, Levels, Line, MasterDef, Paragraph, Presentation, RunKind, Series,
+    Shape, TABLE_OPTIONS, Table, Theme,
 };
 
 const EMU_PER_POINT: f64 = 12_700.0;
@@ -34,6 +34,10 @@ fn changed(kind: Kind, a: Side, b: Side, properties: Vec<Property>) -> Change {
 
 fn opt(v: Option<&str>) -> Value {
     v.map_or(Value::Null, Value::from)
+}
+
+fn line_json(line: Option<&Line>) -> Value {
+    line.map_or(Value::Null, |l| Value::from(l.to_string()))
 }
 
 /// Points, rounded to hundredths.
@@ -86,12 +90,19 @@ pub(super) fn shape_changes(
         }
     }
     let mut props = Vec::new();
-    for (name, x, y) in
-        [("outline", &sa.outline, &sb.outline), ("fill", &sa.fill, &sb.fill), ("line", &sa.line, &sb.line)]
-    {
-        if x != y {
-            props.push(Property { name, base: opt(x.as_deref()), other: opt(y.as_deref()) });
-        }
+    if sa.outline != sb.outline {
+        props.push(Property { name: "outline", base: opt(sa.outline.as_deref()), other: opt(sb.outline.as_deref()) });
+    }
+    // Fill and line as geometry: where the slide writes them differently,
+    // the ones in effect.
+    let (fa, fb) = (&sa.effective_fill, &sb.effective_fill);
+    if (sa.fill != sb.fill || inherited) && fa != fb {
+        props.push(Property { name: "fill", base: opt(fa.as_deref()), other: opt(fb.as_deref()) });
+    }
+    let (la, lb) = (&sa.effective_line, &sb.effective_line);
+    let invisible = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_none);
+    if (sa.line != sb.line || inherited) && la != lb && !(invisible(la) && invisible(lb)) {
+        props.push(Property { name: "line", base: line_json(la.as_ref()), other: line_json(lb.as_ref()) });
     }
     if !props.is_empty() {
         changes.push(changed(Kind::Format, side(ai, ra), side(bi, rb), props));
@@ -300,6 +311,11 @@ fn table_changes(
     (bi, rb): (usize, &ShapeRef),
     work: &mut Work,
 ) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let props = table_properties(ta, tb);
+    if !props.is_empty() {
+        changes.push(changed(Kind::Table, side(ai, ra), side(bi, rb), props));
+    }
     let cells = |t: &Table| t.rows.len().saturating_mul(columns(t));
     if cells(ta) > MAX_TABLE_CELLS || cells(tb) > MAX_TABLE_CELLS {
         // Too large to compare cell by cell: one change when any text
@@ -308,11 +324,11 @@ fn table_changes(
         let all = |t: &Table| -> Vec<String> {
             t.rows.iter().flatten().map(|c| c.text.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n")).collect()
         };
-        if all(ta) == all(tb) {
-            return Vec::new();
+        if all(ta) != all(tb) {
+            let p = Property { name: "cells", base: json!(ta.rows.len()), other: json!(tb.rows.len()) };
+            changes.push(changed(Kind::Table, side(ai, ra), side(bi, rb), vec![p]));
         }
-        let p = Property { name: "cells", base: json!(ta.rows.len()), other: json!(tb.rows.len()) };
-        return vec![changed(Kind::Table, side(ai, ra), side(bi, rb), vec![p])];
+        return changes;
     }
     let column_item = |t: &Table, c: usize| {
         let mut tokens: Vec<u64> = (0..t.rows.len()).map(|r| hash(&normalize(&cell_text(t, r, c)))).collect();
@@ -338,7 +354,6 @@ fn table_changes(
     let rb_items: Vec<Item> = (0..tb.rows.len()).map(|r| row_item(tb, r, &Some)).collect();
     let rows = align::align(&ra_items, &rb_items, Options { positional_equal_gaps: true });
 
-    let mut changes = Vec::new();
     let at = |slide, r: &ShapeRef, row: Option<usize>, column: Option<usize>, text: String| Side {
         row: row.map(|x| x + 1),
         column: column.map(|x| x + 1),
@@ -400,9 +415,19 @@ fn table_changes(
         if merged(ta, r, c) != merged(tb, s, d) {
             props.push(Property { name: "merged", base: json!(merged(ta, r, c)), other: json!(merged(tb, s, d)) });
         }
-        if x != y || !props.is_empty() {
+        // A covered cell shows none of its own fill.
+        let fill = |t: &Table, r: usize, c: usize| {
+            t.rows[r].get(c).filter(|cell| !cell.merged).and_then(|cell| cell.fill.clone())
+        };
+        let (fa, fb) = (fill(ta, r, c), fill(tb, s, d));
+        if props.is_empty() && fa != fb {
+            props.push(Property { name: "fill", base: opt(fa.as_deref()), other: opt(fb.as_deref()) });
+        }
+        let same_text = x == y;
+        if !same_text || !props.is_empty() {
             changes.push(changed(Kind::Table, at(ai, ra, Some(r), Some(c), x), at(bi, rb, Some(s), Some(d), y), props));
-        } else if let (Some(ca), Some(cb)) = (ta.rows[r].get(c), tb.rows[s].get(d)) {
+        }
+        if same_text && let (Some(ca), Some(cb)) = (ta.rows[r].get(c), tb.rows[s].get(d)) {
             // Unchanged text: its formatting, located at the cell.
             for mut f in text_format_changes(&ca.text, (ai, ra), &cb.text, (bi, rb), (None, None), work.inherited, work)
             {
@@ -740,10 +765,32 @@ fn moved(a: Option<&Geometry>, b: Option<&Geometry>, tolerance: i64) -> bool {
     }
 }
 
+/// What a table sets for all its cells: its style, the parts of the style
+/// it turns on, and its background. Styles are told apart by id, since
+/// PowerPoint names its own in the language it runs in, and shown by name
+/// where the names tell them apart.
+fn table_properties(a: &Table, b: &Table) -> Vec<Property> {
+    let mut props = Vec::new();
+    if a.style != b.style {
+        let named = a.style_name != b.style_name;
+        let shown = |t: &Table| opt(t.style_name.as_deref().filter(|_| named).or(t.style.as_deref()));
+        props.push(Property { name: "style", base: shown(a), other: shown(b) });
+    }
+    for ((name, x), y) in TABLE_OPTIONS.into_iter().zip(a.options).zip(b.options) {
+        if x != y {
+            props.push(Property { name, base: json!(x), other: json!(y) });
+        }
+    }
+    if a.fill != b.fill {
+        props.push(Property { name: "fill", base: opt(a.fill.as_deref()), other: opt(b.fill.as_deref()) });
+    }
+    props
+}
+
 /// Placeholders of two template parts paired by type and index (the k-th of
 /// a key with the k-th, so repeated keys pair the same way whichever side
-/// is the base); each pair whose geometry (beyond the tolerance) or list
-/// style differs, and each one on one side only.
+/// is the base); each pair whose geometry (beyond the tolerance), fill,
+/// line, or list style differs, and each one on one side only.
 // Two sides (a, b), their placeholders (x, y), and an occurrence (n).
 #[allow(clippy::many_single_char_names)]
 fn placeholder_properties(a: &[Shape], b: &[Shape], tolerance: i64) -> Vec<Property> {
@@ -771,10 +818,18 @@ fn placeholder_properties(a: &[Shape], b: &[Shape], tolerance: i64) -> Vec<Prope
                 (Some(x), Some(y)) => {
                     let styles = |s: &Shape| s.list_style.clone().unwrap_or_default();
                     let levels = differing_levels(&styles(x), &styles(y));
-                    if moved(x.geometry.as_ref(), y.geometry.as_ref(), tolerance) || !levels.is_empty() {
+                    let (fill, line) = (x.fill != y.fill, x.line != y.line);
+                    if moved(x.geometry.as_ref(), y.geometry.as_ref(), tolerance) || fill || line || !levels.is_empty()
+                    {
                         let with = |s: &Shape| {
                             let mut v = placeholder_json(s);
                             v["style"] = levels_json(&styles(s), &levels);
+                            if fill {
+                                v["fill"] = opt(s.fill.as_deref());
+                            }
+                            if line {
+                                v["line"] = line_json(s.line.as_ref());
+                            }
                             v
                         };
                         props.push(Property { name: "placeholder", base: with(x), other: with(y) });

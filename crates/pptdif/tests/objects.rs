@@ -584,3 +584,70 @@ fn the_text_view_shows_table_rows_and_chart_series() {
         listing.slides[0].shapes.iter().flat_map(|s| s.paragraphs.iter().map(|p| p.text.as_str())).collect();
     assert_eq!(lines, ["Site plan", "Item | Cost", "Steel | 95", "Spend: Q1 10, Q2 14"]);
 }
+
+/// A slide's two-by-two table with this `a:tblPr` and second-row,
+/// second-column `a:tcPr`, in a deck that names one table style.
+fn styled(table_pr: &str, cell_pr: &str, figure: &str) -> Presentation {
+    let mut xml = table(4, "Table 3", &[&["Item", "Cost"], &["Timber", figure]]).replace("<a:tblPr/>", table_pr);
+    let last = xml.rfind("<a:tcPr/>").unwrap();
+    xml.replace_range(last..last + "<a:tcPr/>".len(), cell_pr);
+    let raw = RawDeck::new()
+        .text_part(
+            "ppt/tableStyles.xml",
+            r#"<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{AA}"><a:tblStyle styleId="{AA}" styleName="Plain"><a:wholeTbl/></a:tblStyle></a:tblStyleLst>"#,
+        )
+        .presentation_rel("tableStyles", "tableStyles.xml")
+        .slide(one(&xml));
+    pptdif::read_bytes(raw.to_bytes()).unwrap()
+}
+
+#[test]
+fn a_tables_style_and_options_are_one_change_on_the_table() {
+    let a = styled(r#"<a:tblPr firstRow="1"><a:tableStyleId>{aa}</a:tableStyleId></a:tblPr>"#, "<a:tcPr/>", "120");
+    let b = styled(r#"<a:tblPr bandRow="1"><a:tableStyleId>{BB}</a:tableStyleId></a:tblPr>"#, "<a:tcPr/>", "120");
+    let c = compare(&a, &b);
+    let t = of(&c, Kind::Table);
+    assert_eq!((t.len(), changes(&c).len()), (1, 1), "{:?}", changes(&c));
+    let side = t[0].other.as_ref().unwrap();
+    assert_eq!((side.row, side.column), (None, None));
+    let props: Vec<(&str, String, String)> =
+        t[0].properties.iter().map(|p| (p.name, p.base.to_string(), p.other.to_string())).collect();
+    // A style the deck does not define shows its id.
+    assert_eq!(
+        props,
+        [
+            ("style", "\"Plain\"".to_owned(), "\"{BB}\"".to_owned()),
+            ("firstRow", "true".to_owned(), "false".to_owned()),
+            ("bandRow", "false".to_owned(), "true".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_cells_own_fill_is_a_change_on_that_cell() {
+    let yellow = r#"<a:tcPr><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></a:tcPr>"#;
+    let a = styled("<a:tblPr/>", "<a:tcPr/>", "120");
+    for (figure, changed_text) in [("120", false), ("130", true)] {
+        let c = compare(&a, &styled("<a:tblPr/>", yellow, figure));
+        let t = of(&c, Kind::Table);
+        assert_eq!(t.len(), 1, "{:?}", changes(&c));
+        let (base, other) = (t[0].base.as_ref().unwrap(), t[0].other.as_ref().unwrap());
+        assert_eq!((other.row, other.column), (Some(2), Some(2)));
+        assert_eq!(base.text != other.text, changed_text);
+        assert_eq!(t[0].properties.len(), 1);
+        assert_eq!((t[0].properties[0].name, t[0].properties[0].base.is_null()), ("fill", true));
+    }
+}
+
+#[test]
+fn a_picture_fill_compares_by_its_image() {
+    let read = |rid: &str, name: &str, bytes: &[u8]| {
+        let fill = format!(r#"<a:blipFill><a:blip r:embed="{rid}"/><a:stretch/></a:blipFill>"#);
+        let slide = one(&placed_box(5, "Panel", "New", (0, 0, INCH, INCH), &fill)).part(rid, "image", name, bytes);
+        deck(vec![slide])
+    };
+    let a = read("rId7", "media/image1.png", b"one");
+    assert!(changes(&compare(&a, &read("rId9", "media/image4.png", b"one"))).is_empty());
+    let c = compare(&a, &read("rId7", "media/image1.png", b"two"));
+    assert_eq!(of(&c, Kind::Format)[0].properties[0].name, "fill", "{:?}", changes(&c));
+}

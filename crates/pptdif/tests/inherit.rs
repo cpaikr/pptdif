@@ -278,3 +278,97 @@ fn bullet_fonts_and_complex_theme_fonts_are_template_changes() {
     };
     assert_eq!(objects_of(&compare(&theme("Arial"), &theme("Tahoma"))), [(Kind::Theme, "minorFontComplex")]);
 }
+
+/// A deck whose master body placeholder writes `master` in its shape
+/// properties, its layout's `layout`, and its slide's `slide`.
+fn filled(master: &str, layout: &str, slide: &str) -> Presentation {
+    let body = |sp_pr: &str| {
+        placeholder_def(3, "Body 2", ("body", 1), (INCH, INCH, INCH, INCH), "")
+            .replace("</a:xfrm></p:spPr>", &format!("</a:xfrm>{sp_pr}</p:spPr>"))
+    };
+    let on_slide = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Body 2"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr>{slide}</p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>Phase one</a:t></a:r></a:p></p:txBody></p:sp>"#
+    );
+    let raw = RawDeck::new()
+        .master(&body(master), "")
+        .layout_shapes(1, &body(layout))
+        .slide(RawSlide::new(1, &[title("Harbour"), on_slide].concat()));
+    pptdif::read_bytes(raw.to_bytes()).unwrap()
+}
+
+fn solid(rgb: &str) -> String {
+    format!(r#"<a:solidFill><a:srgbClr val="{rgb}"/></a:solidFill>"#)
+}
+
+#[test]
+fn a_layouts_fill_is_one_layout_change_and_an_override_shows_it() {
+    let (red, blue) = (solid("FF0000"), solid("0000FF"));
+    let a = filled("", &red, "");
+    let c = compare(&a, &filled("", &blue, ""));
+    assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+    assert_eq!(c.objects.iter().map(|o| o.kind).collect::<Vec<_>>(), [Kind::Layout]);
+    assert_eq!(c.objects[0].properties[0].other["fill"], "solidFill{srgbClr(val=0000FF){}}");
+    // Writing the inherited fill changes nothing.
+    assert!(changes(&compare(&a, &filled("", &red, &red))).is_empty());
+    let c = compare(&a, &filled("", &red, &blue));
+    let p = &changes(&c)[0].properties[0];
+    assert_eq!((p.name, p.base.as_str()), ("fill", Some("solidFill{srgbClr(val=FF0000){}}")));
+}
+
+#[test]
+fn a_line_inherits_the_parts_it_does_not_write() {
+    let master = format!(r#"<a:ln w="38100">{}<a:prstDash val="dash"/></a:ln>"#, solid("FF0000"));
+    let a = filled(&master, "", "");
+    let c = compare(&a, &filled(&master, "", &format!("<a:ln>{}</a:ln>", solid("0000FF"))));
+    let p = &changes(&c)[0].properties[0];
+    assert_eq!(p.name, "line");
+    assert_eq!(p.base, "ln(w=38100){solidFill{srgbClr(val=FF0000){}}prstDash(val=dash){}}");
+    assert_eq!(p.other, "ln(w=38100){solidFill{srgbClr(val=0000FF){}}prstDash(val=dash){}}");
+    // Restating one part of it changes nothing.
+    assert!(changes(&compare(&a, &filled(&master, "", r#"<a:ln w="38100"/>"#))).is_empty());
+}
+
+#[test]
+fn a_paragraphs_default_format_sits_between_its_runs_and_the_list_style() {
+    let read = |default: &str, run: &str| {
+        let text = format!("<a:pPr>{default}</a:pPr><a:r>{run}<a:t>Phase one</a:t></a:r>");
+        let body = paragraphs_shape(3, "Body", Some(("body", 1)), &[&text, "<a:r><a:t>Phase two</a:t></a:r>"]);
+        deck_with(2, 4400, "Calibri", RawSlide::new(1, &[title("Harbour"), body].concat()))
+    };
+    let size = |d: &Presentation, p: usize| {
+        d.slides[0].shapes[1].text.as_ref().unwrap()[p].runs[0].effective.get("size").cloned().unwrap()
+    };
+    let default = r#"<a:defRPr sz="4000"/>"#;
+    let d = read(default, "");
+    assert_eq!((size(&d, 0), size(&d, 1)), ("40pt".to_owned(), "28pt".to_owned()));
+    assert_eq!(size(&read(default, r#"<a:rPr sz="2000"/>"#), 0), "20pt");
+    let c = compare(&read("", ""), &d);
+    let found = changes(&c);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].kind, found[0].properties[0].name), (Kind::Format, "size"));
+}
+
+#[test]
+fn a_line_drawn_on_neither_side_is_no_change() {
+    let wide = |w: u32| format!(r#"<a:ln w="{w}"><a:noFill/></a:ln>"#);
+    assert!(changes(&compare(&filled("", "", &wide(38100)), &filled("", "", &wide(12700)))).is_empty());
+}
+
+#[test]
+fn a_sketched_outline_is_a_line_change() {
+    let sketched = format!(r#"<a:ln>{}<a:extLst><a:ext uri="{{S}}"/></a:extLst></a:ln>"#, solid("FF0000"));
+    let c = compare(&filled("", "", &format!("<a:ln>{}</a:ln>", solid("FF0000"))), &filled("", "", &sketched));
+    assert_eq!(changes(&c).iter().map(|x| x.properties[0].name).collect::<Vec<_>>(), ["line"]);
+}
+
+#[test]
+fn an_overlong_fill_is_kept_and_compared_as_its_hash() {
+    let gradient = |last: &str| {
+        let stops = r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>"#.repeat(200);
+        format!(r#"<a:gradFill><a:gsLst>{stops}<a:gs pos="{last}"/></a:gsLst></a:gradFill>"#)
+    };
+    let (a, b) = (filled("", "", &gradient("1")), filled("", "", &gradient("2")));
+    assert!(a.slides[0].shapes[1].effective_fill.as_ref().unwrap().len() < 64);
+    assert!(changes(&compare(&a, &a)).is_empty());
+    assert_eq!(changes(&compare(&a, &b)).len(), 1);
+}

@@ -148,7 +148,7 @@ Reading the result:
   geometry (x, y, width, height in points, rotation, flips; beyond
   --tolerance), format (run and paragraph formatting of unchanged text, a
   shape's outline, fill, and line), table (rows, columns,
-  cells), picture (image content, crop), chart (kinds, title, series
+  cells and their fills, the table's style, style options, and background), picture (image content, crop), chart (kinds, title, series
   categories and values as cached), comment (text, author, replies), and,
   under objects, section, layout and master (placeholders, text styles),
   and theme (fonts, colours). Changed properties are listed with
