@@ -6,7 +6,7 @@ Usage:
 
 Every word in it is invented. PowerPoint builds the decks from nothing and
 saves them as `powerpoint-saved.pptx` and `powerpoint-styled.pptx` (table
-styles, cell fills, merges, and inherited fills and lines; `--styled`
+styles, cell fills, merges, shape styles, and inherited fills and lines; `--styled`
 writes only this one, which needs no window). They exist because a
 file-format fact counts as verified only once it has been seen in a file
 PowerPoint saved: `crates/pptdif/tests/powerpoint_saved.rs` reads them and
@@ -161,7 +161,8 @@ def fill(app, pres, saved: Path, image: Path, signers: list[str]) -> list[str]:
 
 def build_styled(app, saved: Path) -> None:
     """A deck whose formatting is mostly not on its slides: a master body
-    placeholder with a fill and a line, and tables that name a style."""
+    placeholder with a fill and a line, and a table and shapes that
+    name a style."""
     pres = app.Presentations.Add(WithWindow=False)
     try:
         body = pres.SlideMaster.Shapes.Placeholders(2)
@@ -190,6 +191,17 @@ def build_styled(app, saved: Path) -> None:
         table.Cell(1, 1).Merge(table.Cell(1, 2))
         table.Cell(2, 1).Merge(table.Cell(3, 1))
         table.Cell(2, 2).Shape.Fill.ForeColor.RGB = 0x00FFFF
+
+        # 5: shape styles from the gallery, on the body placeholder and two
+        # boxes.
+        s5 = pres.Slides.AddSlide(5, layouts(2))
+        s5.Shapes.Placeholders(1).Delete()
+        s5.Shapes(1).TextFrame.TextRange.Text = "Styled body"
+        s5.Shapes(1).ShapeStyle = 3
+        for left, style in ((40, 3), (200, 40)):
+            box = s5.Shapes.AddShape(1, left, 440, 120, 60)
+            box.TextFrame.TextRange.Text = "Styled box"
+            box.ShapeStyle = style
 
         pres.RemoveDocumentInformation(PP_RDI_PERSONAL)
         pres.RemoveDocumentInformation(PP_RDI_PROPERTIES)

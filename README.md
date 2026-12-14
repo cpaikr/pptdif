@@ -39,8 +39,8 @@ the CLI. See [PLAN.md](PLAN.md).
   renumbered footers are not changes. Beyond text it reports geometry
   (beyond a tolerance, half a point by default; a placeholder that writes
   no position of its own is not compared until inheritance is resolved), formatting as written
-  (runs and paragraphs of unchanged text, a shape's outline, fill, and
-  line), z-order and grouping, tables (columns and rows aligned, then
+  (runs and paragraphs of unchanged text, a shape's outline, fill,
+  line, and shape style), z-order and grouping, tables (columns and rows aligned, then
   cells, with their own fills; a table's style, style options, and
   background as one change on the table), pictures by image content, charts' cached series, comments with
   their authors and replies, and the deck's sections. Formatting and
@@ -49,7 +49,7 @@ the CLI. See [PLAN.md](PLAN.md).
   writes something different, and a changed layout, master, or theme is
   one change under `objects`. A slide that moves to another layout reports
   what it now inherits as well. Cell borders, what a table style gives each
-  cell, and a drawn shape's preset style are not read (see
+  cell, and a shape's own effects are not read (see
   [TODO.md](TODO.md)).
   `--format html -o FILE` writes a self-contained report: each slide pair
   side by side with every difference drawn on both slides (shapes, changed

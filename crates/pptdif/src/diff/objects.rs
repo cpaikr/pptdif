@@ -17,7 +17,7 @@ use super::{
 use crate::align::{self, Item, Options, longest_increasing};
 use crate::model::{
     Chart, Comment, Format, Geometry, LevelStyle, Levels, Line, MasterDef, Paragraph, Presentation, RunKind, Series,
-    Shape, TABLE_OPTIONS, Table, Theme,
+    Shape, ShapeKind, ShapeStyle, TABLE_OPTIONS, Table, Theme,
 };
 
 const EMU_PER_POINT: f64 = 12_700.0;
@@ -94,16 +94,19 @@ pub(super) fn shape_changes(
         props.push(Property { name: "outline", base: opt(sa.outline.as_deref()), other: opt(sb.outline.as_deref()) });
     }
     // Fill and line as geometry: where the slide writes them differently,
-    // the ones in effect.
+    // the ones in effect. A style on one side only stops what that side
+    // would inherit.
+    let inherited_paint = inherited || sa.style.is_some() != sb.style.is_some();
     let (fa, fb) = (&sa.effective_fill, &sb.effective_fill);
-    if (sa.fill != sb.fill || inherited) && fa != fb {
+    if (sa.fill != sb.fill || inherited_paint) && fa != fb {
         props.push(Property { name: "fill", base: opt(fa.as_deref()), other: opt(fb.as_deref()) });
     }
     let (la, lb) = (&sa.effective_line, &sb.effective_line);
     let invisible = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_none);
-    if (sa.line != sb.line || inherited) && la != lb && !(invisible(la) && invisible(lb)) {
+    if (sa.line != sb.line || inherited_paint) && la != lb && !(invisible(la) && invisible(lb)) {
         props.push(Property { name: "line", base: line_json(la.as_ref()), other: line_json(lb.as_ref()) });
     }
+    props.extend(style_properties(sa, sb));
     if !props.is_empty() {
         changes.push(changed(Kind::Format, side(ai, ra), side(bi, rb), props));
     }
@@ -320,7 +323,7 @@ fn table_changes(
     if cells(ta) > MAX_TABLE_CELLS || cells(tb) > MAX_TABLE_CELLS {
         // Too large to compare cell by cell: one change when any text
         // differs, so the table is never taken as unchanged unread.
-        work.fell_back = true;
+        work.tables_by_text = true;
         let all = |t: &Table| -> Vec<String> {
             t.rows.iter().flatten().map(|c| c.text.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n")).collect()
         };
@@ -765,6 +768,33 @@ fn moved(a: Option<&Geometry>, b: Option<&Geometry>, tolerance: i64) -> bool {
     }
 }
 
+/// What two shapes' styles (`p:style`) give them differently, by part,
+/// leaving out a part neither shape shows: a fill both write themselves, a
+/// line both leave out or write in full, and the fill of a connector or
+/// the font of a shape without text. An effect always counts: a shape's
+/// own (`a:effectLst`), which would hide it, is not read (TODO.md).
+fn style_properties(a: &Shape, b: &Shape) -> Vec<Property> {
+    let none = ShapeStyle::default();
+    let (x, y) = (a.style.as_ref().unwrap_or(&none), b.style.as_ref().unwrap_or(&none));
+    let both = |test: &dyn Fn(&Shape) -> bool| test(a) && test(b);
+    let own_line = |s: &Shape| {
+        s.line.as_ref().is_some_and(|l| l.is_none() || (l.attributes.contains_key("w") && l.parts.contains_key(&0)))
+    };
+    let textless = |s: &Shape| s.text.iter().flatten().all(|p| p.runs.is_empty());
+    let mut props = Vec::new();
+    for (name, p, q, hidden) in [
+        ("lineStyle", &x.line, &y.line, both(&own_line)),
+        ("fillStyle", &x.fill, &y.fill, both(&|s| s.fill.is_some() || s.kind == ShapeKind::Connector)),
+        ("effectStyle", &x.effect, &y.effect, false),
+        ("fontStyle", &x.font, &y.font, both(&textless)),
+    ] {
+        if p != q && !hidden {
+            props.push(Property { name, base: opt(p.as_deref()), other: opt(q.as_deref()) });
+        }
+    }
+    props
+}
+
 /// What a table sets for all its cells: its style, the parts of the style
 /// it turns on, and its background. Styles are told apart by id, since
 /// PowerPoint names its own in the language it runs in, and shown by name
@@ -899,13 +929,14 @@ fn decoration(shapes: &[Shape]) -> (u64, usize) {
         let text: Vec<String> = s.text.iter().flatten().map(Paragraph::compared).collect();
         let _ = write!(
             seen,
-            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?};",
+            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?};",
             s.kind,
             s.name,
             s.geometry,
             s.outline,
             s.fill,
             s.line,
+            s.style,
             text,
             s.image.as_ref().map(|i| (i.hash, i.crop.clone())),
             s.table,

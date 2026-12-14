@@ -266,6 +266,8 @@ pub struct Comparison {
     /// A slide, shape, or paragraph pairing exceeded its work bounds
     /// somewhere and may have missed the best pairing.
     pub fell_back: bool,
+    /// A table was too large to compare by cell: only its text was.
+    pub tables_by_text: bool,
 }
 
 /// A change to the deck rather than a slide.
@@ -386,6 +388,7 @@ fn items_hash(items: &[Item]) -> u64 {
 /// out of work and settled for less, and the budget for text marks.
 struct Work {
     fell_back: bool,
+    tables_by_text: bool,
     marker: Marker,
     /// The slide pair being compared sits on layouts of different names,
     /// so what its shapes inherit differs and is reported on the slide.
@@ -1007,7 +1010,7 @@ pub fn compare(
 ) -> Comparison {
     let ia: Vec<Item> = base.slides.iter().map(slide_item).collect();
     let ib: Vec<Item> = other.slides.iter().map(slide_item).collect();
-    let mut work = Work { fell_back: false, marker: Marker::new(), inherited: false };
+    let mut work = Work { fell_back: false, tables_by_text: false, marker: Marker::new(), inherited: false };
     let (layout_a, layout_b) = (objects::layout_keys(base), objects::layout_keys(other));
     let matched = match_slides(&ia, &ib, options.align, &mut work);
     let by_base: HashMap<usize, usize> = matched.pairs.iter().copied().collect();
@@ -1076,6 +1079,7 @@ pub fn compare(
         slides,
         objects,
         fell_back: matched.fell_back || work.fell_back,
+        tables_by_text: work.tables_by_text,
     }
 }
 

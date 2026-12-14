@@ -199,3 +199,23 @@ fn a_placeholder_takes_its_masters_fill_and_line_by_part() {
     assert_eq!(line(1).to_string(), "ln(w=38100){solidFill{srgbClr(val=0000FF){}}}");
     assert_eq!(body(2).effective_fill.as_deref(), Some("noFill{}"));
 }
+
+#[test]
+fn shape_styles_name_theme_formatting() {
+    let deck = saved("powerpoint-styled.pptx");
+    let style = |shape: usize| deck.slides[4].shapes[shape].style.as_ref().unwrap();
+    // The gallery writes only `p:style`; an effect of index 0 is none.
+    let plain = style(1);
+    assert!(deck.slides[4].shapes[1].fill.is_none() && deck.slides[4].shapes[1].line.is_none());
+    assert_eq!(plain.fill.as_deref(), Some("fillRef(idx=1){schemeClr(val=lt1){}}"));
+    assert_eq!(plain.line.as_deref(), Some("lnRef(idx=2){schemeClr(val=accent2){}}"));
+    assert_eq!(plain.font.as_deref(), Some("fontRef(idx=minor){schemeClr(val=dk1){}}"));
+    assert!(plain.effect.is_none());
+    let strong = style(2);
+    assert!(strong.line.is_none() && strong.effect.is_some());
+    // PowerPoint reports the style's white and 1.5 pt for this placeholder,
+    // not its master's fill and 3 pt line.
+    let placeholder = &deck.slides[4].shapes[0];
+    assert!(placeholder.placeholder.is_some() && placeholder.style.is_some());
+    assert!(placeholder.effective_fill.is_none() && placeholder.effective_line.is_none());
+}
