@@ -694,4 +694,14 @@ fn another_shape_style_is_one_format_change_on_the_shape() {
         styled_box("", &font, "New")
     };
     assert_eq!(names(&font("lt1"), &font("dk1")), [["fontStyle"]]);
+    let effect = |index: u32| styled_box("", &format!(r#"<a:effectRef idx="{index}"/>"#), "New");
+    assert_eq!(names(&effect(0), &effect(2)), [["effectStyle"]]);
+    // A connector has nothing to fill.
+    let connector = |colour: &str| {
+        let xml = format!(
+            r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="6" name="Link"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr/><p:style><a:fillRef idx="1"><a:schemeClr val="{colour}"/></a:fillRef></p:style></p:cxnSp>"#
+        );
+        deck(vec![one(&xml)])
+    };
+    assert!(names(&connector("accent1"), &connector("accent2")).is_empty());
 }

@@ -771,7 +771,8 @@ fn moved(a: Option<&Geometry>, b: Option<&Geometry>, tolerance: i64) -> bool {
 /// What two shapes' styles (`p:style`) give them differently, by part,
 /// leaving out a part neither shape shows: a fill both write themselves, a
 /// line both leave out or write in full, and the fill of a connector or
-/// the font of a shape without text.
+/// the font of a shape without text. An effect always counts: a shape's
+/// own (`a:effectLst`), which would hide it, is not read (TODO.md).
 fn style_properties(a: &Shape, b: &Shape) -> Vec<Property> {
     let none = ShapeStyle::default();
     let (x, y) = (a.style.as_ref().unwrap_or(&none), b.style.as_ref().unwrap_or(&none));
