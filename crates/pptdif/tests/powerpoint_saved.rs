@@ -99,6 +99,9 @@ fn pictures_tables_charts_and_comments() {
     assert_eq!(chart.series[0].name.as_deref(), Some("Series 1"));
     assert_eq!(chart.series[0].categories, ["Category 1", "Category 2", "Category 3", "Category 4"]);
     assert_eq!(chart.series[0].values, [Some(4.3), Some(2.5), Some(3.5), Some(4.5)]);
+    // The number format sits in the value cache, not on its points.
+    assert_eq!(chart.series[0].format_code.as_deref(), Some("General"));
+    assert!(chart.series[0].point_formats.is_empty());
 
     // A modern comment's author comes from ppt/authors.xml; removing
     // personal information renames it "Author".

@@ -21,7 +21,13 @@ the CLI. See [PLAN.md](PLAN.md).
   pictures, tables, charts, notes, and comments, plus sections and the
   masters with their layouts. It prints no slide text.
 - `pptdif text DECK [--slide N]` lists every shape's paragraphs (with
-  outline level) and the speaker notes.
+  outline level) and the speaker notes. In JSON, a table also has `table`
+  (`rows` of cells, each with its `text`, `paragraphs`, `span` as
+  `[columns, rows]`, and whether it is `merged` into a neighbour) and a
+  chart `chart` (its `title` and each series' `name`, `formatCode`, and
+  `points` of `category` and `value`). `formatCode` is the number format
+  saved with the values, on a point only where it has its own; an axis or
+  data label may show another.
 - `pptdif compare BASE OTHER [--slide N] [--kind KIND,...] [--limit N]
   [--all] [--tolerance PT] [--align content|position]` reports what
   changed.

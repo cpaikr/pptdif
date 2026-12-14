@@ -197,6 +197,34 @@ fn tables_sharing_only_headings_row_markers_or_a_total_stay_apart() {
 }
 
 #[test]
+fn a_charts_number_format_is_read_but_not_compared() {
+    let slide = |format: &str| {
+        let part = chart_part(&["Q1", "Q2"], &[("Revenue", &[10.0, 12.0])])
+            .replace("<c:numCache>", &format!("<c:numCache><c:formatCode>{format}</c:formatCode>"));
+        one(&chart_frame(7, "Chart 6", "rIdC")).part("rIdC", "chart", "charts/chart1.xml", part.as_bytes())
+    };
+    let (a, b) = (deck(vec![slide("0.0")]), deck(vec![slide("0.00")]));
+    assert_eq!(chart_of(&a).series[0].format_code.as_deref(), Some("0.0"));
+    assert!(changes(&compare(&a, &b)).is_empty());
+}
+
+#[test]
+fn empty_chart_points_the_file_only_declares_are_bounded() {
+    let part = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:val><c:numRef><c:numCache><c:ptCount val="COUNT"/></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let read = |count: &str| {
+        let slide = one(&chart_frame(7, "Chart 6", "rIdC")).part(
+            "rIdC",
+            "chart",
+            "charts/chart1.xml",
+            part.replace("COUNT", count).as_bytes(),
+        );
+        pptdif::read_bytes(RawDeck::new().slide(slide).to_bytes())
+    };
+    assert_eq!(chart_of(&read("5000").unwrap()).series[0].values.len(), 5000);
+    assert_eq!(read("2000000").unwrap_err().code, pptdif::ErrorCode::InvalidArchive);
+}
+
+#[test]
 fn chart_series_values_and_additions_are_reported() {
     let slide = |series: &[(&str, &[f64])]| {
         one(&chart_frame(7, "Chart 6", "rIdC")).part(

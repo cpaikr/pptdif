@@ -53,7 +53,9 @@ change the result.
 - What changed between two decks, a slide or figure across versions, or a
   report for a person: read [comparing](references/comparing.md).
 - Reading a slide's text around a change: `pptdif text DECK --slide N
-  --format text`.
+  --format text`. To use the figures of a table or chart, read the JSON
+  instead: its `table` and `chart` keep cells, merges, categories, and
+  number formats apart.
 - Only the shape of one deck (slides, layouts, sections, counts):
   `pptdif inspect DECK`.
 

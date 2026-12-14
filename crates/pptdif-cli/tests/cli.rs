@@ -181,6 +181,74 @@ fn text_lists_paragraphs_by_shape() {
 }
 
 #[test]
+fn text_gives_tables_and_charts_their_structure() {
+    use pptdif_fixtures::{RawDeck, RawSlide, chart_frame, frame, uri};
+    let cell = |attrs: &str, paragraphs: &[&str]| {
+        let body: Vec<String> = paragraphs.iter().map(|p| format!("<a:p><a:r><a:t>{p}</a:t></a:r></a:p>")).collect();
+        format!("<a:tc{attrs}><a:txBody><a:bodyPr/>{}</a:txBody><a:tcPr/></a:tc>", body.concat())
+    };
+    let rows = [
+        [cell(r#" gridSpan="2""#, &["FY | 2025"]), cell(r#" hMerge="1""#, &[""])],
+        [cell("", &["Sales", "net"]), cell("", &[""])],
+    ];
+    let rows: Vec<String> = rows.iter().map(|r| format!(r#"<a:tr h="1">{}</a:tr>"#, r.concat())).collect();
+    let grid = r#"<a:tblGrid><a:gridCol w="1"/><a:gridCol w="1"/></a:tblGrid>"#;
+    let table = frame(4, "Table 3", uri::TABLE, &format!("<a:tbl><a:tblPr/>{grid}{}</a:tbl>", rows.concat()));
+    let chart = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser>
+        <c:tx><c:v>Revenue</c:v></c:tx>
+        <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Seoul, Korea</c:v></c:pt><c:pt idx="1"><c:v>Busan</c:v></c:pt><c:pt idx="2"><c:v>Daegu</c:v></c:pt></c:strCache></c:strRef></c:cat>
+        <c:val><c:numRef><c:numCache><c:formatCode>#,##0.0</c:formatCode><c:ptCount val="3"/><c:pt idx="0"><c:v>1456.78</c:v></c:pt><c:pt idx="1" formatCode="0%"><c:v>0.5</c:v></c:pt></c:numCache></c:numRef></c:val>
+        </c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let slide = RawSlide::new(1, &format!("{table}{}", chart_frame(5, "Chart 4", "rIdC"))).part(
+        "rIdC",
+        "chart",
+        "charts/chart1.xml",
+        chart.as_bytes(),
+    );
+    let work = Work::new();
+    let deck = work.file("structured.pptx", &RawDeck::new().slide(slide).to_bytes());
+
+    let env = envelope(&pptdif(["text", s(&deck)]));
+    let shapes = env["result"]["slides"][0]["shapes"].as_array().unwrap();
+    assert_eq!(
+        shapes[0]["table"],
+        serde_json::json!({"rows": [
+            [
+                {"text": "FY | 2025", "paragraphs": ["FY | 2025"], "span": [2, 1], "merged": false},
+                {"text": "", "paragraphs": [""], "span": [1, 1], "merged": true},
+            ],
+            [
+                {"text": "Sales net", "paragraphs": ["Sales", "net"], "span": [1, 1], "merged": false},
+                {"text": "", "paragraphs": [""], "span": [1, 1], "merged": false},
+            ],
+        ]})
+    );
+    assert!(shapes[0].get("chart").is_none());
+    assert_eq!(
+        shapes[1]["chart"],
+        serde_json::json!({"title": null, "series": [{
+            "name": "Revenue",
+            "formatCode": "#,##0.0",
+            "points": [
+                {"category": "Seoul, Korea", "value": 1456.78},
+                {"category": "Busan", "value": 0.5, "formatCode": "0%"},
+                {"category": "Daegu", "value": null},
+            ],
+        }]})
+    );
+    // The flattened lines stay as they were, in JSON and as text.
+    assert_eq!(shapes[0]["paragraphs"][0]["text"], "FY | 2025 | ");
+    let text = pptdif(["text", s(&deck), "--format", "text"]);
+    assert!(
+        text.stdout.ends_with(
+            "  Table 3\tFY | 2025 | \n  Table 3\tSales net | \n  Chart 4\tRevenue: Seoul, Korea 1456.78, Busan 0.5, Daegu -\n"
+        ),
+        "{}",
+        text.stdout
+    );
+}
+
+#[test]
 fn the_html_report_goes_to_a_file_and_never_over_a_deck() {
     let work = Work::new();
     let base = work.basic();
