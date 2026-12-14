@@ -89,7 +89,9 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                 warnings.push(Warning {
                     code: "alignment_fallback".to_owned(),
                     message: "slides, shapes, or paragraphs were too many to pair fully and were paired near \
-                              their positions; the best pairing may have been missed"
+                              their positions; the best pairing may have been missed. A table of more than a \
+                              million cells was compared by its text as a whole, not by cell: its merges, fills, \
+                              and cell formatting were not compared"
                         .to_owned(),
                 });
             }

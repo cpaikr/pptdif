@@ -37,7 +37,8 @@ means `ok: true`; 1 is a failure with `error.code`, `error.message`, and
 often `error.hint`; 2 is an invalid invocation. Read `warnings` before
 reporting: `not_compared` names content pptdif does not compare (SmartArt,
 embedded objects, media, ink, animations, custom shows, macros), and
-`alignment_fallback` says a pairing ran out of work and may be imperfect.
+`alignment_fallback` says a pairing ran out of work and may be imperfect,
+or that a table over a million cells was compared by its text alone.
 A comparison may also carry `advisories`, notices about pptdif itself; an
 `update_available` advisory means a newer release exists: mention it to the
 user after the result and see [installation](references/installation.md)

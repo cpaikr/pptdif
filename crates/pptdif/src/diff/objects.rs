@@ -818,6 +818,8 @@ fn placeholder_properties(a: &[Shape], b: &[Shape], tolerance: i64) -> Vec<Prope
                 (Some(x), Some(y)) => {
                     let styles = |s: &Shape| s.list_style.clone().unwrap_or_default();
                     let levels = differing_levels(&styles(x), &styles(y));
+                    // A line drawn on neither side still counts here: a slide
+                    // that writes only a colour takes its width.
                     let (fill, line) = (x.fill != y.fill, x.line != y.line);
                     if moved(x.geometry.as_ref(), y.geometry.as_ref(), tolerance) || fill || line || !levels.is_empty()
                     {
