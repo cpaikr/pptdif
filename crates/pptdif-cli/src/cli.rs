@@ -147,7 +147,7 @@ Reading the result:
   (added, removed, kind, name, zOrder, group), text and notes (paragraphs),
   geometry (x, y, width, height in points, rotation, flips; beyond
   --tolerance), format (run and paragraph formatting of unchanged text, a
-  shape's outline, fill, and line), table (rows, columns,
+  shape's outline, fill, line, and style), table (rows, columns,
   cells and their fills, the table's style, style options, and background), picture (image content, crop), chart (kinds, title, series
   categories and values as cached), comment (text, author, replies), and,
   under objects, section, layout and master (placeholders, text styles),

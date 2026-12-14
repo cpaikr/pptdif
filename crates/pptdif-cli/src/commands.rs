@@ -85,15 +85,21 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                         .map(|w| Warning { code: w.code.to_owned(), message: format!("{label}: {}", w.message) }),
                 );
             }
-            if comparison.fell_back {
-                warnings.push(Warning {
-                    code: "alignment_fallback".to_owned(),
-                    message: "slides, shapes, or paragraphs were too many to pair fully and were paired near \
-                              their positions; the best pairing may have been missed. A table of more than a \
-                              million cells was compared by its text as a whole, not by cell: its merges, fills, \
-                              and cell formatting were not compared"
-                        .to_owned(),
-                });
+            for (happened, message) in [
+                (
+                    comparison.fell_back,
+                    "slides, shapes, or paragraphs were too many to pair fully and were paired near their \
+                     positions; the best pairing may have been missed",
+                ),
+                (
+                    comparison.tables_by_text,
+                    "a table of more than a million cells was compared by its text as a whole, not by cell: its \
+                     merges, fills, and cell formatting were not compared",
+                ),
+            ] {
+                if happened {
+                    warnings.push(Warning { code: "alignment_fallback".to_owned(), message: message.to_owned() });
+                }
             }
             let document = match format {
                 CompareFormat::Json => Output::Json { result: json(&listing), warnings: warnings.clone() },
@@ -137,6 +143,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                         slides: shown.slides,
                         objects: shown.objects,
                         fell_back: comparison.fell_back,
+                        tables_by_text: comparison.tables_by_text,
                     };
                     Output::Text(pptdif::html::render(&selected, &a, &b, &report))
                 }

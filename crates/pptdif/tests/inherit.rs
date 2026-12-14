@@ -372,3 +372,17 @@ fn an_overlong_fill_is_kept_and_compared_as_its_hash() {
     assert!(changes(&compare(&a, &a)).is_empty());
     assert_eq!(changes(&compare(&a, &b)).len(), 1);
 }
+
+#[test]
+fn a_style_replaces_the_fill_a_placeholder_inherited() {
+    let plain = filled("", &solid("00FF00"), "");
+    let style = r#"</p:spPr><p:style><a:fillRef idx="1"><a:schemeClr val="lt1"/></a:fillRef></p:style><p:spPr>"#;
+    // `filled` closes the properties it is given; the second, empty pair
+    // left after the style changes nothing.
+    let c = compare(&plain, &filled("", &solid("00FF00"), style));
+    let found = changes(&c);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let props: Vec<(&str, bool, bool)> =
+        found[0].properties.iter().map(|p| (p.name, p.base.is_null(), p.other.is_null())).collect();
+    assert_eq!(props, [("fill", false, true), ("fillStyle", true, false)]);
+}

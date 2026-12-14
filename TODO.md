@@ -7,9 +7,9 @@ holds what is left. Remove an item when it lands.
 
 - **Formatting not read:** what a table style gives each cell (a changed
   style, option, or background is one change on the table), cell borders,
-  margins, and anchoring, and the fill, line, and font a drawn shape takes
-  from the theme through its `p:style` (a shape given another preset style
-  shows no change).
+  margins, and anchoring, and a shape's own effects (`a:effectLst`). A
+  shape style (`p:style`) compares as written: what the theme gives for it
+  is not resolved.
 - **Alignment on real decks.** Review slide pairing on real version pairs
   once `fixtures/private/` has some; tune boilerplate (footers, logos)
   that repeats on most slides out of the slide tokens if it misleads.
@@ -44,5 +44,5 @@ slides, `<p:timing>` only on animated slides, sections in the `p14`
 extension listing `sldId` ids, modern comments, and the `graphicData` URIs
 for tables, charts, and SmartArt. In `powerpoint-styled.pptx`
 (2026-12-14): table style ids and names, style options, table and cell
-fills, merged cells, and placeholders without a fill or line whose master
+fills, merged cells, shape styles, and placeholders without a fill or line whose master
 has one.

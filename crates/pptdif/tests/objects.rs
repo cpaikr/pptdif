@@ -448,7 +448,7 @@ fn a_ragged_table_too_large_to_compare_falls_back() {
     rows.extend(std::iter::repeat_n(one_cell, 1000));
     let d = deck(vec![one(&table(6, "T", &rows))]);
     let c = compare(&d, &d);
-    assert!(c.fell_back);
+    assert!(c.tables_by_text && !c.fell_back);
 }
 
 #[test]
@@ -650,4 +650,48 @@ fn a_picture_fill_compares_by_its_image() {
     assert!(changes(&compare(&a, &read("rId9", "media/image4.png", b"one"))).is_empty());
     let c = compare(&a, &read("rId7", "media/image1.png", b"two"));
     assert_eq!(of(&c, Kind::Format)[0].properties[0].name, "fill", "{:?}", changes(&c));
+}
+
+/// A box with this fill and line of its own (`own`) and this `p:style`.
+fn styled_box(own: &str, style: &str, text: &str) -> Presentation {
+    let xml = placed_box(5, "Badge", text, (0, 0, INCH, INCH), own)
+        .replace("</p:spPr>", &format!("</p:spPr><p:style>{style}</p:style>"));
+    deck(vec![one(&xml)])
+}
+
+fn style(index: u32, colour: &str) -> String {
+    ["lnRef", "fillRef", "effectRef"]
+        .map(|r| {
+            // The gallery's plain styles give no effect but still colour it.
+            let index = if r == "effectRef" { 0 } else { index };
+            format!(r#"<a:{r} idx="{index}"><a:schemeClr val="{colour}"/></a:{r}>"#)
+        })
+        .concat()
+}
+
+#[test]
+fn another_shape_style_is_one_format_change_on_the_shape() {
+    let names = |a: &Presentation, b: &Presentation| {
+        let c = compare(a, b);
+        let found: Vec<Vec<&str>> =
+            of(&c, Kind::Format).iter().map(|x| x.properties.iter().map(|p| p.name).collect()).collect();
+        assert_eq!(found.len(), changes(&c).len());
+        found
+    };
+    let a = styled_box("", &style(1, "accent1"), "New");
+    assert_eq!(names(&a, &styled_box("", &style(1, "accent2"), "New")), [["lineStyle", "fillStyle"]]);
+    // A fill and a full line of the shape's own hide the style's.
+    let own = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"#;
+    let hidden = |colour: &str| styled_box(own, &style(1, colour), "New");
+    assert!(names(&hidden("accent1"), &hidden("accent2")).is_empty());
+    // A line that writes no width takes the style's.
+    let thin = r#"<a:noFill/><a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>"#;
+    let (x, y) = (styled_box(thin, &style(1, "accent1"), "New"), styled_box(thin, &style(2, "accent1"), "New"));
+    assert_eq!(names(&x, &y), [["lineStyle"]]);
+    // The font shows only on text.
+    let font = |colour: &str| {
+        let font = format!(r#"<a:fontRef idx="minor"><a:schemeClr val="{colour}"/></a:fontRef>"#);
+        styled_box("", &font, "New")
+    };
+    assert_eq!(names(&font("lt1"), &font("dk1")), [["fontStyle"]]);
 }

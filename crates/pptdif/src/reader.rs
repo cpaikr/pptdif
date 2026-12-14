@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::align::fnv;
 use crate::model::{
     Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line, Master,
-    MasterDef, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, Size, Slide,
+    MasterDef, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, ShapeStyle, Size, Slide,
     TABLE_OPTIONS, THEME_COLORS, Table, Template, Theme, Warning,
 };
 use crate::package::{Limits, Package, Relationship};
@@ -945,6 +945,31 @@ fn read_line(parser: &mut Parser<'_>, e: &Element) -> Result<Line, Error> {
     }
 }
 
+/// A shape style (`p:style`), its start tag just read, through its end tag.
+fn read_shape_style(parser: &mut Parser<'_>) -> Result<ShapeStyle, Error> {
+    let mut style = ShapeStyle::default();
+    loop {
+        match parser.next()? {
+            Event::Start(e) => {
+                let slot = match e.name.as_str() {
+                    "lnRef" => &mut style.line,
+                    "fillRef" => &mut style.fill,
+                    "effectRef" => &mut style.effect,
+                    "fontRef" => &mut style.font,
+                    _ => {
+                        parser.skip_element()?;
+                        continue;
+                    }
+                };
+                let description = describe(parser, &e)?;
+                *slot = (e.plain_attr("idx") != Some("0")).then_some(description);
+            }
+            Event::End(_) | Event::Eof => return Ok(style),
+            Event::Text(_) => {}
+        }
+    }
+}
+
 /// The fill written in the properties just started (a table's `a:tblPr`,
 /// a cell's `a:tcPr`), and the table style id when they name one.
 fn read_table_properties(parser: &mut Parser<'_>) -> Result<(Option<String>, Option<String>), Error> {
@@ -1163,6 +1188,10 @@ fn read_shape(parser: &mut Parser<'_>, mut kind: ShapeKind, budget: &mut Budget)
                 match e.name.as_str() {
                     "spPr" | "grpSpPr" if depth == 1 => {
                         read_shape_properties(parser, &mut shape)?;
+                        continue;
+                    }
+                    "style" if depth == 1 => {
+                        shape.style = Some(read_shape_style(parser)?);
                         continue;
                     }
                     "xfrm" if depth == 1 && shape.geometry.is_none() => {

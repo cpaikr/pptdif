@@ -209,6 +209,18 @@ impl std::fmt::Display for Line {
     }
 }
 
+/// A shape style (`p:style`), which the shape style gallery writes: the
+/// theme line, fill, effect, and font the shape uses, and their colours,
+/// each described canonically. A theme index of 0 gives nothing, so it is
+/// `None`, whatever its colour.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ShapeStyle {
+    pub line: Option<String>,
+    pub fill: Option<String>,
+    pub effect: Option<String>,
+    pub font: Option<String>,
+}
+
 /// A picture's image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -353,9 +365,11 @@ pub struct Shape {
     /// The shape's own fill, described canonically, and line.
     pub fill: Option<String>,
     pub line: Option<Line>,
+    /// What the shape takes from the theme where it writes nothing itself.
+    pub style: Option<ShapeStyle>,
     /// The fill and line in effect: a placeholder takes what it does not
-    /// write from its layout placeholder, then the master's. What the
-    /// theme gives through `p:style` is not read.
+    /// write from its layout placeholder, then the master's, unless it has
+    /// a `style`, which comes first. What a style gives is in `style`.
     pub effective_fill: Option<String>,
     pub effective_line: Option<Line>,
     /// The text body of an autoshape or text box, when it has one.
@@ -382,6 +396,7 @@ impl Shape {
             outline: None,
             fill: None,
             line: None,
+            style: None,
             effective_fill: None,
             effective_line: None,
             text: None,

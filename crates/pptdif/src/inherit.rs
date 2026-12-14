@@ -146,8 +146,10 @@ fn resolve_shape(shape: &mut Shape, from: Option<&Inherited<'_>>, default: &Leve
         .or_else(|| from_layout.and_then(|s| s.geometry))
         .or_else(|| from_master.and_then(|s| s.geometry));
 
-    // A table or chart in a placeholder does not take its fill or line.
-    let drawn = matches!(shape.kind, ShapeKind::Shape | ShapeKind::Picture);
+    // A table or chart in a placeholder does not take its fill or line, and
+    // a shape with a style of its own takes neither, not even a line's
+    // width (observed in PowerPoint, 2026-12-14).
+    let drawn = matches!(shape.kind, ShapeKind::Shape | ShapeKind::Picture) && shape.style.is_none();
     shape.effective_fill.clone_from(&shape.fill);
     shape.effective_line.clone_from(&shape.line);
     for source in [from_layout, from_master].into_iter().flatten().filter(|_| drawn) {
