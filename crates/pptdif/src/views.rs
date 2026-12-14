@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::model::{DeckFormat, Master, Presentation, ShapeKind, Slide};
+use crate::model::{Cell, Chart, DeckFormat, Master, Presentation, ShapeKind, Slide, Table};
 
 /// Points per EMU.
 const EMU_PER_POINT: f64 = 12_700.0;
@@ -137,6 +137,54 @@ pub struct ShapeText {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
     pub paragraphs: Vec<ParagraphView>,
+    /// A table's cells, which `paragraphs` flattens into one line per row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<TableView>,
+    /// A chart's data, which `paragraphs` flattens into one line per series.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart: Option<ChartView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TableView {
+    /// One cell per grid column, cells covered by a merge included.
+    pub rows: Vec<Vec<CellView>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CellView {
+    /// The paragraphs joined by a space.
+    pub text: String,
+    pub paragraphs: Vec<String>,
+    /// Columns, then rows, that the cell spans.
+    pub span: (usize, usize),
+    /// Covered by a neighbour that spans it.
+    pub merged: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChartView {
+    pub title: Option<String>,
+    pub series: Vec<SeriesView>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesView {
+    pub name: Option<String>,
+    pub format_code: Option<String>,
+    pub points: Vec<PointView>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PointView {
+    /// `None` when the point has no label or a blank one.
+    pub category: Option<String>,
+    pub value: Option<f64>,
+    /// Only on a point saved with a number format of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format_code: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -156,6 +204,30 @@ pub struct TextListing {
 
 fn paragraphs(ps: &[crate::model::Paragraph]) -> Vec<ParagraphView> {
     ps.iter().map(|p| ParagraphView { level: p.level, text: p.text() }).collect()
+}
+
+fn cell_view(cell: &Cell) -> CellView {
+    let paragraphs: Vec<String> = cell.text.iter().map(crate::model::Paragraph::text).collect();
+    CellView { text: paragraphs.join(" "), paragraphs, span: cell.span, merged: cell.merged }
+}
+
+fn table_view(table: &Table) -> TableView {
+    TableView { rows: table.rows.iter().map(|row| row.iter().map(cell_view).collect()).collect() }
+}
+
+fn chart_view(chart: &Chart) -> ChartView {
+    let series = chart.series.iter().map(|s| SeriesView {
+        name: s.name.clone(),
+        format_code: s.format_code.clone(),
+        points: (0..s.values.len().max(s.categories.len()))
+            .map(|i| PointView {
+                category: s.categories.get(i).filter(|c| !c.is_empty()).cloned(),
+                value: s.values.get(i).copied().flatten(),
+                format_code: s.point_formats.get(&i).cloned(),
+            })
+            .collect(),
+    });
+    ChartView { title: chart.title.clone(), series: series.collect() }
 }
 
 /// A shape's text as lines: its paragraphs; a table's rows as `cell | cell`;
@@ -222,6 +294,8 @@ pub fn text(file: &str, deck: &Presentation, slide: Option<usize>) -> TextListin
                             .as_ref()
                             .map(|p| if p.index == 0 { p.kind.clone() } else { format!("{}:{}", p.kind, p.index) }),
                         paragraphs: lines,
+                        table: shape.table.as_ref().map(table_view),
+                        chart: shape.chart.as_ref().and_then(|c| c.data.as_ref()).map(chart_view),
                     })
                 })
                 .collect(),

@@ -128,7 +128,8 @@ input and exporting slide images.
 - **Picture:** the image part's content hash, crop, and the picture's
   geometry. Same bytes under another part name is the same picture.
 - **Chart:** chart type, series names, and the cached categories and
-  values (`c:strCache`, `c:numCache`). The embedded workbook is not read;
+  values (`c:strCache`, `c:numCache`) with their number formats, which
+  `text` shows and `compare` ignores. The embedded workbook is not read;
   the skill may hand it to xldif.
 - **Not compared (v1), named in the warning:** SmartArt (`dgm`), OLE
   objects, media, ink, other graphic frames, animations (`p:timing`),
@@ -238,7 +239,8 @@ input and exporting slide images.
   charts, notes, and comments, plus reader warnings. It prints no slide
   text.
 - `pptdif text DECK [--slide N]`: each shape's text with its slide, name,
-  and placeholder, as xldif's `cells` lists cells.
+  and placeholder, as xldif's `cells` lists cells, plus a table's cells and
+  a chart's series as structured data in JSON.
 - `pptdif compare BASE OTHER [--format json|text|html] [-o FILE]
   [--slide N] [--kind KIND,...] [--limit N] [--all] [--tolerance PT]
   [--align content|position] [--force]`. HTML requires `-o`; it never

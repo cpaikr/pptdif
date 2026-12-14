@@ -210,13 +210,31 @@ impl std::fmt::Debug for Table {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// `Debug` leaves out the number formats: comparison fingerprints hash it,
+/// and they are for reading, not compared.
+#[derive(Clone, PartialEq, Default)]
 pub struct Series {
     pub name: Option<String>,
     /// Category labels (or x values) as cached in the chart part.
     pub categories: Vec<String>,
     /// Values as cached; `None` for a point with no value.
     pub values: Vec<Option<f64>>,
+    /// The number format cached with the values (`c:formatCode`): the source
+    /// cells', which an axis or data label may override when drawing.
+    pub format_code: Option<String>,
+    /// Points with a number format of their own (`c:pt` `formatCode`), by
+    /// index.
+    pub point_formats: BTreeMap<usize, String>,
+}
+
+impl std::fmt::Debug for Series {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Series")
+            .field("name", &self.name)
+            .field("categories", &self.categories)
+            .field("values", &self.values)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A chart's cached data: what PowerPoint last drew, not its workbook.

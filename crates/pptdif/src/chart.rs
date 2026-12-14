@@ -1,11 +1,18 @@
 //! A chart part's cached data (`c:chartSpace`): the plot kinds, the title,
-//! and each series' name, categories, and values as PowerPoint last drew
-//! them. The embedded workbook is not read; xldif compares that.
+//! and each series' name, categories, values, and number formats as
+//! PowerPoint last drew them. The embedded workbook is not read; xldif
+//! compares that.
+
+use std::collections::BTreeMap;
 
 use crate::Error;
 use crate::model::{Chart, Series};
 use crate::reader::Budget;
 use crate::xml::{Event, Parser};
+
+/// Records an empty point costs: about what `text` needs to write it as a
+/// JSON object, against a record read from the file.
+const PADDING_COST: usize = 16;
 
 /// Which part of a series a cached value belongs to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,54 +22,73 @@ enum Slot {
     Value,
 }
 
-/// The `c:v` texts of the cache element just started, by point index, and
-/// the point count it declares (`c:ptCount`), which counts trailing empty
-/// points too.
-fn read_points(parser: &mut Parser<'_>, budget: &mut Budget) -> Result<(Vec<(usize, String)>, usize), Error> {
-    let mut points = Vec::new();
-    let mut declared = 0usize;
+/// What a cache element holds.
+#[derive(Default)]
+struct Cache {
+    /// The `c:v` texts by point index.
+    points: Vec<(usize, String)>,
+    /// The point count it declares (`c:ptCount`), which counts trailing
+    /// empty points too.
+    declared: usize,
+    /// The number format of every point without its own.
+    format_code: Option<String>,
+    point_formats: BTreeMap<usize, String>,
+}
+
+/// The cache element just started, through its end.
+fn read_cache(parser: &mut Parser<'_>, budget: &mut Budget) -> Result<Cache, Error> {
+    let mut cache = Cache::default();
     let mut index: Option<usize> = None;
+    let mut format: Option<String> = None;
     let mut depth = 1usize;
     loop {
         match parser.next()? {
             Event::Start(e) => match e.name.as_str() {
                 "ptCount" => {
                     depth += 1;
-                    declared = e.plain_attr("val").and_then(|v| v.parse().ok()).unwrap_or(0);
+                    cache.declared = e.plain_attr("val").and_then(|v| v.parse().ok()).unwrap_or(0);
                 }
                 "pt" => {
                     depth += 1;
                     index = e.plain_attr("idx").and_then(|v| v.parse().ok());
+                    format = e.plain_attr("formatCode").map(str::to_owned);
                 }
+                "formatCode" => cache.format_code = Some(parser.text_until_end(&[])?),
                 "v" => {
                     budget.take()?;
                     let text = parser.text_until_end(&[])?;
                     // A name cache's lone value may have no `pt`.
-                    points.push((index.unwrap_or(points.len()), text));
+                    let at = index.unwrap_or(cache.points.len());
+                    match format.take() {
+                        Some(format) => cache.point_formats.insert(at, format),
+                        None => cache.point_formats.remove(&at),
+                    };
+                    cache.points.push((at, text));
                 }
                 _ => depth += 1,
             },
             Event::End(_) => {
                 depth -= 1;
                 if depth == 0 {
-                    return Ok((points, declared));
+                    return Ok(cache);
                 }
             }
             Event::Text(_) => {}
-            Event::Eof => return Ok((points, declared)),
+            Event::Eof => return Ok(cache),
         }
     }
 }
 
 /// Point indices are written by the file: every slot up to the highest is
 /// charged to the record budget, so a lone point at a far index costs what
-/// its padding does.
+/// its padding does. Padding has no bytes in the file to bound it, so each
+/// empty slot costs [`PADDING_COST`] records.
 fn place<T: Clone + Default>(points: Vec<(usize, T)>, declared: usize, budget: &mut Budget) -> Result<Vec<T>, Error> {
     let highest = points.iter().map(|p| p.0.checked_add(1)).try_fold(0usize, |m, n| n.map(|n| m.max(n)));
     let len = highest
         .ok_or_else(|| Error::new(crate::ErrorCode::InvalidArchive, "a chart point index is out of range"))?
         .max(declared);
-    budget.take_n(len.saturating_sub(points.len()))?;
+    budget.take_n(len.saturating_sub(points.len()).saturating_mul(PADDING_COST))?;
     let mut out = vec![T::default(); len];
     for (i, v) in points {
         out[i] = v;
@@ -73,7 +99,7 @@ fn place<T: Clone + Default>(points: Vec<(usize, T)>, declared: usize, budget: &
 /// Multi-level category labels: each point's levels joined, innermost
 /// first, as `inner / outer`.
 fn join_levels(points: Vec<(usize, String)>) -> Vec<(usize, String)> {
-    let mut by_index: std::collections::BTreeMap<usize, Vec<String>> = std::collections::BTreeMap::new();
+    let mut by_index: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     for (i, v) in points {
         by_index.entry(i).or_default().push(v);
     }
@@ -112,7 +138,7 @@ pub(crate) fn read_chart(text: &str, part: &str, budget: &mut Budget) -> Result<
                     "ser" => {
                         budget.take()?;
                         series_depth = Some(depth);
-                        chart.series.push(Series { name: None, categories: Vec::new(), values: Vec::new() });
+                        chart.series.push(Series::default());
                     }
                     "tx" if in_series => slot = Some(Slot::Name),
                     // A series name may be written as `c:tx/c:v`, with no cache.
@@ -128,7 +154,7 @@ pub(crate) fn read_chart(text: &str, part: &str, budget: &mut Budget) -> Result<
                     "strCache" | "numCache" | "strLit" | "numLit" | "multiLvlStrCache" if slot.is_some() => {
                         depth -= 1;
                         let multi = e.name == "multiLvlStrCache";
-                        let (points, declared) = read_points(&mut parser, budget)?;
+                        let Cache { points, declared, format_code, point_formats } = read_cache(&mut parser, budget)?;
                         let points = if multi { join_levels(points) } else { points };
                         let Some(series) = chart.series.last_mut() else { continue };
                         match slot {
@@ -137,6 +163,8 @@ pub(crate) fn read_chart(text: &str, part: &str, budget: &mut Budget) -> Result<
                             Some(Slot::Value) => {
                                 let values = points.into_iter().map(|(i, v)| (i, v.trim().parse::<f64>().ok()));
                                 series.values = place(values.collect(), declared, budget)?;
+                                series.format_code = format_code;
+                                series.point_formats = point_formats;
                             }
                             None => {}
                         }

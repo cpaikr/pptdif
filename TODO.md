@@ -27,6 +27,8 @@ count as verified:
 - merged table cells' `gridSpan` and `rowSpan`, which the report uses to
   draw a merged cell across its neighbours (the fixture's table has no
   merges);
+- a chart point with its own number format (`c:pt` `formatCode`); the
+  fixture has one format per value cache (`c:numCache` `c:formatCode`);
 - a placeholder with no `xfrm` taking its geometry from the layout, then
   the master;
 - which autofit values PowerPoint writes (`fontScale`, `lnSpcReduction`)
