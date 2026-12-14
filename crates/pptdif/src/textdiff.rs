@@ -1,11 +1,13 @@
 // Copied from xldif (crates/xldif/src/textdiff.rs) at 8b272fd; keep the copies in step until a
-// shared crate replaces them (PLAN.md, "Relation to xldif").
+// shared crate replaces them (PLAN.md, "Relation to xldif"). Different here: a number is one token
+// (`joins_number`, `weight`), since slides hold prose and figures where xldif also reads formulas.
 
 //! Which parts of two texts differ, so that the report can mark the changed
 //! words of a long paragraph instead of colouring all of it.
 //!
 //! Texts are compared token by token: a run of letters and digits, a run of
-//! whitespace, or one other character. That keeps a word of prose and a
+//! whitespace, or one other character. A number keeps its separators, so
+//! `18,400원` is one token. That keeps a word of prose, a figure, and a
 //! reference or name of a formula whole.
 
 use serde::Serialize;
@@ -48,9 +50,25 @@ struct Token<'a> {
 }
 
 impl Token<'_> {
-    const fn len(&self) -> u32 {
-        self.span.1 - self.span.0
+    /// How much a word counts towards two texts being alike: its length,
+    /// with a number in it as one unit however many digits it has.
+    fn weight(&self) -> u32 {
+        let digits = self.text.bytes().filter(|b| b.is_ascii_digit() || matches!(b, b',' | b'.')).count();
+        self.span.1 - self.span.0 - u32::try_from(digits.saturating_sub(1)).expect("within the span")
     }
+}
+
+/// Whether the separator `c`, which starts `rest`, continues the number that
+/// `before` ends with: a point before a digit (`4.5`, `2026.12.11`), or a
+/// comma before a group of three digits (`18,400`, but not the list `1,2`).
+fn joins_number(before: &str, c: char, rest: &str) -> bool {
+    let digits = || rest[c.len_utf8()..].bytes().take_while(u8::is_ascii_digit).count();
+    before.ends_with(|c: char| c.is_ascii_digit())
+        && match c {
+            '.' => digits() > 0,
+            ',' => digits() == 3,
+            _ => false,
+        }
 }
 
 fn tokens(text: &str) -> Vec<Token<'_>> {
@@ -58,7 +76,8 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     let (mut start, mut units) = (0, 0u32);
     let mut chars = text.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
-        let class = if c.is_alphanumeric() {
+        let in_number = out.last().is_some_and(|t| t.class == Class::Word && joins_number(t.text, c, &text[at..]));
+        let class = if c.is_alphanumeric() || in_number {
             Class::Word
         } else if c.is_whitespace() {
             Class::Space
@@ -168,14 +187,29 @@ fn ranges(tokens: &[Token<'_>], kept: &[bool]) -> Vec<(u32, u32)> {
     out
 }
 
+/// Whether the texts share a word and differ only in their numbers, as
+/// `성장률 4.5%` and `성장률 4.7%` do: the same text, however short.
+fn only_figures_differ(base: &[Token<'_>], other: &[Token<'_>]) -> bool {
+    let figure = |c: char| c.is_ascii_digit() || matches!(c, ',' | '.');
+    let wording = |t: &Token<'_>| t.text.chars().filter(|&c| !figure(c)).collect::<String>();
+    let numbered = |t: &Token<'_>| t.text.contains(|c: char| c.is_ascii_digit());
+    base.len() == other.len()
+        && base.iter().zip(other).any(|(x, y)| x.class == Class::Word && x.text == y.text)
+        && base
+            .iter()
+            .zip(other)
+            .all(|(x, y)| x.text == y.text || (numbered(x) && numbered(y) && wording(x) == wording(y)))
+}
+
 /// The parts of `base` and `other` that differ, or `None` when marking
 /// parts would not help a reader: the texts are equal, one is empty, or
 /// they share less than half the words of the shorter one or fewer than
 /// [`MIN_SHARED`] tokens (two different texts, where the few tokens they
-/// happen to share would only be noise).
+/// happen to share would only be noise), unless only their figures differ.
 ///
 /// Words count by their length, so that a shared `on the` does not make
-/// two sentences alike.
+/// two sentences alike; a number counts as one unit, so that a long figure
+/// that changed does not make two sentences different.
 fn marks_within(base: &str, other: &str, left: &mut usize) -> Option<Marks> {
     if base == other {
         return None;
@@ -190,12 +224,13 @@ fn marks_within(base: &str, other: &str, left: &mut usize) -> Option<Marks> {
             .iter()
             .enumerate()
             .filter(|(i, t)| t.class == Class::Word && keep.is_none_or(|k| k[*i]))
-            .map(|(_, t)| t.len())
+            .map(|(_, t)| t.weight())
             .sum()
     };
     let fewer = words(&a, None).min(words(&b, None));
     let shared = a.iter().zip(&keep_a).filter(|(t, keep)| **keep && t.class != Class::Space).count();
-    if fewer == 0 || words(&a, Some(&keep_a)) * 2 < fewer || shared < MIN_SHARED {
+    let alike = words(&a, Some(&keep_a)) * 2 >= fewer && shared >= MIN_SHARED;
+    if fewer == 0 || !(alike || only_figures_differ(&a, &b)) {
         return None;
     }
     Some(Marks { base: ranges(&a, &keep_a), other: ranges(&b, &keep_b) })
@@ -251,7 +286,31 @@ mod tests {
     fn changed_words_are_marked_inside_the_text() {
         assert_eq!(
             marked("The rate is 4.5% at year end", "The rate was 4.7% at the year end"),
-            Some(texts(&["is", "5"], &["was", "7", "the "]))
+            Some(texts(&["is 4.5"], &["was 4.7", "the "]))
+        );
+    }
+
+    #[test]
+    fn a_number_is_marked_whole() {
+        assert_eq!(
+            marked(
+                "평가 결과 주당 가치는 18,400원이며, 영구성장률은 1.0%를 적용하였다.",
+                "평가 결과 주당 가치는 17,250원이며, 영구성장률은 1.5%를 적용하였다."
+            ),
+            Some(texts(&["18,400원이며", "1.0"], &["17,250원이며", "1.5"]))
+        );
+        assert_eq!(
+            marked("Total of 1,234,500.25 won.", "Total of 1,234,600.25 won."),
+            Some(texts(&["1,234,500.25"], &["1,234,600.25"]))
+        );
+        // A short label is the same text when only its figure changed.
+        assert_eq!(marked("성장률 4.5%", "성장률 4.7%"), Some(texts(&["4.5"], &["4.7"])));
+        assert_eq!(marked("주가 18,400원", "주가 9,900원"), Some(texts(&["18,400원"], &["9,900원"])));
+        assert_eq!(marks("18,400원", "17,250원"), None);
+        // A list's commas and a sentence's end are not part of a number.
+        assert_eq!(
+            marked("See notes 1,2,3 in 2025.", "See notes 1,4,3 in 2026."),
+            Some(texts(&["2", "2025"], &["4", "2026"]))
         );
     }
 

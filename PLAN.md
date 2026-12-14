@@ -96,7 +96,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
 - **`align`** (from xldif): sequence alignment for slides, paragraphs, and
   table rows and columns.
 - **`pair`:** shape pairing within a slide pair (a set, not a sequence).
-- **`textdiff`** (from xldif): word-level change marks.
+- **`textdiff`** (from xldif): word-level change marks; here a number with
+  its separators is one word.
 - **`diff`, `diff_objects`:** the comparison's result types, slide and
   shape changes, layouts, masters, theme, and the `compare` listing.
 - **`html`:** the self-contained report.
