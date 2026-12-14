@@ -1,15 +1,19 @@
-//! The deck PowerPoint built and saved (`scripts/powerpoint_fixture.py`).
+//! The decks PowerPoint built and saved (`scripts/powerpoint_fixture.py`).
 //! Each assertion is a file-format fact observed in PowerPoint's own output
-//! (PowerPoint for Microsoft 365, 2026-11-26); this file is the record of
+//! (PowerPoint for Microsoft 365, 2026-11-26 and 2026-12-14); this file is the record of
 //! what was seen.
 
 use std::path::Path;
 
-use pptdif::model::{DeckFormat, ShapeKind};
+use pptdif::model::{DeckFormat, ShapeKind, TABLE_OPTIONS};
+
+fn saved(name: &str) -> pptdif::model::Presentation {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/powerpoint").join(name);
+    pptdif::read_path(&path).unwrap()
+}
 
 fn deck() -> pptdif::model::Presentation {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/powerpoint/powerpoint-saved.pptx");
-    pptdif::read_path(&path).unwrap()
+    saved("powerpoint-saved.pptx")
 }
 
 #[test]
@@ -152,4 +156,46 @@ fn shapes_frames_and_groups() {
     assert_eq!(title.kind, "ctrTitle");
     assert_eq!(deck.warnings.len(), 1);
     assert_eq!(deck.warnings[0].message, "pptdif does not compare 1 SmartArt diagram, 1 slide's animations");
+}
+
+#[test]
+fn table_styles_options_fills_and_merges() {
+    let deck = saved("powerpoint-styled.pptx");
+    let table = deck.slides[3].all_shapes().find_map(|s| s.table.as_ref()).unwrap();
+    // `a:tblPr` holds the options as attributes, the background as a fill,
+    // and the style's GUID; `tableStyles.xml` names it.
+    assert_eq!(table.style.as_deref(), Some("{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}"));
+    assert_eq!(table.style_name.as_deref(), Some("Medium Style 2"));
+    let on: Vec<&str> = TABLE_OPTIONS.into_iter().zip(table.options).filter(|o| o.1).map(|o| o.0).collect();
+    assert_eq!(on, ["lastRow", "firstCol"]);
+    assert_eq!(table.fill.as_deref(), Some("solidFill{srgbClr(val=00FF00){}}"));
+    // Only the cell filled by hand writes a fill.
+    let filled: Vec<(usize, usize, &str)> = table
+        .rows
+        .iter()
+        .enumerate()
+        .flat_map(|(r, row)| row.iter().enumerate().filter_map(move |(c, x)| Some((r, c, x.fill.as_deref()?))))
+        .collect();
+    assert_eq!(filled, [(1, 1, "solidFill{srgbClr(val=FFFF00){}}")]);
+    // A merge spans from its first cell; the cells it covers stay.
+    let spans: Vec<Vec<(usize, usize)>> = table.rows.iter().map(|r| r.iter().map(|c| c.span).collect()).collect();
+    assert_eq!(spans, [[(2, 1), (1, 1), (1, 1)], [(1, 2), (1, 1), (1, 1)], [(1, 1), (1, 1), (1, 1)]]);
+    let merged: Vec<Vec<bool>> = table.rows.iter().map(|r| r.iter().map(|c| c.merged).collect()).collect();
+    assert_eq!(merged, [[false, true, false], [false, false, false], [true, false, false]]);
+}
+
+#[test]
+fn a_placeholder_takes_its_masters_fill_and_line_by_part() {
+    let deck = saved("powerpoint-styled.pptx");
+    let body = |slide: usize| &deck.slides[slide].shapes[1];
+    let line = |slide: usize| body(slide).effective_line.as_ref().unwrap();
+    // The slide and its layout write neither.
+    assert!(body(0).fill.is_none() && body(0).line.is_none());
+    assert_eq!(body(0).effective_fill.as_deref(), Some("solidFill{srgbClr(val=CC6633){}}"));
+    assert_eq!(line(0).attributes.get("w").map(String::as_str), Some("38100"));
+    // A recoloured line writes only its colour; PowerPoint reports the
+    // master's 3 pt for its width.
+    assert!(body(1).line.as_ref().unwrap().attributes.is_empty());
+    assert_eq!(line(1).to_string(), "ln(w=38100){solidFill{srgbClr(val=0000FF){}}}");
+    assert_eq!(body(2).effective_fill.as_deref(), Some("noFill{}"));
 }

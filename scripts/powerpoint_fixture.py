@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Has PowerPoint write the public fixture under fixtures/powerpoint/.
+"""Has PowerPoint write the public fixtures under fixtures/powerpoint/.
 
 Usage:
-  python -I scripts/powerpoint_fixture.py
+  python -I scripts/powerpoint_fixture.py [--styled]
 
-Every word in it is invented. PowerPoint builds the deck from nothing and
-saves it as `powerpoint-saved.pptx`. It exists because a file-format fact
-counts as verified only once it has been seen in a file PowerPoint saved:
-`crates/pptdif/tests/powerpoint_saved.rs` reads it and states what was seen.
+Every word in it is invented. PowerPoint builds the decks from nothing and
+saves them as `powerpoint-saved.pptx` and `powerpoint-styled.pptx` (table
+styles, cell fills, merges, and inherited fills and lines; `--styled`
+writes only this one, which needs no window). They exist because a
+file-format fact counts as verified only once it has been seen in a file
+PowerPoint saved: `crates/pptdif/tests/powerpoint_saved.rs` reads them and
+states what was seen.
 
-The file is committed, so this script runs only to change it. It needs
+The files are committed, so this script runs only to change them. It needs
 Windows, PowerPoint, and pywin32. PowerPoint stamps a deck with its author
 and the folder it was saved in; the script removes the personal
 information, saves through a neutral folder, and refuses to finish if the
@@ -156,6 +159,45 @@ def fill(app, pres, saved: Path, image: Path, signers: list[str]) -> list[str]:
     return notes
 
 
+def build_styled(app, saved: Path) -> None:
+    """A deck whose formatting is mostly not on its slides: a master body
+    placeholder with a fill and a line, and tables that name a style."""
+    pres = app.Presentations.Add(WithWindow=False)
+    try:
+        body = pres.SlideMaster.Shapes.Placeholders(2)
+        body.Fill.ForeColor.RGB = 0x3366CC  # BGR
+        body.Line.Visible = MSO_TRUE
+        body.Line.ForeColor.RGB = 0x0000FF
+        body.Line.Weight = 3
+        layouts = pres.SlideMaster.CustomLayouts
+        # 1: inherits both; 2: its own line colour; 3: neither.
+        for i, title in enumerate(("Inherited", "Recoloured line", "Cleared"), start=1):
+            slide = pres.Slides.AddSlide(i, layouts(2))
+            slide.Shapes.Placeholders(1).TextFrame.TextRange.Text = title
+            slide.Shapes.Placeholders(2).TextFrame.TextRange.Text = "Body"
+        pres.Slides(2).Shapes(2).Line.ForeColor.RGB = 0xFF0000
+        pres.Slides(3).Shapes(2).Fill.Visible = 0
+        pres.Slides(3).Shapes(2).Line.Visible = 0
+
+        # 4: a table of another style and options, a background, merged
+        # cells, and a filled cell.
+        s4 = pres.Slides.AddSlide(4, layouts(7))
+        table = s4.Shapes.AddTable(3, 3, 40, 120, 400, 120).Table
+        table.ApplyStyle("{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}", False)
+        table.FirstRow, table.HorizBanding = False, False
+        table.LastRow, table.FirstCol = True, True
+        table.Background.Fill.ForeColor.RGB = 0x00FF00
+        table.Cell(1, 1).Merge(table.Cell(1, 2))
+        table.Cell(2, 1).Merge(table.Cell(3, 1))
+        table.Cell(2, 2).Shape.Fill.ForeColor.RGB = 0x00FFFF
+
+        pres.RemoveDocumentInformation(PP_RDI_PERSONAL)
+        pres.RemoveDocumentInformation(PP_RDI_PROPERTIES)
+        pres.SaveAs(str(saved), PP_SAVE_AS_OPEN_XML)
+    finally:
+        pres.Close()
+
+
 def office_user_name() -> str:
     """The name Office signs documents and comments with."""
     import winreg
@@ -209,32 +251,36 @@ def main() -> int:
     # A neutral folder: PowerPoint records the folder a deck was saved in.
     work = Path(tempfile.mkdtemp(prefix="p", dir=os.environ.get("SystemDrive", "C:") + "\\"))
     try:
-        return write(win32, work)
+        return write(win32, work, styled_only="--styled" in sys.argv[1:])
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def write(win32, work: Path) -> int:
+def write(win32, work: Path, styled_only: bool) -> int:
     saved, image = work / "powerpoint-saved.pptx", work / "dot.png"
+    styled = work / "powerpoint-styled.pptx"
     png(image)
     app = win32.DispatchEx("PowerPoint.Application")
     signers = [office_user_name()]
     try:
         app.DisplayAlerts = PP_ALERTS_NONE
-        notes = build(app, saved, image, signers)
+        notes = [] if styled_only else build(app, saved, image, signers)
+        build_styled(app, styled)
     finally:
         # Quit only an instance this script alone was using.
         if app.Presentations.Count == 0:
             app.Quit()
     needles = personal_strings(signers)
-    problems = leaks(saved.name, saved.read_bytes(), needles)
+    written = [styled] if styled_only else [saved, styled]
+    problems = [p for path in written for p in leaks(path.name, path.read_bytes(), needles)]
     if problems:
         print("\n".join(problems))
         print("not written: the file would carry personal information")
         return 1
     OUT.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(saved, OUT / saved.name)
-    print(f"wrote {OUT / saved.name} ({saved.stat().st_size} bytes)")
+    for path in written:
+        shutil.copyfile(path, OUT / path.name)
+        print(f"wrote {OUT / path.name} ({path.stat().st_size} bytes)")
     for n in notes:
         print(f"note: {n}")
     return 0

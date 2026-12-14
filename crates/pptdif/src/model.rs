@@ -158,6 +158,57 @@ pub struct Geometry {
     pub child: Option<(i64, i64, i64, i64)>,
 }
 
+/// A shape's line (`a:ln`), by part: a placeholder that writes only the
+/// colour keeps the width its layout gives it. `Display` is the canonical
+/// description.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Line {
+    /// Width, cap, compound type, and alignment, as attributes.
+    pub attributes: BTreeMap<String, String>,
+    /// Its child elements, described, by [`Line::PARTS`] position.
+    pub parts: BTreeMap<usize, String>,
+}
+
+impl Line {
+    /// A line's children in schema order: names that replace one another
+    /// share a position.
+    pub const PARTS: [&[&str]; 6] = [
+        &["noFill", "solidFill", "gradFill", "pattFill"],
+        &["prstDash", "custDash"],
+        &["round", "bevel", "miter"],
+        &["headEnd"],
+        &["tailEnd"],
+        // Holds the sketched outline styles.
+        &["extLst"],
+    ];
+
+    /// Written as no line, whatever its width.
+    pub(crate) fn is_none(&self) -> bool {
+        self.parts.get(&0).is_some_and(|fill| fill.starts_with("noFill"))
+    }
+
+    /// Fills in what `from` has that this line lacks.
+    pub(crate) fn inherit(&mut self, from: &Self) {
+        for (k, v) in &from.attributes {
+            self.attributes.entry(k.clone()).or_insert_with(|| v.clone());
+        }
+        for (k, v) in &from.parts {
+            self.parts.entry(*k).or_insert_with(|| v.clone());
+        }
+    }
+}
+
+impl std::fmt::Display for Line {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ln")?;
+        if !self.attributes.is_empty() {
+            let attributes: Vec<String> = self.attributes.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            write!(f, "({})", attributes.join(","))?;
+        }
+        write!(f, "{{{}}}", self.parts.values().map(String::as_str).collect::<String>())
+    }
+}
+
 /// A picture's image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -181,12 +232,18 @@ pub struct Cell {
     /// Covered by a merged neighbour (`hMerge` or `vMerge`).
     pub merged: bool,
     /// Columns and rows a merged cell spans (`gridSpan`, `rowSpan`), at
-    /// least 1, for drawing; `merged` is what compares. Unverified on a
-    /// PowerPoint-saved merge (TODO.md).
+    /// least 1, for drawing; `merged` is what compares.
     pub span: (usize, usize),
+    /// The cell's own fill (`a:tcPr`), described canonically; without one
+    /// the table style decides.
+    pub fill: Option<String>,
 }
 
-/// `Debug` leaves out `widths` and `heights`, as `Cell` leaves out `span`.
+/// The parts of its style a table turns on (`a:tblPr`), by attribute.
+pub const TABLE_OPTIONS: [&str; 6] = ["firstRow", "lastRow", "firstCol", "lastCol", "bandRow", "bandCol"];
+
+/// `Debug` leaves out `widths` and `heights`, as `Cell` leaves out `span`,
+/// and `style_name`, which depends on the language that saved the deck.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Table {
     /// Rows of cells, one cell per grid column.
@@ -196,17 +253,35 @@ pub struct Table {
     /// Row heights (`a:tr` `h`, EMU) as saved, for drawing; not compared.
     /// PowerPoint grows a row to fit its text, so these are minimums.
     pub heights: Vec<i64>,
+    /// The table style's GUID (`a:tableStyleId`), in upper case. What the
+    /// style gives each cell is not resolved.
+    pub style: Option<String>,
+    /// The style's name, when the deck defines the style.
+    pub style_name: Option<String>,
+    /// Which of [`TABLE_OPTIONS`] are on, in that order.
+    pub options: [bool; 6],
+    /// The table's background (a fill in `a:tblPr`), described canonically.
+    pub fill: Option<String>,
 }
 
 impl std::fmt::Debug for Cell {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Cell").field("text", &self.text).field("merged", &self.merged).finish_non_exhaustive()
+        f.debug_struct("Cell")
+            .field("text", &self.text)
+            .field("merged", &self.merged)
+            .field("fill", &self.fill)
+            .finish_non_exhaustive()
     }
 }
 
 impl std::fmt::Debug for Table {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Table").field("rows", &self.rows).finish_non_exhaustive()
+        f.debug_struct("Table")
+            .field("rows", &self.rows)
+            .field("style", &self.style)
+            .field("options", &self.options)
+            .field("fill", &self.fill)
+            .finish_non_exhaustive()
     }
 }
 
@@ -275,9 +350,14 @@ pub struct Shape {
     pub list_style: Option<Levels>,
     /// The preset outline (`prstGeom` `prst`), or `custom`.
     pub outline: Option<String>,
-    /// The shape's own fill and line, described canonically.
+    /// The shape's own fill, described canonically, and line.
     pub fill: Option<String>,
-    pub line: Option<String>,
+    pub line: Option<Line>,
+    /// The fill and line in effect: a placeholder takes what it does not
+    /// write from its layout placeholder, then the master's. What the
+    /// theme gives through `p:style` is not read.
+    pub effective_fill: Option<String>,
+    pub effective_line: Option<Line>,
     /// The text body of an autoshape or text box, when it has one.
     pub text: Option<Vec<Paragraph>>,
     pub image: Option<Image>,
@@ -302,6 +382,8 @@ impl Shape {
             outline: None,
             fill: None,
             line: None,
+            effective_fill: None,
+            effective_line: None,
             text: None,
             image: None,
             table: None,

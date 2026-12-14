@@ -37,7 +37,7 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     unique content, similarity in the gaps, moves), for slides and
     paragraphs;
   - [inherit.rs](crates/pptdif/src/inherit.rs): each slide shape's
-    effective geometry and text formatting, through the layout placeholder,
+    effective geometry, fill, line, and text formatting, through the layout placeholder,
     the master placeholder and text styles, the default style, and theme
     fonts;
   - [chart.rs](crates/pptdif/src/chart.rs): a chart part's cached data
@@ -113,11 +113,11 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   PowerPoint saved for it.
 - **Inherited once.** Formatting and geometry compare as they take
   effect, but a slide reports them only where what the slide itself writes
-  (its runs, paragraphs, list styles, and `xfrm`) differs; what changed in
+  (its runs, paragraphs, list styles, fill, line, and `xfrm`) differs; what changed in
   a layout, master, or theme is one change there, not one per slide.
-  Formatting compares only on paragraphs whose text did not change. Shape
-  fills and lines compare as written, and table cells' formatting from
-  table styles is not read.
+  Formatting compares only on paragraphs whose text did not change. A
+  table's style is one change on the table, never one per cell: what the
+  style gives each cell is not resolved.
 - **Pictures by content.** An image compares by a hash of its bytes, so
   the same picture under another part name is no change.
 

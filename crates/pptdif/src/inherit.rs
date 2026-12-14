@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use crate::model::{Format, Levels, MasterDef, Paragraph, Presentation, Shape, Theme};
+use crate::model::{Format, Levels, MasterDef, Paragraph, Presentation, Shape, ShapeKind, Theme};
 
 /// The master's text style a placeholder of `kind` draws on.
 fn master_style<'a>(master: &'a MasterDef, kind: Option<&str>) -> &'a Levels {
@@ -77,7 +77,7 @@ struct Inherited<'a> {
 }
 
 /// Fills `into` with what `from` has that `into` lacks.
-fn inherit(into: &mut Format, from: &Format) {
+pub(crate) fn inherit(into: &mut Format, from: &Format) {
     for (k, v) in from {
         into.entry(k).or_insert_with(|| v.clone());
     }
@@ -146,6 +146,19 @@ fn resolve_shape(shape: &mut Shape, from: Option<&Inherited<'_>>, default: &Leve
         .or_else(|| from_layout.and_then(|s| s.geometry))
         .or_else(|| from_master.and_then(|s| s.geometry));
 
+    // A table or chart in a placeholder does not take its fill or line.
+    let drawn = matches!(shape.kind, ShapeKind::Shape | ShapeKind::Picture);
+    shape.effective_fill.clone_from(&shape.fill);
+    shape.effective_line.clone_from(&shape.line);
+    for source in [from_layout, from_master].into_iter().flatten().filter(|_| drawn) {
+        if shape.effective_fill.is_none() {
+            shape.effective_fill.clone_from(&source.fill);
+        }
+        if let Some(line) = &source.line {
+            shape.effective_line.get_or_insert_default().inherit(line);
+        }
+    }
+
     let mut sources: Vec<&Levels> = Vec::new();
     if let Some(own) = &shape.list_style {
         sources.push(own);
@@ -162,8 +175,8 @@ fn resolve_shape(shape: &mut Shape, from: Option<&Inherited<'_>>, default: &Leve
     if let Some(text) = &mut shape.text {
         resolve_paragraphs(text, &sources, theme);
     }
-    // Table cells take their formatting from the table style, which is not
-    // read: their effective formatting is what they write.
+    // Table cells take their formatting from the table style, which is
+    // compared by name but not resolved per cell: their effective formatting is what they write.
     if let Some(table) = &mut shape.table {
         for cell in table.rows.iter_mut().flatten() {
             resolve_paragraphs(&mut cell.text, &[], theme);

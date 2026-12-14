@@ -387,7 +387,7 @@ fn table_grid(out: &mut String, table: &Table, on: Option<&OnShape>, statuses: &
         track(&table.widths, columns),
         track(&table.heights, table.rows.len())
     );
-    let missing = crate::model::Cell { text: Vec::new(), merged: true, span: (1, 1) };
+    let missing = crate::model::Cell { text: Vec::new(), merged: true, span: (1, 1), fill: None };
     for (r, row) in table.rows.iter().enumerate() {
         // A short row's missing cells are drawn only to hold a difference,
         // so only those positions are visited beyond the stored cells.
