@@ -42,7 +42,7 @@ Status:
   decks: about 50 seconds, most of it PowerPoint starting).
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
   invented demo pair) and a release workflow that builds the Windows x64
-  archive when a `v*` tag is pushed. v0.0.1 to v0.0.3 are
+  archive when a `v*` tag is pushed. v0.0.1 to v0.0.4 are
   released.
 - Update checks (2026-12-06; see "Update checks") first ship in v0.0.2
   (released 2026-12-07). v0.0.1 has neither the check nor a release
