@@ -227,7 +227,7 @@ Heading with a navy number tag ("3 → 4"), title, and the status word in its st
 A 2px outline in the status colour, offset 1px, over a 9% tint; dashed for removed, 4px double for moved. Hover deepens the tint to 22% and the outline to 3px on both sides; the current difference gets a 3px navy outline, a 45% halo, and the arrival motion.
 
 ### Tooltip (the sign)
-Surface card with an 8px radius and a navy head striped 4px in the status colour, holding kind, a white-on-colour status chip, location, and "n / N". The body shows short values on one 22px line, long values as an old/new list, and property changes as a small table. When both sides of a changed paragraph or table cell are each one number, a 13px line under the values gives 차이 and 증감률 in 15px bold ink, as in xldif's report. At most four differences are listed, then a count of the rest.
+Surface card with an 8px radius and a navy head striped 4px in the status colour, holding kind, a white-on-colour status chip, location, and "n / N". The body shows short values on one 22px line, long values as an old/new list, and property changes as a small table. When both sides of a changed paragraph, table cell, or notes paragraph are each one number, a 13px line under the values gives 차이 and 증감률 in 15px bold ink, as in xldif's report. At most four differences are listed, then a count of the rest.
 
 ### Off-slide items
 Notes, comments, and deck-level changes have no place on a slide, so they appear as surface rows with a 2px inset outline in the status colour, sharing the hover and current treatments.

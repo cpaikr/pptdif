@@ -9,8 +9,11 @@
 //! thousands separators and with an optional decimal part, and an optional
 //! unit (`%`, `%p`, or up to four letters, such as `억원`). Both sides must
 //! carry the same currency sign and unit; `100원` and `100달러`, or a
-//! number in a sentence, get none. Values are compared as scaled integers,
-//! so the difference is exact in the decimals the two texts show.
+//! number in a sentence, get none. So do labels that only look like
+//! amounts: a date, a period (`2024년`, `3분기`, `1Q`), and a bare year
+//! (`2024`), where a difference and a rate say nothing. Values are
+//! compared as scaled integers, so the difference is exact in the decimals
+//! the two texts show.
 
 use serde::Serialize;
 
@@ -42,10 +45,14 @@ struct Number<'a> {
 }
 
 const CURRENCIES: [char; 6] = ['$', '€', '£', '¥', '₩', '￦'];
-/// More digits than any value a slide states; it keeps the scaled values
-/// (and their difference) well inside `i128`.
+/// More digits than any value a slide states. Scaling two such values to
+/// the same decimals can still pass `i128`; `dif` then gives none.
 const MAX_DIGITS: usize = 30;
 const MAX_UNIT: usize = 4;
+/// Units that name a period or a point in time, not an amount.
+const PERIODS: [&str; 12] = ["년", "월", "일", "분기", "반기", "시", "분", "초", "Q", "H", "q", "h"];
+/// Ungrouped whole numbers in this range, with no unit, read as years.
+const YEARS: std::ops::RangeInclusive<i128> = 1900..=2100;
 
 /// `text` as one number, or `None` when it is anything else.
 fn parse(text: &str) -> Option<Number<'_>> {
@@ -55,7 +62,8 @@ fn parse(text: &str) -> Option<Number<'_>> {
         negative = true;
         s = inner.trim();
     }
-    let mut signed = false;
+    // Parentheses are the sign: `(-5)` is not a number.
+    let mut signed = negative;
     let mut sign = |s: &mut &str, negative: &mut bool| {
         if signed {
             return;
@@ -88,7 +96,7 @@ fn parse(text: &str) -> Option<Number<'_>> {
     let first = groups.next()?;
     let well_grouped = !first.is_empty()
         && first.bytes().all(|b| b.is_ascii_digit())
-        && (!grouped || first.len() <= 3)
+        && (!grouped || (first.len() <= 3 && !first.starts_with('0')))
         && groups.all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()));
     if !well_grouped {
         return None;
@@ -104,7 +112,10 @@ fn parse(text: &str) -> Option<Number<'_>> {
         || unit == "%"
         || unit == "%p"
         || (unit.chars().count() <= MAX_UNIT && unit.chars().all(char::is_alphabetic));
-    if !unit_ok {
+    if !unit_ok || PERIODS.contains(&unit) {
+        return None;
+    }
+    if unit.is_empty() && currency.is_none() && !grouped && frac.is_empty() && !negative && YEARS.contains(&magnitude) {
         return None;
     }
     Some(Number {
@@ -218,6 +229,8 @@ mod tests {
         // The rate is over the base's magnitude: -200 to -150 is up 25%.
         assert_eq!(shown("(200)", "△150"), Some(pair("+50", "+25.0%")));
         assert_eq!(shown("+5", "-5"), Some(pair("-10", "-200.0%")));
+        // A year-like amount still counts once it is grouped or signed.
+        assert_eq!(shown("2,024", "2,100"), Some(pair("+76", "+3.8%")));
     }
 
     #[test]
@@ -259,6 +272,13 @@ mod tests {
             ("FY2024", "FY2025"),
             ("", "1"),
             ("1e5", "2e5"),
+            ("(-5)", "(-3)"),
+            ("(+5)", "(4)"),
+            ("0,123", "0,124"),
+            ("2024", "2025"),
+            ("2024년", "2025년"),
+            ("1Q", "2Q"),
+            ("3분기", "4분기"),
         ] {
             assert_eq!(shown(a, b), None, "{a} → {b}");
         }
