@@ -115,7 +115,7 @@ fn parse(text: &str) -> Option<Number<'_>> {
     if !unit_ok || PERIODS.contains(&unit) {
         return None;
     }
-    if unit.is_empty() && currency.is_none() && !grouped && frac.is_empty() && !negative && YEARS.contains(&magnitude) {
+    if unit.is_empty() && currency.is_none() && !grouped && frac.is_empty() && !signed && YEARS.contains(&magnitude) {
         return None;
     }
     Some(Number {
@@ -231,6 +231,7 @@ mod tests {
         assert_eq!(shown("+5", "-5"), Some(pair("-10", "-200.0%")));
         // A year-like amount still counts once it is grouped or signed.
         assert_eq!(shown("2,024", "2,100"), Some(pair("+76", "+3.8%")));
+        assert_eq!(shown("+2024", "+2025"), Some(pair("+1", "+0.049%")));
     }
 
     #[test]
