@@ -26,7 +26,8 @@
   // stepped to, or described. `shown` lists the rest in report order.
   var formats = document.getElementById('fmtck');
   var shown = [];
-  function visible(n) { return formats.checked || !D[n].format; }
+  // Position and size count as formatting: the switch shows or hides both.
+  function visible(n) { return formats.checked || !(D[n].format || D[n].geometry); }
   function filter() {
     shown = D.map(function (d, n) { return n; }).filter(visible);
     marks.forEach(function (e) {
@@ -37,12 +38,32 @@
       // Likewise in the position tone when position or size is all it shows.
       e.classList.toggle('geo', list.length > 0 && list.every(function (n) { return D[n].geometry; }));
     });
+    // Slides come and go first, so the tags are placed on those shown.
+    hush();
     tag();
     if (cur >= 0 && !visible(cur)) {
       unpin();
       light([], 'cur');
     }
     count();
+  }
+  // Each slide's count is of the differences shown. A changed slide with
+  // none shown, its changes all formatting while that is hidden, is hushed:
+  // listed faintly, and hidden with the unchanged slides.
+  function hush() {
+    var all = Object.create(null), on = Object.create(null);
+    D.forEach(function (d, n) {
+      all[d.pair] = (all[d.pair] || 0) + 1;
+      if (visible(n)) on[d.pair] = (on[d.pair] || 0) + 1;
+    });
+    sections.forEach(function (s) {
+      var link = links[s.id], n = on[s.id] || 0, quiet = !!all[s.id] && !n;
+      s.classList.toggle('hushed', quiet);
+      if (!link) return;
+      link.classList.toggle('hushed', quiet);
+      var c = link.querySelector('.n .c');
+      if (c) c.textContent = n > (link.querySelector('.n .tone') ? 1 : 0) ? n : '';
+    });
   }
   // The number tags. Every mark carries its differences' numbers among those
   // shown, the ones the stepper counts by: "4", "4 ~ 6" for a run, or
@@ -440,8 +461,8 @@
     follow();
   }, { passive: true });
 
-  // Unchanged slides start folded. With only changed slides shown there is
-  // nothing to unfold, so that toggle is off duty.
+  // Unchanged slides start hidden, or folded once shown. With only changed
+  // slides shown there is nothing to unfold, so that toggle is off duty.
   var folds = [].slice.call(document.querySelectorAll('section.pair.same>details'));
   var only = document.getElementById('only'), expand = document.getElementById('expand');
   function unchanged() {
@@ -629,8 +650,21 @@
       return select(byId[id], true);
     }
     var s = document.getElementById(id);
-    if (s) reveal(s.querySelector('details') || s);
+    if (!s) return;
+    // A link to a slide the switches hide shows it: a hushed one with its
+    // formatting, an unchanged one with the unchanged slides.
+    if (!s.offsetHeight && s.classList.contains('hushed')) formats.click();
+    if (!s.offsetHeight && only.checked) only.click();
+    reveal(s.querySelector('details') || s);
   }
+  // Formatting starts hidden, unless it is all that changed on the slides.
+  function onSlides(n) { return D[n].pair !== 'objects'; }
+  if (!shown.some(onSlides) && D.some(function (d, n) { return onSlides(n); })) {
+    formats.checked = true;
+    filter();
+  }
+  // The toggles' state as written, or as the browser kept it on reload.
+  unchanged();
   fromHash();
   follow();
   window.addEventListener('hashchange', fromHash);

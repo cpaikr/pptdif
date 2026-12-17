@@ -116,16 +116,24 @@ fn the_report_is_one_self_contained_document() {
     }
     // The keys that step through the changes are named beside the slides.
     assert!(html.contains("<kbd>Shift</kbd> + <kbd>J</kbd></dt><dd>다음 변경 슬라이드</dd>"));
-    // Each toggle names its key; formatting starts shown, and its
-    // differences say so for the toggle to hide them.
+    // Each toggle names its key; formatting, position and size start
+    // hidden, and their differences say so for the toggle to show them.
     for (id, key) in [("only", 'O'), ("expand", 'E'), ("fmtck", 'F')] {
         assert!(
             html.contains(&format!("id=\"{id}\""))
                 && html.contains(&format!("<kbd aria-hidden=\"true\">{key}</kbd></label>"))
         );
     }
-    assert!(html.contains(r#"id="fmtck" checked"#));
+    assert!(html.contains(r#"id="fmtck" aria-keyshortcuts"#));
+    assert!(html.contains("서식, 위치/크기 변경 표시 (F)"));
     assert!(html.contains(r#""format":false"#));
+    // Changed slides alone are shown at first; unchanged ones stay a
+    // switch away, and nothing is unfolded.
+    assert!(html.contains(r#"id="only" checked"#));
+    assert!(!html.contains(r#"id="expand" checked"#));
+    // A slide's count sits apart for the page to lower while formatting,
+    // position and size are hidden.
+    assert!(html.contains(r#"<span class="n"><span class="c">"#));
     // Slide text is escaped; changed words are marked where they sit.
     assert!(html.contains("Plan &lt;draft&gt;") && !html.contains("Plan <draft>"));
     assert!(html.contains("<mark>steel</mark>") && html.contains("<mark>timber</mark>"));
@@ -234,6 +242,8 @@ fn a_deck_against_itself_reports_no_changes() {
     // The keys still work the search and the panel.
     assert!(html.contains(r#"class="keys""#));
     assert!(html.contains("pair same") && html.contains("차이 없음"));
+    // With no changed slide to show, the unchanged ones are not hidden.
+    assert!(html.contains(r#"id="only" aria-keyshortcuts"#));
 }
 
 #[test]

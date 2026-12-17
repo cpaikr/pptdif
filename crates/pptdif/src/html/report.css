@@ -212,7 +212,8 @@ nav a:focus-visible { outline-offset: -2px; }
 nav a.here:focus-visible { outline-color: #fff; outline-offset: -4px; }
 /* A run of unchanged slides is one line, or each of them once unfolded. */
 body:not(.expanded) nav .run a, body.expanded nav .fold { display: none; }
-body.only-changes nav :is(.run, a.same) { display: none; }
+body.only-changes nav :is(.run, a.same, a.hushed) { display: none; }
+nav a.hushed:not(.here), nav a.hushed:not(.here) .no { color: var(--faint); }
 /* While searching, the slides with matches and how many each has. */
 nav .f { padding: 0 6px; border-radius: 3px; background: var(--find); color: var(--ink); font-weight: 600; }
 body.finding nav a:not(.hit), body.finding nav .n { display: none; }
@@ -246,7 +247,7 @@ section.pair.same > details > summary h2 { margin: 0; font-size: 14px; font-weig
 section.pair.same > details > summary:hover h2 { color: var(--ink); }
 section.pair.same > details[open] { margin-bottom: 32px; }
 section.pair.same > details[open] > summary h2 { margin-bottom: 6px; }
-body.only-changes section.pair.same { display: none; }
+body.only-changes section.pair:is(.same, .hushed) { display: none; }
 
 .panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 .pane { min-width: 0; }
