@@ -384,6 +384,8 @@ ul.off.deck { max-width: 880px; }
 .tip-merged del + ins { margin-left: 3px; }
 /* Unseen but in `innerText`, inline so that it adds no line breaks there. */
 .spoken { font-size: 0; }
+.tip-dif { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 12px 0; color: var(--ink-soft); }
+.tip-dif b { color: var(--ink); font-size: 15px; }
 dl.tip-long { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 8px 12px 0; }
 dl.tip-long dt { color: var(--ink-soft); font-size: 12px; }
 dl.tip-long dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

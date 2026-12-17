@@ -10,6 +10,7 @@
 //! in slide images, which PowerPoint renders; differences are then tinted
 //! over them. Everything is inline: no external URL is fetched.
 
+mod number;
 mod redline;
 
 use std::collections::{BTreeMap, HashMap};
@@ -568,6 +569,19 @@ fn merged(c: &Change) -> Value {
         .collect()
 }
 
+/// The difference of a changed text, paragraph or table cell, whose two
+/// sides are each one number (`number::dif`), or null.
+fn number_dif(c: &Change) -> Value {
+    fn text(side: Option<&Side>) -> Option<&str> {
+        side?.text.as_deref()
+    }
+    let found = match (c.kind, c.status, text(c.base.as_ref()), text(c.other.as_ref())) {
+        (Kind::Text | Kind::Table | Kind::Notes, Status::Changed, Some(base), Some(other)) => number::dif(base, other),
+        _ => None,
+    };
+    found.map_or(Value::Null, |d| json!(d))
+}
+
 /// The page's data for one difference: what the tooltip and the off-slide
 /// list show.
 fn difference_data(d: &Difference<'_>) -> Value {
@@ -588,6 +602,7 @@ fn difference_data(d: &Difference<'_>) -> Value {
                 "other": side(&c.other),
                 "props": props(&c.properties),
                 "merged": merged(c),
+                "dif": number_dif(c),
             })
         }
         Source::Deck(o) => {
