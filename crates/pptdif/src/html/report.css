@@ -11,6 +11,7 @@
   --added: #00a84d;
   --removed: #d12c2c;
   --moved: #2f6fd8;
+  --format: #9b51e0;
   --line: #8b949e;
   --mark: #ffd98a;
   --font: system-ui, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
@@ -80,8 +81,11 @@ header {
   letter-spacing: -0.01em;
 }
 .toggles { grid-area: toggles; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--sign-soft); }
-.toggles label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.toggles label { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
 .toggles input { accent-color: var(--sign-ink); margin: 0; }
+/* The 서식 toggle carries the formatting line's swatch, as its legend. */
+.toggles .swatch { width: 10px; height: 10px; border-radius: 2px; background: color-mix(in srgb, var(--format) 35%, transparent); outline: 2px dotted var(--format); outline-offset: -2px; }
+.toggles kbd { min-width: 16px; padding: 0 3px; border: 1px solid #44536a; border-bottom-width: 2px; border-radius: 3px; background: #2a3747; color: var(--sign-soft); font: 600 10px/14px var(--font); text-align: center; }
 .warn { grid-area: warn; margin: 6px 0 0; font-size: 13px; color: #ffd2a8; }
 .warn b { font-weight: 600; margin-right: 6px; }
 
@@ -312,6 +316,15 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
   from { box-shadow: 0 0 0 22px color-mix(in srgb, var(--c) 0%, transparent); }
 }
 @media (prefers-reduced-motion: reduce) { .d.cur { animation: none; } }
+/* Formatting only: its own line, violet, with a dotted outline as the cue
+   beyond colour, so a restyle never reads as an edit of the words. */
+.d.fmt { --c: var(--format); }
+:is(.shape, .para, .cell).d.fmt:not(.cur) { outline: 2px dotted var(--c); outline-offset: -2px; }
+ul.off li.d.fmt:not(.cur) { outline-style: dotted; }
+/* A mark whose every difference the 서식 toggle hides: drawn as unchanged. */
+:is(.shape, .para, .cell).d.quiet { background: none; mix-blend-mode: normal; cursor: auto; }
+.slide.d.quiet { box-shadow: 0 1px 2px rgba(27, 36, 48, 0.12), 0 4px 14px rgba(27, 36, 48, 0.08); cursor: auto; }
+ul.off li.quiet { display: none; }
 
 .unplaced-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; container-type: inline-size; }
 .shape.unplaced { position: static; max-width: 100%; padding: 4px 6px; background: var(--surface); font-size: 12px; }
@@ -356,6 +369,7 @@ ul.off.deck { max-width: 880px; }
 .tip-diff.s-added { --c: var(--added); }
 .tip-diff.s-removed { --c: var(--removed); }
 .tip-diff.s-moved { --c: var(--moved); }
+.tip-diff.k-format { --c: var(--format); }
 .tip-diff + .tip-diff { border-top: 1px solid var(--rule); }
 .tip-head {
   display: flex;
@@ -370,6 +384,7 @@ ul.off.deck { max-width: 880px; }
 .tip-kind { font-weight: 700; }
 .tip-status { padding: 0 6px; border-radius: 3px; background: var(--c); color: #fff; font-weight: 600; }
 .s-changed .tip-status, .s-added .tip-status { color: #111; }
+.k-format .tip-status { color: #fff; }
 .tip-at { color: var(--sign-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .tip-n { color: var(--sign-soft); }
 .tip-values > * { min-width: 0; overflow-wrap: anywhere; }

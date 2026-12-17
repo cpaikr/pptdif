@@ -55,7 +55,14 @@ fn the_report_is_one_self_contained_document() {
         }
     }
     // The keys that step through the changes are named beside the slides.
-    assert!(html.contains("<kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>다음 변경 슬라이드</dd>"));
+    assert!(html.contains("<kbd>Shift</kbd> + <kbd>J</kbd></dt><dd>다음 변경 슬라이드</dd>"));
+    // Each toggle names its key; formatting starts shown, and its
+    // differences say so for the toggle to hide them.
+    for (id, key) in [("only", 'O'), ("expand", 'E'), ("fmtck", 'F')] {
+        assert!(html.contains(&format!("id=\"{id}\"")) && html.contains(&format!("<kbd>{key}</kbd></label>")));
+    }
+    assert!(html.contains(r#"id="fmtck" checked"#));
+    assert!(html.contains(r#""format":false"#));
     // Slide text is escaped; changed words are marked where they sit.
     assert!(html.contains("Plan &lt;draft&gt;") && !html.contains("Plan <draft>"));
     assert!(html.contains("<mark>steel</mark>") && html.contains("<mark>timber</mark>"));
@@ -161,8 +168,9 @@ fn a_deck_against_itself_reports_no_changes() {
     let c = diff::compare("a.pptx", &a, "a.pptx", &a, CompareOptions::default());
     let html = render(&c, &a, &a, &Report::default());
     assert!(!html.contains("data-d="));
-    // With nothing to step through, no keys are offered.
-    assert!(!html.contains("<kbd>"));
+    // With nothing to step through, no key list is offered; the toggles
+    // still name theirs.
+    assert!(!html.contains(r#"class="keys""#));
     assert!(html.contains("pair same") && html.contains("차이 없음"));
 }
 

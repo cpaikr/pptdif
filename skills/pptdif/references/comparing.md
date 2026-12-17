@@ -24,9 +24,10 @@ Start broad, then narrow:
    if that file exists, pick a new name rather than `--force` unless the
    user wants it replaced. The report shows what `--slide` and `--kind`
    select, every such change whatever `--limit` says, and never replaces a
-   compared deck. Add `--images` on Windows with PowerPoint installed to draw
-   the changed slides as PowerPoint renders them; it takes about a minute,
-   so use it when the person needs to see the slides, not by default.
+   compared deck. On Windows with PowerPoint installed it draws the changed
+   slides as PowerPoint renders them, which takes about a minute; add
+   `--no-images` for a quick schematic report. Without PowerPoint the report
+   is schematic and carries an `images_unavailable` warning.
 
 `--tolerance PT` (default 0.5) ignores smaller nudges of position and size.
 `--align position` pairs slide n with slide n when the user explicitly wants

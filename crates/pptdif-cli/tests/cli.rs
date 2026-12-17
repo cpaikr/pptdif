@@ -259,7 +259,7 @@ fn the_html_report_goes_to_a_file_and_never_over_a_deck() {
     let missing = pptdif(["compare", s(&base), s(&other), "--format", "html"]);
     assert_eq!((missing.code, envelope(&missing)["error"]["code"].clone()), (1, Value::from("invalid_argument")));
 
-    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]);
+    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--no-images"]);
     assert_eq!((run.code, run.stderr.as_str()), (0, ""));
     let env = envelope(&run);
     assert_eq!(env["result"]["summary"]["slidesOnlyOther"], 1);
@@ -267,17 +267,20 @@ fn the_html_report_goes_to_a_file_and_never_over_a_deck() {
     assert!(html.starts_with("<!doctype html>") && html.contains("Next steps"));
 
     // An existing file needs --force; a compared deck is never replaced.
-    let again = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]);
+    let again = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--no-images"]);
     assert_eq!(envelope(&again)["error"]["code"], "output_exists");
-    let forced = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--force"]);
+    let forced =
+        pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--force", "--no-images"]);
     assert_eq!(forced.code, 0);
     let deck_before = std::fs::read(&other).unwrap();
     let over = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&other), "--force"]);
     assert_eq!(envelope(&over)["error"]["code"], "output_exists");
     assert_eq!(std::fs::read(&other).unwrap(), deck_before);
 
-    let images = pptdif(["compare", s(&base), s(&other), "--images"]);
-    assert_eq!(envelope(&images)["error"]["code"], "invalid_argument");
+    for flag in ["--images", "--no-images"] {
+        let images = pptdif(["compare", s(&base), s(&other), flag]);
+        assert_eq!(envelope(&images)["error"]["code"], "invalid_argument");
+    }
 }
 
 #[test]
@@ -287,7 +290,7 @@ fn the_html_report_collapses_unchanged_slides() {
     let edited = pptdif_fixtures::basic().slide(pptdif_fixtures::content_slide("Next steps", &["Order railings"]));
     let other = work.file("edited.pptx", &edited.to_bytes());
     let report = work.0.join("report.html");
-    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]);
+    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--no-images"]);
     assert_eq!(run.code, 0);
     let html = std::fs::read_to_string(&report).unwrap();
 
@@ -334,7 +337,7 @@ fn a_hard_link_to_a_deck_is_the_deck() {
     let link = work.0.join("link.html");
     std::fs::hard_link(&other, &link).unwrap();
     let before = std::fs::read(&other).unwrap();
-    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&link), "--force"]);
+    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&link), "--force", "--no-images"]);
     assert_eq!(envelope(&run)["error"]["code"], "output_exists");
     assert_eq!(std::fs::read(&other).unwrap(), before);
 }
@@ -346,7 +349,8 @@ fn the_report_shows_what_slide_and_kind_select() {
     let edited = pptdif_fixtures::basic().slide(pptdif_fixtures::content_slide("Next steps", &["Order railings"]));
     let other = work.file("edited.pptx", &edited.to_bytes());
     let report = work.0.join("one.html");
-    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--slide", "1"]);
+    let run =
+        pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--slide", "1", "--no-images"]);
     assert_eq!(run.code, 0);
     let html = std::fs::read_to_string(&report).unwrap();
     assert!(html.contains("Quarterly review") && !html.contains("Next steps"));

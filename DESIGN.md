@@ -25,6 +25,7 @@ colors:
   text-added: "#00753a"
   text-removed: "#b01f1f"
   text-moved: "#2257b0"
+  line-format: "#9b51e0"
   slide-paper: "#ffffff"
   slide-ink: "#222222"
 typography:
@@ -166,6 +167,8 @@ A neutral paper-and-signage palette with four saturated line colours reserved fo
 
 **The Four Lines Rule.** Orange, green, red, and blue mean changed, added, removed, and moved, everywhere and only that. Never use them for decoration, links, or emphasis.
 
+**The Formatting Line Rule.** Violet (`line-format`) marks a difference that is formatting only, so a restyle never reads as an edit of the words: its tint and a dotted outline on the slide, its tooltip chip and stripe, and the swatch on the 서식 toggle. A mark that also carries a content difference keeps that difference's status colour.
+
 **The Not By Colour Alone Rule.** Every status carries a second cue: removed is dashed or a ring, moved is a double outline or a square, added and changed are filled stations. A new status mark must have one too.
 
 ## Typography
@@ -209,10 +212,10 @@ Small, functional corners: 2px on highlights, 3px on tooltip status chips and mo
 ## Components
 
 ### Sign band (header)
-Navy band with file names joined by an arrow, status counts with their station marks, prev/next ride buttons around the position counter ("3 / 12"), and two toggles: changed slides only, and expand unchanged slides. A warning line spans the band's width when the comparison reports one.
+Navy band with file names joined by an arrow, status counts with their station marks, prev/next ride buttons around the position counter ("3 / 12"), and three toggles, each with its key on a small keycap: changed slides only (O), expand unchanged slides (E), and formatting (F, on by default; off, formatting differences are neither drawn nor stepped to). A warning line spans the band's width when the comparison reports one.
 
 ### Ride buttons
-Raised navy (6px radius, 7px 14px padding, 64px minimum), lighter on hover, darker on press. Keys n/j and p/k step through differences, with Shift from changed slide to changed slide; Escape dismisses the tooltip.
+Raised navy (6px radius, 7px 14px padding, 64px minimum), lighter on hover, darker on press. Keys j and k step through differences, with Shift from changed slide to changed slide; Escape dismisses the tooltip.
 
 ### Key list
 Pinned to the bottom left under the slide list, which scrolls above it, behind a 1px rule. Each row is a key as a keycap (surface fill, 1px rule border with a 2px bottom, 3px radius, 600 11px ink) and what it does in soft ink Label text. Hidden on touch devices, in windows under 560px high, below 900px wide, and when there are no differences.

@@ -1,7 +1,7 @@
 # Installing pptdif
 
 `pptdif` is a single executable with no runtime dependencies; it does not
-need PowerPoint (only `--images` in the HTML report does).
+need PowerPoint (only the HTML report's slide images do).
 
 ## From a release
 

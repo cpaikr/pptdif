@@ -1,5 +1,5 @@
 //! The one place pptdif starts another program: having PowerPoint export
-//! slide images for the HTML report (`--images`). PowerPoint draws; it
+//! slide images for the HTML report (unless `--no-images`). PowerPoint draws; it
 //! never reads a deck for the comparison, which stays the same with or
 //! without it.
 //!
