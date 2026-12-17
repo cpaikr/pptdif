@@ -86,6 +86,16 @@
         grid.appendChild(el('dd', 'tip-new', value(b)));
         row.appendChild(grid);
       }
+      if (d.dif) {
+        // Both sides are one number: their difference and its rate.
+        var dif = el('div', 'tip-dif');
+        var by = dif.appendChild(el('span', null, '차이 '));
+        by.appendChild(el('b', null, d.dif.text));
+        var rate = dif.appendChild(el('span', null, '증감률 '));
+        rate.appendChild(el('b', null, d.dif.pct || '—'));
+        if (!d.dif.pct) rate.appendChild(document.createTextNode(' (이전 값 0)'));
+        row.appendChild(dif);
+      }
     }
     if (d.props.length) {
       var props = el('table', 'tip-props');

@@ -32,7 +32,9 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     its stylesheet and script are [html/report.css](crates/pptdif/src/html/report.css)
     and [html/report.js](crates/pptdif/src/html/report.js), inlined at
     build time, and [html/redline.rs](crates/pptdif/src/html/redline.rs)
-    weaves a changed paragraph's two sides into the tooltip's one text;
+    weaves a changed paragraph's two sides into the tooltip's one text,
+    and [html/number.rs](crates/pptdif/src/html/number.rs) gives the
+    difference between two texts that are each one number;
   - [align.rs](crates/pptdif/src/align.rs): sequence alignment (anchors on
     unique content, similarity in the gaps, moves), for slides and
     paragraphs;

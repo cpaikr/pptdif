@@ -120,6 +120,28 @@ fn table_cells_are_drawn_and_marked_on_the_slide() {
     assert_eq!(html.matches(r#"class="cell d""#).count(), 2, "{html}");
     assert!(html.contains("grid-area:2/2/span 1/span 1"));
     assert!(html.contains(r#""text":"81""#) && html.contains(r#""text":"941""#));
+    // Both values are numbers, so the tooltip also gets their difference.
+    assert!(html.contains(r#""dif":{"text":"+860","pct":"+1,061.7%"}"#), "{html}");
+}
+
+#[test]
+fn only_texts_that_are_each_one_number_get_a_difference() {
+    let slide = |paragraphs: &[&str]| {
+        let shapes = [
+            text_shape(2, "Title 1", Some(("title", 0)), "Results"),
+            paragraphs_shape(3, "Body", Some(("body", 1)), paragraphs),
+        ];
+        deck(vec![RawSlide::new(1, &shapes.concat())])
+    };
+    let (a, b) = (slide(&["12.5%", "매출 1,200억원", "(200)", "0"]), slide(&["14.0%", "매출 1,300억원", "△150", "12"]));
+    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let html = render(&c, &a, &b, &Report::default());
+    // A percentage's difference is in points; a number in a sentence has
+    // none; an accounting negative reads as one; a base of 0 has no rate.
+    assert!(html.contains(r#""dif":{"text":"+1.5%p","pct":"+12.0%"}"#), "{html}");
+    assert!(html.contains(r#""dif":{"text":"+50","pct":"+25.0%"}"#));
+    assert!(html.contains(r#""dif":{"text":"+12"}"#));
+    assert_eq!(html.matches(r#""dif":{"#).count(), 3);
 }
 
 #[test]

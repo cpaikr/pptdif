@@ -395,7 +395,15 @@ without its installers and receipts.
   shown there once, with removed words struck and added ones marked where
   they sit and long unchanged stretches cut to their ends, and so is a text
   whose format or place alone changed; a text rewritten too far to mark its
-  words shows both versions. The change data is
+  words shows both versions. When a changed paragraph's, table cell's, or
+  notes paragraph's two texts are each one number (2026-12-17, as xldif v0.3.0 does for
+  numeric cells), the tooltip adds 차이 and 증감률: the difference in the
+  texts' own currency sign, separators, decimals, and unit (`+66억원`; in
+  percentage points between percentages, `+1.5%p`), and that over the
+  base's magnitude (none for a base of 0). Negatives may be written `-`,
+  `−`, `△`, or in parentheses; a number in a sentence, two different units,
+  dates, periods (`2024년`, `3분기`, `1Q`), bare years (`2024`), and chart
+  values get none. The change data is
   embedded as JSON in the page; the JSON contract is unchanged.
 - **Size:** only changed slides carry images; unchanged ones are listed.
   Image size and export time are measured in M4 before limits are set.
