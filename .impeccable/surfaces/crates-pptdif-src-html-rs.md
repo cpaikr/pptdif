@@ -2,21 +2,23 @@
 version: 1
 slug: "crates-pptdif-src-html-rs"
 primary_target: "crates/pptdif/src/html.rs"
-related_targets: []
+related_targets: ["crates/pptdif/src/html/report.css","crates/pptdif/src/html/report.js"]
 ---
 
 # HTML report
 
+Mode: Operate. Audience: auditors and valuers at their own desk, internal. Job: confirm every change between two deck revisions. Must stay: features, keys (J/K, Shift, O, E, F, B, /, Enter, Alt+C, Esc), data, one offline file. The same theme goes to xldif and dsdai next.
+
 ## Direction contract
 
-THESIS: The slides are the change list. Every difference sits where it is on both slides, numbered across the report and stepped through by key; the report refuses the category default of a slide thumbnail above a grid of change rows.
+THESIS: Every change has one number, and that number is the same on both slides, in the stepper, and on the detail card. It refuses the category default of a change table beside the document.
 
-OWN-WORLD: Seoul metro signage. Pale ground (#eef0ec), dark sign band (#1f2a37) for the header and tooltip head, line colours as status: orange changed, green added, red removed, blue moved. The slide list is a metro line: a track with a station per slide, filled, ring, or square by status, dashed where unchanged slides fold.
+OWN-WORLD: Drafting white and cobalt. White page, pale blue rail (#f4f8ff), hairline rules, one sans family, cobalt (#1257eb) for changed content and for where you are; green added, red removed, violet position, slate formatting. Small solid number tags, as revision tags on a drawing.
 
-STORY: A reviewer opens the file, sees how many differences there are, presses n until the counter reads N / N, and can say for each one what it was and what it is now (81 → 941) without leaving the slide.
+STORY: The reviewer sees how many changes there are and which slides hold them, presses J, and reads each old and new value on a small card beside the numbered place until the stepper reads N / N.
 
-FIRST VIEWPORT: Sign band across the top with both file names, counts, prev/next and the position counter at the right; slide list down the left; the first changed pair side by side filling the rest, outlines visible at slide scale.
+FIRST VIEWPORT: Slim white header with both file names, counts, search, and the stepper at the right; a 264px rail with the switches, a list of slides only, with a count or status word each and the current slide filled cobalt, and the keys; the first slide pair filling the rest with number tags at its changes. The user's steer on the sketch: do not list every change on the left.
 
-FORM: Side-by-side slide pairs with on-slide marks; first on the ordered list. seed:786a2ce0f9989ae0
+FORM: Revision tags of engineering drawings; sixth on the ordered list. seed:d3a987e19acfe6ed
 
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance
+FINISH: "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"

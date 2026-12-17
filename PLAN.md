@@ -364,18 +364,30 @@ without its installers and receipts.
 
 ## HTML report
 
-- **Layout:** a top bar with counts and warnings, previous and next
-  difference with the current position ("3 / 16"), "changes only",
-  "expand unchanged", and formatting toggles (keys O, E, F; formatting
-  off leaves its differences undrawn and unstepped), a slide list with a change count per slide,
-  and the two slides of each pair side by side. Labels are Korean; the
-  readers are the maintainer's colleagues (see [PRODUCT.md](PRODUCT.md)).
+- **Layout:** a top bar with counts, search, and previous and next
+  difference with the current position ("3 / 16"); a left panel with
+  switches (changed slides only, expand unchanged, formatting; keys O, E,
+  F; formatting off leaves its differences undrawn and unstepped), a list
+  of slides with a change count each, and the keys; and the two slides of
+  each pair side by side. B or Ctrl+B hides the panel. Labels are Korean;
+  the readers are the maintainer's colleagues (see
+  [PRODUCT.md](PRODUCT.md)), and so are warnings, with the original in the
+  tooltip. [DESIGN.md](DESIGN.md) owns the look (redesigned 2026-12-17; the
+  same theme is planned for the xldif and dsdai reports).
+- **Order:** slides and difference numbers follow the later deck, each
+  removed slide after the one it followed, under its old number ("이전 8").
+  The JSON keeps its own order and pair ids.
+- **Search:** finds text in both decks, in unchanged slides too, so a
+  figure left behind in the later deck shows up; commas in figures and case
+  do not matter. It can be limited to changed text (Alt+C). Text in slide
+  images and charts is not found.
 - **Slides:** each pane shows its slides in aligned order; an inserted or
   deleted slide has a hatched placeholder opposite it, and moved slides
   are marked. An unchanged slide starts collapsed to its heading
-  (`<details>`); it opens on click, when the slide list jumps to it, or
-  with the "expand unchanged" toggle. In the slide list, a run of two or
-  more unchanged slides folds into one entry the same way.
+  (`<details>`); it opens on click, when the slide list jumps to it, when
+  a search steps into it, or with the "expand unchanged" switch. In the
+  slide list, a run of two or more unchanged slides is one line until that
+  switch is on.
 - **With PowerPoint:** changed slides are exported as images and changed
   shapes are outlined over them, placed from their geometry scaled by the
   slide size. Outlines need the resolved geometry: inherited placeholder
@@ -386,10 +398,11 @@ without its installers and receipts.
   change is drawn where it sits on both slides: a changed shape, paragraph
   (changed words marked), or table cell (the table is drawn as a grid from
   `gridCol` widths, `tr` heights, and spans) is outlined in its status
-  colour; a mark that shows only formatting is violet and dotted, and one
-  that shows only position or size is teal and dashed. Changes with no place on the slide (notes, comments, deck-wide
+  colour; a mark that shows only formatting is grey and dotted, and one
+  that shows only position or size is violet and dashed. Changes with no place on the slide (notes, comments, deck-wide
   objects) are listed under the slide. Differences are numbered across the
-  report: `j` and `k` step through them across slides, with Shift
+  report, with the number on both slides (a table has one tag for its
+  cells): `j` and `k` step through them across slides, with Shift
   to the first one on the next or previous changed slide (keycaps under the
   slide list name the keys), and hovering one lights it and its
   counterpart and shows both values

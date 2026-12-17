@@ -32,7 +32,7 @@ pub struct Images {
 /// What the report shows besides the comparison.
 #[derive(Debug, Default, Clone)]
 pub struct Report<'a> {
-    /// Warnings to show under the header, as `(code, message)`.
+    /// Warnings to show above the slides, as `(code, message)`.
     pub warnings: &'a [(String, String)],
     pub images: Option<&'a Images>,
 }
@@ -271,12 +271,32 @@ impl OnSide {
     }
 }
 
+/// The pairs as the report lists them: in the later deck's order, each
+/// removed slide after the slide it followed in the earlier one. The
+/// comparison lists them by the earlier deck, added slides last.
+fn reading_order(comparison: &Comparison) -> Vec<&SlidePair> {
+    let mut pairs: Vec<&SlidePair> = comparison.slides.iter().filter(|p| p.other.is_some()).collect();
+    pairs.sort_by_key(|p| p.other.as_ref().map(|r| r.index));
+    let mut removed: Vec<&SlidePair> = comparison.slides.iter().filter(|p| p.other.is_none()).collect();
+    removed.sort_by_key(|p| p.base.as_ref().map(|r| r.index));
+    for pair in removed {
+        let before = |p: &SlidePair| p.base.as_ref().zip(pair.base.as_ref()).is_some_and(|(p, r)| p.index < r.index);
+        let followed =
+            pairs.iter().enumerate().filter(|(_, p)| before(p)).max_by_key(|(_, p)| p.base.as_ref().map(|r| r.index));
+        pairs.insert(followed.map_or(0, |(i, _)| i + 1), pair);
+    }
+    pairs
+}
+
 /// Every difference in report order, and where each pair's differences sit
-/// on each side.
-fn differences(comparison: &Comparison) -> (Vec<Difference<'_>>, Vec<(OnSide, OnSide)>) {
+/// on each side, by pair in that order.
+fn differences<'a>(
+    comparison: &'a Comparison,
+    pairs: &[&'a SlidePair],
+) -> (Vec<Difference<'a>>, Vec<(OnSide, OnSide)>) {
     let mut all = Vec::new();
     let mut sides = Vec::new();
-    for pair in &comparison.slides {
+    for &pair in pairs {
         let (mut a, mut b) = (OnSide::default(), OnSide::default());
         for c in &pair.changes {
             let n = all.len();
@@ -443,7 +463,7 @@ fn slide_box(
     let Some(slide) = slide else {
         let _ = write!(
             out,
-            r#"<div class="slide none{}" style="aspect-ratio:{ratio}"{}><span>슬라이드 없음</span></div>"#,
+            r#"<div class="frame"><div class="slide none{}" style="aspect-ratio:{ratio}"{}><span>슬라이드 없음</span></div></div>"#,
             if on.slide.is_empty() { "" } else { " d" },
             target(&on.slide, statuses)
         );
@@ -456,8 +476,11 @@ fn slide_box(
         }
     }
     let background = image.map_or(String::new(), |uri| format!(";background-image:url('{uri}')"));
-    let _ =
-        write!(out, r#"<div class="{class}" style="aspect-ratio:{ratio}{background}"{}>"#, target(&on.slide, statuses));
+    let _ = write!(
+        out,
+        r#"<div class="frame"><div class="{class}" style="aspect-ratio:{ratio}{background}"{}>"#,
+        target(&on.slide, statuses)
+    );
     let (w, h) = (size.cx.max(1) as f64, size.cy.max(1) as f64);
     // Shapes with no position written or inherited are listed under the
     // slide instead, so a difference on them still shows.
@@ -513,7 +536,7 @@ fn slide_box(
             target(whole, statuses)
         );
     }
-    out.push_str("</div>");
+    out.push_str("</div></div>");
     if !unplaced.is_empty() {
         let _ = write!(out, r#"<div class="unplaced-list" title="자체 위치가 없는 도형">{unplaced}</div>"#);
     }
@@ -541,7 +564,7 @@ fn location(side: &Side) -> String {
 /// A property value as text.
 fn shown(v: &Value) -> String {
     match v {
-        Value::Null => "—".to_owned(),
+        Value::Null => "(없음)".to_owned(),
         Value::String(s) => s.clone(),
         v => v.to_string(),
     }
@@ -636,14 +659,32 @@ fn off_slide(out: &mut String, numbers: &[usize], all: &[Difference<'_>], status
         let Source::Slide(c) = all[n].source else { continue };
         let side = if base { c.base.as_ref() } else { c.other.as_ref() };
         let text = side.and_then(|s| s.text.as_deref()).unwrap_or_default();
-        let _ =
-            write!(out, r#"<li class="d"{}><b>{}</b> {}</li>"#, target(&[n], statuses), kind_label(c.kind), esc(text));
+        let _ = write!(
+            out,
+            r#"<li class="d"{}><b>{}</b> <span class="said">{}</span></li>"#,
+            target(&[n], statuses),
+            kind_label(c.kind),
+            esc(text)
+        );
     }
     out.push_str("</ul>");
 }
 
-fn slide_label(r: Option<&crate::diff::SlideRef>) -> String {
-    r.map_or_else(|| "–".to_owned(), |r| r.index.to_string())
+/// The slide's number in the later deck; a removed slide has only its old one.
+fn slide_label(pair: &SlidePair) -> String {
+    match (&pair.base, &pair.other) {
+        (_, Some(r)) => r.index.to_string(),
+        (Some(r), None) => format!("이전 {}", r.index),
+        (None, None) => String::new(),
+    }
+}
+
+/// A pair's slide number, or both numbers where the two sides differ.
+fn pair_number(pair: &SlidePair) -> String {
+    match (&pair.base, &pair.other) {
+        (Some(a), Some(b)) if a.index != b.index => format!("{} → {}", a.index, b.index),
+        _ => slide_label(pair),
+    }
 }
 
 fn pair_title(pair: &SlidePair) -> String {
@@ -661,7 +702,8 @@ fn inline_json(value: &Value) -> String {
 
 /// The report as one HTML document.
 pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation, report: &Report<'_>) -> String {
-    let (all, sides) = differences(comparison);
+    let pairs = reading_order(comparison);
+    let (all, sides) = differences(comparison, &pairs);
     let statuses: Vec<Status> = all
         .iter()
         .map(|d| match d.source {
@@ -676,28 +718,32 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
         r#"<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{}</title><style>{STYLE}</style></head><body>"#,
         esc(&title)
     );
-    header(&mut out, comparison, report, all.len());
+    header(&mut out, comparison, all.len());
     out.push_str("<main>");
-    out.push_str(r#"<div class="side">"#);
-    slide_list(&mut out, comparison);
-    if !all.is_empty() {
-        key_list(&mut out);
-    }
+    out.push_str(r#"<div class="side" id="side">"#);
+    toggles(&mut out);
+    slide_list(&mut out, comparison, &pairs);
+    key_list(&mut out);
     out.push_str("</div>");
     out.push_str(r#"<div id="pairs">"#);
-    for (pair, (on_a, on_b)) in comparison.slides.iter().zip(&sides) {
+    for (code, message) in report.warnings {
+        if let Some(text) = notice(code, message) {
+            let _ = write!(out, r#"<p class="warn" title="{}">{}</p>"#, esc(message), esc(&text));
+        }
+    }
+    for (&pair, (on_a, on_b)) in pairs.iter().zip(&sides) {
         // An unchanged slide starts collapsed to its heading, so the changed
         // slides are not lost among full-size copies of identical ones.
         let collapsed = pair.status == Status::Same;
         let _ = write!(
             out,
-            r#"<section class="pair {}" id="{}">{}<h2><span class="no">{} → {}</span> {} <span class="status">{}</span></h2>{}<div class="panes">"#,
+            r#"<section class="pair {}" id="{}">{}<h2><span class="no">{}</span> {} <span class="status{}">{}</span></h2>{}<div class="panes">"#,
             status_class(pair.status),
             esc(&pair.id),
             if collapsed { "<details><summary>" } else { "" },
-            slide_label(pair.base.as_ref()),
-            slide_label(pair.other.as_ref()),
+            pair_number(pair),
             esc(&pair_title(pair)),
+            if collapsed { String::new() } else { format!(" tone {}", status_class(pair.status)) },
             status_label(pair.status),
             if collapsed { "</summary>" } else { "" }
         );
@@ -709,10 +755,11 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
             let image = slide.and_then(|(_, n)| images.and_then(|m| m.get(&n)));
             let _ = write!(
                 out,
-                r#"<div class="pane {}"><div class="pane-label"><span class="file">{}</span>{}</div>"#,
+                r#"<div class="pane {}"><div class="pane-label"><b>{}</b> {}<span class="file">{}</span></div>"#,
                 if is_base { "base" } else { "other" },
-                esc(label),
-                slide.map_or(String::new(), |(_, n)| format!(" <span class=\"no\">슬라이드 {n}</span>"))
+                if is_base { "이전" } else { "이후" },
+                slide.map_or(String::new(), |(_, n)| format!("<span class=\"no\">슬라이드 {n}</span> ")),
+                esc(label)
             );
             slide_box(&mut out, slide.map(|(s, _)| s), deck.slide_size.unwrap_or(DEFAULT_SIZE), on, &statuses, image);
             off_slide(&mut out, &on.off, &all, &statuses, is_base);
@@ -727,7 +774,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
             let name = o.other.as_ref().or(o.base.as_ref()).map(shown).unwrap_or_default();
             let _ = write!(
                 out,
-                r#"<li class="d"{}><b>{}</b> {} <span class="status">{}</span></li>"#,
+                r#"<li class="d"{}><b>{}</b> <span class="said">{}</span> <span class="status">{}</span></li>"#,
                 target(&[first + i], &statuses),
                 kind_label(o.kind),
                 esc(&name),
@@ -745,14 +792,17 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     out
 }
 
-fn header(out: &mut String, comparison: &Comparison, report: &Report<'_>, total: usize) {
+fn header(out: &mut String, comparison: &Comparison, total: usize) {
     let summary = crate::diff::summarize(comparison);
     let _ = write!(
         out,
-        r#"<header><div class="files"><span class="file base">{}</span><span class="arrow">→</span><span class="file other">{}</span></div><div class="counts">"#,
+        r#"<header><button type="button" id="panel" aria-expanded="true" aria-controls="side" aria-label="왼쪽 패널" title="왼쪽 패널 숨기기 또는 보이기 (B)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg></button><div class="files"><span class="file base" title="{0}">{0}</span><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" role="img" aria-label="에서"><path d="M1 7h11M8 3l4 4-4 4"/></svg><span class="file other" title="{1}">{1}</span></div><div class="counts">"#,
         esc(&comparison.base.file),
         esc(&comparison.other.file)
     );
+    if [summary.slides_changed, summary.slides_only_other, summary.slides_only_base, summary.slides_moved] != [0; 4] {
+        out.push_str("<span>슬라이드</span>");
+    }
     for (n, what, class) in [
         (summary.slides_changed, "변경", "changed"),
         (summary.slides_only_other, "추가", "added"),
@@ -760,50 +810,103 @@ fn header(out: &mut String, comparison: &Comparison, report: &Report<'_>, total:
         (summary.slides_moved, "이동", "moved"),
     ] {
         if n > 0 {
-            let _ = write!(out, r#"<span class="count {class}"><b>{n}</b> 슬라이드 {what}</span>"#);
+            let _ = write!(out, r#"<span class="count tone {class}">{what} <b>{n}</b></span>"#);
         }
     }
-    out.push_str(r#"</div><div class="ride"><button type="button" id="prev" title="이전 차이 (K), Shift+K는 이전 변경 슬라이드">이전</button><output id="pos" aria-live="polite">"#);
-    let _ = write!(out, "{}", if total == 0 { "차이 없음".to_owned() } else { format!("– / {total}") });
-    out.push_str(r#"</output><button type="button" id="next" title="다음 차이 (J), Shift+J는 다음 변경 슬라이드">다음</button></div><div class="toggles">"#);
-    // Each toggle names its key, which report.js answers to.
-    for (id, checked, swatch, label, title, key) in [
-        ("only", "", "", "변경된 슬라이드만", "변경된 슬라이드만 보기 (O)", 'O'),
-        ("expand", "", "", "같은 슬라이드 펼치기", "같은 슬라이드 펼치기 (E)", 'E'),
-        (
-            "fmtck",
-            " checked",
-            r#"<span class="swatch" aria-hidden="true"></span>"#,
-            "서식",
-            "서식의 변경 표시 (F)",
-            'F',
-        ),
-    ] {
-        let _ = write!(
-            out,
-            r#"<label title="{title}"><input type="checkbox" id="{id}"{checked}> {swatch}{label}<kbd>{key}</kbd></label>"#
-        );
-    }
-    out.push_str("</div>");
-    for (code, message) in report.warnings {
-        let _ = write!(out, r#"<p class="warn"><b>{}</b> {}</p>"#, esc(code), esc(message));
-    }
+    out.push_str(r#"</div><div class="find" role="search"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg><input type="search" id="find" placeholder="검색 (/)" aria-label="슬라이드 내용 검색" autocomplete="off" spellcheck="false"><output id="found" aria-live="polite"></output><span class="go" title="다음 결과 (Enter), 이전 결과 (Shift+Enter)"><kbd>Enter</kbd> 다음</span><label title="변경된 내용에서만 검색 (Alt+C)"><input type="checkbox" role="switch" id="findin" aria-keyshortcuts="Alt+C"> 변경 내역만<kbd aria-hidden="true">Alt+C</kbd></label></div><div class="ride"><button type="button" id="prev" title="이전 차이 (K), Shift+K는 이전 변경 슬라이드">이전</button><output id="pos" aria-live="polite">"#);
+    let _ = write!(out, "{}", if total == 0 { "차이 없음".to_owned() } else { format!("- / {total}") });
+    out.push_str(r#"</output><button type="button" id="next" title="다음 차이 (J), Shift+J는 다음 변경 슬라이드">다음</button></div>"#);
     out.push_str("</header>");
 }
 
-/// The slide list: a run of two or more unchanged slides folds into one
-/// entry, as the slides themselves do, so the list leads with what changed.
-fn slide_list(out: &mut String, comparison: &Comparison) {
+/// A warning as the report's reader needs it, the original kept as its
+/// tooltip; none for what only says that all went well.
+fn notice(code: &str, message: &str) -> Option<String> {
+    let text = match code {
+        "rendered_by_powerpoint" => return None,
+        "images_unavailable" => "PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.".to_owned(),
+        "alignment_fallback" if message.starts_with("a table") => {
+            "아주 큰 표는 셀 단위가 아니라 전체 글자로 비교했습니다. 병합, 채우기, 셀 서식은 비교하지 않았습니다."
+                .to_owned()
+        }
+        "alignment_fallback" => {
+            "항목이 너무 많아 일부는 가까운 위치끼리 짝지어 비교했습니다. 더 알맞은 짝이 있을 수 있습니다.".to_owned()
+        }
+        "not_compared" => not_compared(message),
+        _ => message.to_owned(),
+    };
+    Some(text)
+}
+
+/// The reader's `not_compared` message, `FILE: pptdif does not compare N
+/// things, ...`, in Korean; a thing this does not know stays as it came.
+fn not_compared(message: &str) -> String {
+    let (file, list) = message.rsplit_once("pptdif does not compare ").unwrap_or(("", message));
+    let things: Vec<String> = list
+        .split(", ")
+        .map(|thing| {
+            let (n, what) = thing.split_once(' ').filter(|(n, _)| n.parse::<usize>().is_ok()).unwrap_or(("", thing));
+            let (name, unit) = match what {
+                "SmartArt diagram" | "SmartArt diagrams" => ("SmartArt", "개"),
+                "embedded or linked object" | "embedded or linked objects" => ("포함되거나 연결된 개체", "개"),
+                "video or audio clip" | "video or audio clips" => ("동영상이나 소리", "개"),
+                "ink drawing" | "ink drawings" => ("잉크 그림", "개"),
+                "other graphic frame" | "other graphic frames" => ("그 밖의 그래픽", "개"),
+                "slide's animations" | "slides' animations" => ("애니메이션이 있는 슬라이드", "장"),
+                "custom shows" => ("재구성한 쇼", ""),
+                "VBA macros" => ("VBA 매크로", ""),
+                _ => return thing.to_owned(),
+            };
+            if n.is_empty() { name.to_owned() } else { format!("{name} {n}{unit}") }
+        })
+        .collect();
+    format!("{file}비교하지 않은 내용이 있습니다 ({}).", things.join(", "))
+}
+
+/// What the report shows, over the slide list.
+fn toggles(out: &mut String) {
+    out.push_str(r#"<div class="toggles" role="group" aria-label="보기">"#);
+    // Each toggle names its key, which report.js answers to.
+    for (id, checked, label, title, key) in [
+        ("only", "", "변경된 슬라이드만", "변경된 슬라이드만 보기 (O)", 'O'),
+        ("expand", "", "같은 슬라이드 펼치기", "같은 슬라이드 펼치기 (E)", 'E'),
+        ("fmtck", " checked", "서식 변경 표시", "서식 변경 표시 (F)", 'F'),
+    ] {
+        let _ = write!(
+            out,
+            r#"<label title="{title}"><input type="checkbox" role="switch" id="{id}"{checked} aria-keyshortcuts="{key}"> {label}<kbd aria-hidden="true">{key}</kbd></label>"#
+        );
+    }
+    out.push_str("</div>");
+}
+
+/// What the slide list says of a pair: how many differences it has, after
+/// the status word where the slide itself came, went, or moved. A lone
+/// difference there is the one the word already names.
+fn slide_count(pair: &SlidePair) -> String {
+    let (word, named) = match pair.status {
+        Status::Same | Status::Changed => (String::new(), 0),
+        s => (format!(r#"<span class="tone {}">{}</span>"#, status_class(s), status_label(s)), 1),
+    };
+    let n = pair.changes.len();
+    let count = if n > named { n.to_string() } else { String::new() };
+    if word.is_empty() && count.is_empty() { word } else { format!(r#"<span class="n">{word}{count}</span>"#) }
+}
+
+/// The slide list: a run of two or more unchanged slides shows as one line,
+/// so the list leads with what changed. Only the toggles switch between that
+/// line and the slides it stands for.
+fn slide_list(out: &mut String, comparison: &Comparison, pairs: &[&SlidePair]) {
     out.push_str(r#"<nav aria-label="슬라이드">"#);
-    for run in comparison.slides.chunk_by(|a, b| a.status == Status::Same && b.status == Status::Same) {
+    for run in pairs.chunk_by(|a, b| a.status == Status::Same && b.status == Status::Same) {
         let folded = run.len() > 1 && run[0].status == Status::Same;
         if folded {
             let _ = write!(
                 out,
-                r#"<details class="run"><summary><span class="t">같은 슬라이드 {}장</span><span class="n">{}–{}</span></summary>"#,
-                run.len(),
-                slide_label(run[0].other.as_ref().or(run[0].base.as_ref())),
-                slide_label(run[run.len() - 1].other.as_ref().or(run[run.len() - 1].base.as_ref()))
+                r#"<div class="run"><div class="fold"><span class="no">{} ~ {}</span><span class="t">같은 슬라이드 {}장</span></div>"#,
+                slide_label(run[0]),
+                slide_label(run[run.len() - 1]),
+                run.len()
             );
         }
         for pair in run {
@@ -812,17 +915,13 @@ fn slide_list(out: &mut String, comparison: &Comparison) {
                 r##"<a href="#{}" class="{}"><span class="no">{}</span><span class="t">{}</span>{}</a>"##,
                 esc(&pair.id),
                 status_class(pair.status),
-                slide_label(pair.other.as_ref().or(pair.base.as_ref())),
+                slide_label(pair),
                 esc(&pair_title(pair)),
-                if pair.changes.is_empty() {
-                    String::new()
-                } else {
-                    format!("<span class=\"n\">{}</span>", pair.changes.len())
-                }
+                slide_count(pair)
             );
         }
         if folded {
-            out.push_str("</details>");
+            out.push_str("</div>");
         }
     }
     if !comparison.objects.is_empty() {
@@ -835,7 +934,8 @@ fn slide_list(out: &mut String, comparison: &Comparison) {
     out.push_str("</nav>");
 }
 
-/// The keys `report.js` answers to, under the slide list.
+/// The keys `report.js` answers to, under the slide list. The toggles show
+/// theirs beside them.
 fn key_list(out: &mut String) {
     out.push_str(r#"<div class="keys" role="group" aria-label="단축키"><dl>"#);
     for (keys, action) in [
@@ -843,11 +943,14 @@ fn key_list(out: &mut String) {
         (&["K"], "이전 차이"),
         (&["Shift", "J"], "다음 변경 슬라이드"),
         (&["Shift", "K"], "이전 변경 슬라이드"),
-        (&["O", "E", "F"], "변경된 슬라이드만, 펼치기, 서식"),
-        (&["Esc"], "설명 닫기"),
+        (&["/"], "검색"),
+        (&["Enter"], "다음 검색 결과"),
+        (&["Alt", "C"], "변경 내역만 검색"),
+        (&["B"], "왼쪽 패널 숨기기"),
+        (&["Esc"], "설명, 검색 닫기"),
     ] {
         // Keys pressed together join with +; separate keys stand apart.
-        let joint = if keys.first() == Some(&"Shift") { " + " } else { " " };
+        let joint = if matches!(keys.first(), Some(&("Shift" | "Alt"))) { " + " } else { " " };
         let caps = keys.iter().map(|key| format!("<kbd>{key}</kbd>")).collect::<Vec<_>>().join(joint);
         let _ = write!(out, "<dt>{caps}</dt><dd>{action}</dd>");
     }
@@ -916,8 +1019,8 @@ mod tests {
         assert_eq!(flags(Kind::Format), (Some(false), Some(true)));
         assert_eq!(flags(Kind::Table), (Some(false), Some(false)));
         let style: String = super::STYLE.split_whitespace().collect();
-        assert!(style.contains(".d.geo{--c:var(--geometry);}"), "geometry line missing");
-        assert!(style.contains(".tip-diff.k-geometry{--c:var(--geometry);}"), "geometry tooltip missing");
+        assert!(style.contains(".d.geo,.tone.geo{--c:var(--place);}"), "geometry line missing");
+        assert!(style.contains(".d.fmt,.tone.fmt{--c:var(--format);}"), "formatting line missing");
     }
 
     #[test]
