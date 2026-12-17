@@ -38,8 +38,9 @@ pairing and changes the JSON reports; it never pairs anything again.
   headers.
 - The report is opened locally from disk (`file://`) in a desktop
   browser, used internally, and not sent to clients.
-- Slides are drawn schematically from shape geometry and text; with
-  `--images`, PowerPoint renders changed slides as images.
+- PowerPoint renders changed slides as images by default; with
+  `--no-images` or without PowerPoint, slides are drawn schematically from
+  shape geometry and text.
 
 ## Capabilities and Constraints
 

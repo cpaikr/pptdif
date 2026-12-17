@@ -135,7 +135,7 @@ Examples:
   pptdif compare v1.pptx v2.pptx --kind text,notes --format text
   pptdif compare v1.pptx v2.pptx --slide 4 --limit 0
   pptdif compare v1.pptx v2.pptx --format html -o report.html
-  pptdif compare v1.pptx v2.pptx --format html -o report.html --images
+  pptdif compare v1.pptx v2.pptx --format html -o report.html --no-images
 
 Reading the result:
   slides lists slide pairs (id p<n>) with a status: same, changed, onlyBase,
@@ -190,11 +190,16 @@ Reading the result:
         /// Replace an existing output file (never a compared deck).
         #[arg(long)]
         force: bool,
-        /// In the HTML report, draw changed slides as PowerPoint renders
-        /// them (Windows with PowerPoint only; otherwise schematic, with a
-        /// warning).
-        #[arg(long)]
+        /// The HTML report's default, kept for scripts written when slide
+        /// images were opt-in.
+        #[arg(long, hide = true)]
         images: bool,
+        /// In the HTML report, draw slides schematically instead of having
+        /// PowerPoint render the changed ones (Windows with PowerPoint only,
+        /// about a minute; without it the report is schematic, with a
+        /// warning).
+        #[arg(long, conflicts_with = "images")]
+        no_images: bool,
     },
     /// This pptdif's version and release target; with --check, how it
     /// compares with the latest published release.

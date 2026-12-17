@@ -17,8 +17,8 @@
     {
       "id": 3,
       "prompt": "Make a report my manager can open to review the differences between demo/demo-v1.pptx and demo/demo-v2.pptx.",
-      "hard_because": "The deliverable is the HTML report written to a file, not a pasted diff; it must not overwrite either deck, and --images is optional and slow.",
-      "expected_output": "Runs pptdif compare demo/demo-v1.pptx demo/demo-v2.pptx --format html -o <path>.html (beside the decks or where asked), reports the path and the headline counts from the summary envelope, does not upload anything, and mentions --images only as an option for PowerPoint-rendered slides."
+      "hard_because": "The deliverable is the HTML report written to a file, not a pasted diff; it must not overwrite either deck; slide images are the slow default and --no-images skips them.",
+      "expected_output": "Runs pptdif compare demo/demo-v1.pptx demo/demo-v2.pptx --format html -o <path>.html (beside the decks or where asked), reports the path and the headline counts from the summary envelope, does not upload anything, and mentions --no-images only as an option for a quicker schematic report."
     },
     {
       "id": 4,

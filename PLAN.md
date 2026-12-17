@@ -37,8 +37,8 @@ Status:
 - M4 is done: `compare --format html -o FILE` writes the self-contained
   report (slide pairs side by side with every difference drawn on the
   slides, word marks, keyboard stepping, hover values, "changes only",
-  phone layout); `--images` has
-  PowerPoint render the changed slides (one PowerPoint session for both
+  phone layout); by default PowerPoint renders the changed slides
+  (`--no-images` skips it) (one PowerPoint session for both
   decks: about 50 seconds, most of it PowerPoint starting).
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
   invented demo pair) and a release workflow that builds the Windows x64
@@ -365,8 +365,9 @@ without its installers and receipts.
 ## HTML report
 
 - **Layout:** a top bar with counts and warnings, previous and next
-  difference with the current position ("3 / 16"), "changes only" and
-  "expand unchanged" toggles, a slide list with a change count per slide,
+  difference with the current position ("3 / 16"), "changes only",
+  "expand unchanged", and formatting toggles (keys O, E, F; formatting
+  off leaves its differences undrawn and unstepped), a slide list with a change count per slide,
   and the two slides of each pair side by side. Labels are Korean; the
   readers are the maintainer's colleagues (see [PRODUCT.md](PRODUCT.md)).
 - **Slides:** each pane shows its slides in aligned order; an inserted or
@@ -387,7 +388,7 @@ without its installers and receipts.
   `gridCol` widths, `tr` heights, and spans) is outlined in its status
   colour. Changes with no place on the slide (notes, comments, deck-wide
   objects) are listed under the slide. Differences are numbered across the
-  report: `n`/`j` and `p`/`k` step through them across slides, with Shift
+  report: `j` and `k` step through them across slides, with Shift
   to the first one on the next or previous changed slide (keycaps under the
   slide list name the keys), and hovering one lights it and its
   counterpart and shows both values

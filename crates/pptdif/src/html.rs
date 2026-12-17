@@ -1,6 +1,6 @@
 //! The self-contained HTML report: each slide pair side by side, shapes,
 //! paragraphs, and table cells drawn where they sit, with every difference
-//! marked on both slides. N and P step through the differences, with Shift
+//! marked on both slides. J and K step through the differences, with Shift
 //! from slide to slide; hovering one lights it on both sides and shows both
 //! values, or a long changed text once with its changes in place.
 //!
@@ -596,6 +596,8 @@ fn difference_data(d: &Difference<'_>) -> Value {
                 "id": c.id,
                 "pair": d.pair.map(|p| p.id.as_str()),
                 "kind": kind_label(c.kind),
+                // The 서식 toggle hides these.
+                "format": c.kind == Kind::Format,
                 "status": status_class(c.status),
                 "label": status_label(c.status),
                 "base": side(&c.base),
@@ -759,9 +761,28 @@ fn header(out: &mut String, comparison: &Comparison, report: &Report<'_>, total:
             let _ = write!(out, r#"<span class="count {class}"><b>{n}</b> 슬라이드 {what}</span>"#);
         }
     }
-    out.push_str(r#"</div><div class="ride"><button type="button" id="prev" title="이전 차이 (P)">이전</button><output id="pos" aria-live="polite">"#);
+    out.push_str(r#"</div><div class="ride"><button type="button" id="prev" title="이전 차이 (K), Shift+K는 이전 변경 슬라이드">이전</button><output id="pos" aria-live="polite">"#);
     let _ = write!(out, "{}", if total == 0 { "차이 없음".to_owned() } else { format!("– / {total}") });
-    out.push_str(r#"</output><button type="button" id="next" title="다음 차이 (N)">다음</button></div><div class="toggles"><label><input type="checkbox" id="only"> 변경된 슬라이드만</label><label><input type="checkbox" id="expand"> 같은 슬라이드 펼치기</label></div>"#);
+    out.push_str(r#"</output><button type="button" id="next" title="다음 차이 (J), Shift+J는 다음 변경 슬라이드">다음</button></div><div class="toggles">"#);
+    // Each toggle names its key, which report.js answers to.
+    for (id, checked, swatch, label, title, key) in [
+        ("only", "", "", "변경된 슬라이드만", "변경된 슬라이드만 보기 (O)", 'O'),
+        ("expand", "", "", "같은 슬라이드 펼치기", "같은 슬라이드 펼치기 (E)", 'E'),
+        (
+            "fmtck",
+            " checked",
+            r#"<span class="swatch" aria-hidden="true"></span>"#,
+            "서식",
+            "서식의 변경 표시 (F)",
+            'F',
+        ),
+    ] {
+        let _ = write!(
+            out,
+            r#"<label title="{title}"><input type="checkbox" id="{id}"{checked}> {swatch}{label}<kbd>{key}</kbd></label>"#
+        );
+    }
+    out.push_str("</div>");
     for (code, message) in report.warnings {
         let _ = write!(out, r#"<p class="warn"><b>{}</b> {}</p>"#, esc(code), esc(message));
     }
@@ -812,18 +833,20 @@ fn slide_list(out: &mut String, comparison: &Comparison) {
     out.push_str("</nav>");
 }
 
-/// The keys `report.js` answers to, under the slide list. J and K, which do
-/// the same as N and P, are left out to keep it short.
+/// The keys `report.js` answers to, under the slide list.
 fn key_list(out: &mut String) {
     out.push_str(r#"<div class="keys" role="group" aria-label="단축키"><dl>"#);
     for (keys, action) in [
-        (&["N"][..], "다음 차이"),
-        (&["P"], "이전 차이"),
-        (&["Shift", "N"], "다음 변경 슬라이드"),
-        (&["Shift", "P"], "이전 변경 슬라이드"),
+        (&["J"][..], "다음 차이"),
+        (&["K"], "이전 차이"),
+        (&["Shift", "J"], "다음 변경 슬라이드"),
+        (&["Shift", "K"], "이전 변경 슬라이드"),
+        (&["O", "E", "F"], "변경된 슬라이드만, 펼치기, 서식"),
         (&["Esc"], "설명 닫기"),
     ] {
-        let caps = keys.iter().map(|key| format!("<kbd>{key}</kbd>")).collect::<Vec<_>>().join(" + ");
+        // Keys pressed together join with +; separate keys stand apart.
+        let joint = if keys.first() == Some(&"Shift") { " + " } else { " " };
+        let caps = keys.iter().map(|key| format!("<kbd>{key}</kbd>")).collect::<Vec<_>>().join(joint);
         let _ = write!(out, "<dt>{caps}</dt><dd>{action}</dd>");
     }
     out.push_str("</dl></div>");

@@ -53,10 +53,11 @@ the CLI. See [PLAN.md](PLAN.md).
   [TODO.md](TODO.md)).
   `--format html -o FILE` writes a self-contained report: each slide pair
   side by side with every difference drawn on both slides (shapes, changed
-  words, table cells), `n` and `p` to step through them (with Shift, from
+  words, table cells), `j` and `k` to step through them (with Shift, from
   changed slide to changed slide), and the old and new values on hover (a
-  long text once, with its changes in place). Slides are drawn schematically; `--images` has PowerPoint (Windows) render the
-  changed slides instead, which takes about a minute. The report never
+  long text once, with its changes in place). PowerPoint (Windows) renders the changed slides, which takes about a
+  minute; with `--no-images`, or without PowerPoint, slides are drawn
+  schematically. The report never
   replaces a compared deck, and replaces another file only with `--force`.
 
 - `pptdif version [--check]` prints the version, release target, and how

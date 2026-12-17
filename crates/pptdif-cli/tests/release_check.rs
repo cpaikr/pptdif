@@ -223,7 +223,10 @@ fn update_notice_is_advisory_and_leaves_the_primary_result_unchanged() {
 
     // A comparison written to a file carries it on its summary envelope.
     let written = success(
-        &fixture.command(&["compare", "a.pptx", "b.pptx", "--format", "html", "-o", "r.html"]).output().unwrap(),
+        &fixture
+            .command(&["compare", "a.pptx", "b.pptx", "--format", "html", "-o", "r.html", "--no-images"])
+            .output()
+            .unwrap(),
     );
     assert_eq!(written["advisories"][0]["code"], "update_available");
 }
@@ -390,8 +393,11 @@ fn a_report_written_over_the_cache_file_is_left_alone() {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.cache_directory()).unwrap();
     let report = fixture.cache_file();
-    let run =
-        fixture.command(&["compare", "a.pptx", "b.pptx", "--format", "html", "-o"]).arg(&report).output().unwrap();
+    let run = fixture
+        .command(&["compare", "a.pptx", "b.pptx", "--format", "html", "--no-images", "-o"])
+        .arg(&report)
+        .output()
+        .unwrap();
     let value = success(&run);
     assert!(value.get("advisories").is_none(), "{value}");
     assert_eq!(fixture.requests(), 0);

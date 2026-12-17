@@ -46,15 +46,38 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                 Format::Text => Output::Text(text_text(&listing, &warnings)),
             })
         }
-        Command::Compare { base, other, slide, kind, limit, all, tolerance, align, format, output, force, images } => {
+        Command::Compare {
+            base,
+            other,
+            slide,
+            kind,
+            limit,
+            all,
+            tolerance,
+            align,
+            format,
+            output,
+            force,
+            images,
+            no_images,
+        } => {
             if format == CompareFormat::Html && output.is_none() {
                 return Err(Error::new(ErrorCode::InvalidArgument, "--format html needs -o FILE")
                     .with_hint("for example: pptdif compare a.pptx b.pptx --format html -o report.html")
                     .into());
             }
-            if images && format != CompareFormat::Html {
-                return Err(Error::new(ErrorCode::InvalidArgument, "--images applies to --format html only").into());
+            for (given, flag) in [(images, "--images"), (no_images, "--no-images")] {
+                if given && format != CompareFormat::Html {
+                    return Err(Error::new(
+                        ErrorCode::InvalidArgument,
+                        format!("{flag} applies to --format html only"),
+                    )
+                    .into());
+                }
             }
+            // The HTML report has PowerPoint draw the changed slides unless
+            // --no-images asks for the schematic.
+            let images = !no_images;
             if let Some(path) = &output {
                 check_output(path, &[&base, &other], force)?;
             }

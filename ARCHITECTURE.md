@@ -61,8 +61,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   (clap), runs one command, and writes one stdout document
   ([envelope.rs](crates/pptdif-cli/src/envelope.rs)). It also owns the one
   place pptdif starts another program
-  ([powerpoint.rs](crates/pptdif-cli/src/powerpoint.rs)): for `--images`, a
-  hidden PowerPoint opens both decks read-only in one session and exports
+  ([powerpoint.rs](crates/pptdif-cli/src/powerpoint.rs)): for the HTML report
+  (unless `--no-images`), a hidden PowerPoint opens both decks read-only in one session and exports
   the changed slides as PNG into a scratch folder removed before the
   command returns. PowerPoint draws; it never reads a deck for the
   comparison. pptdif reaches the network only through
@@ -189,7 +189,7 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   CLI tests cover `-o`, `--force`, and never replacing a deck. The report
   was checked in a browser on the demo pair
   (`cargo run -p pptdif-fixtures --example write_demo -- DIR`) and on an
-  edited copy of the PowerPoint fixture with `--images`, including at
+  edited copy of the PowerPoint fixture with slide images, including at
   phone width.
 - [`scripts/format_parity.py`](scripts/format_parity.py) compares the
   resolved geometry and font size, bold, name, and alignment with

@@ -21,6 +21,33 @@
     return el.getAttribute('data-d').split(' ').map(Number);
   }
 
+  // The 서식 toggle: when off, formatting differences are not drawn,
+  // stepped to, or described. `shown` lists the rest in report order.
+  var formats = document.getElementById('fmtck');
+  var shown = [];
+  function visible(n) { return formats.checked || !D[n].format; }
+  function filter() {
+    shown = D.map(function (d, n) { return n; }).filter(visible);
+    [].forEach.call(document.querySelectorAll('[data-d]'), function (e) {
+      var list = numbers(e).filter(visible);
+      e.classList.toggle('quiet', !list.length);
+      // Drawn in the formatting line when formatting is all it shows.
+      e.classList.toggle('fmt', list.length > 0 && list.every(function (n) { return D[n].format; }));
+    });
+    if (cur >= 0 && !visible(cur)) {
+      if (pinned) pinned.removeAttribute('aria-describedby');
+      pinned = null;
+      light([], 'cur');
+      hide();
+    }
+    count();
+  }
+  // "n / total" among the differences shown; – before one is chosen.
+  function count() {
+    var i = shown.indexOf(cur);
+    pos.textContent = shown.length ? (i < 0 ? '–' : i + 1) + ' / ' + shown.length : '차이 없음';
+  }
+
   function head() {
     document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px');
   }
@@ -46,13 +73,14 @@
   }
   function describe(n, box) {
     var d = D[n];
-    var row = el('div', 'tip-diff s-' + d.status);
+    var row = el('div', 'tip-diff s-' + d.status + (d.format ? ' k-format' : ''));
     var title = el('div', 'tip-head');
     title.appendChild(el('span', 'tip-kind', d.kind));
     title.appendChild(el('span', 'tip-status', d.label));
     var where = (d.other && d.other.at) || (d.base && d.base.at);
     if (where) title.appendChild(el('span', 'tip-at', where));
-    title.appendChild(el('span', 'tip-n', (n + 1) + ' / ' + D.length));
+    var i = shown.indexOf(n);
+    if (i >= 0) title.appendChild(el('span', 'tip-n', (i + 1) + ' / ' + shown.length));
     row.appendChild(title);
     var a = d.base && d.base.text, b = d.other && d.other.text;
     if (a != null || b != null) {
@@ -137,10 +165,10 @@
 
   // The current difference: lit on both sides, centred, and described.
   function select(n, scroll) {
-    if (n < 0 || n >= D.length) return;
+    if (n < 0 || n >= D.length || !visible(n)) return;
     cur = n;
     light([n], 'cur');
-    pos.textContent = (n + 1) + ' / ' + D.length;
+    count();
     var first = at[n][0];
     if (!first) return;
     reveal(first);
@@ -162,21 +190,25 @@
       }
     }
   }
+  // The shown difference `delta` places from the current one; from none,
+  // or from one now hidden, the next one after it in report order.
   function step(delta) {
-    if (!D.length) return;
-    var n = cur < 0 ? (delta > 0 ? 0 : D.length - 1) : (cur + delta + D.length) % D.length;
-    select(n, true);
+    var len = shown.length;
+    if (!len) return;
+    var i = shown.indexOf(cur);
+    if (i < 0) {
+      var after = shown.filter(function (n) { return n > cur; }).length;
+      i = delta > 0 ? (len - after) % len : (len - after - 1 + len) % len;
+    } else i = (i + delta + len) % len;
+    select(shown[i], true);
   }
-  // The first difference of each slide (and of the deck-wide changes), in
-  // report order; a slide without differences is passed over.
-  var starts = [];
-  D.forEach(function (d, n) {
-    if (!n || section(n) !== section(n - 1)) starts.push(n);
-  });
+  // The first shown difference of each slide (and of the deck-wide
+  // changes), in report order; a slide without any is passed over.
   function section(n) {
     return at[n][0] && at[n][0].closest('section.pair');
   }
   function stepSlide(delta) {
+    var starts = shown.filter(function (n, i) { return !i || section(n) !== section(shown[i - 1]); });
     if (!starts.length) return;
     var i = starts.filter(function (n) { return n <= cur; }).length - 1;
     if (i < 0) i = delta > 0 ? 0 : starts.length - 1;
@@ -186,14 +218,19 @@
   document.getElementById('next').onclick = function () { step(1); };
   document.getElementById('prev').onclick = function () { step(-1); };
 
+  // The toggles' keys, by the physical key as below.
+  var toggles = { KeyO: 'only', KeyE: 'expand', KeyF: 'fmtck' };
+  // A focused toggle (once clicked) takes no text, so it keeps the keys.
+  function typing(t) { return t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'checkbox'); }
   document.addEventListener('keydown', function (e) {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
     var k = e.key;
-    // Shift is read from the event, so Caps Lock does not change the step.
-    var letter = k.toLowerCase();
+    // The physical key is read, so Caps Lock and a Korean input method do not
+    // change it; Shift comes from the event.
     var go = e.shiftKey ? stepSlide : step;
-    if (letter === 'n' || letter === 'j') go(1);
-    else if (letter === 'p' || letter === 'k') go(-1);
+    if (e.code === 'KeyJ') go(1);
+    else if (e.code === 'KeyK') go(-1);
+    else if (toggles[e.code] && !e.shiftKey) document.getElementById(toggles[e.code]).click();
     else if ((k === 'ArrowDown' || k === 'ArrowUp' || k === 'PageDown' || k === 'PageUp') && pinned && !tip.hidden && tip.scrollHeight > tip.clientHeight) {
       // A long pinned tooltip scrolls from the keyboard.
       var line = k.indexOf('Page') === 0 ? tip.clientHeight - 24 : 40;
@@ -218,13 +255,19 @@
       if (pinned) show([cur], pinned, true); else hide();
       return;
     }
-    var list = numbers(t);
+    var list = numbers(t).filter(visible);
+    if (!list.length) {
+      light([], 'hov');
+      if (pinned) show([cur], pinned, true); else hide();
+      return;
+    }
     light(list, 'hov');
     show(list, t);
   });
   document.addEventListener('click', function (e) {
     var t = e.target.closest && e.target.closest('[data-d]');
-    if (t) select(numbers(t)[0], false);
+    var list = t ? numbers(t).filter(visible) : [];
+    if (list.length) select(list[0], false);
   });
   window.addEventListener('scroll', function () {
     if (!tip.hidden && pinned) show([cur], pinned, true);
@@ -234,11 +277,16 @@
   var folds = [].slice.call(document.querySelectorAll('section.pair.same>details,nav details.run'));
   document.getElementById('only').onchange = function (e) { document.body.classList.toggle('only-changes', e.target.checked); };
   document.getElementById('expand').onchange = function (e) { folds.forEach(function (d) { d.open = e.target.checked; }); };
+  formats.onchange = filter;
+  filter();
   function fromHash() {
     var id;
     try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
     if (!id) return;
-    if (id in byId) return select(byId[id], true);
+    if (id in byId) {
+      if (!visible(byId[id])) formats.click();
+      return select(byId[id], true);
+    }
     var s = document.getElementById(id);
     if (s) reveal(s.querySelector('details') || s);
     [].forEach.call(document.querySelectorAll('nav details.run a'), function (a) {
