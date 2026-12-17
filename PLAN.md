@@ -386,7 +386,8 @@ without its installers and receipts.
   change is drawn where it sits on both slides: a changed shape, paragraph
   (changed words marked), or table cell (the table is drawn as a grid from
   `gridCol` widths, `tr` heights, and spans) is outlined in its status
-  colour. Changes with no place on the slide (notes, comments, deck-wide
+  colour; a mark that shows only formatting is violet and dotted, and one
+  that shows only position or size is teal and dashed. Changes with no place on the slide (notes, comments, deck-wide
   objects) are listed under the slide. Differences are numbered across the
   report: `j` and `k` step through them across slides, with Shift
   to the first one on the next or previous changed slide (keycaps under the

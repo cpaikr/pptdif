@@ -33,6 +33,8 @@
       e.classList.toggle('quiet', !list.length);
       // Drawn in the formatting line when formatting is all it shows.
       e.classList.toggle('fmt', list.length > 0 && list.every(function (n) { return D[n].format; }));
+      // Likewise in the geometry line when position or size is all it shows.
+      e.classList.toggle('geo', list.length > 0 && list.every(function (n) { return D[n].geometry; }));
     });
     if (cur >= 0 && !visible(cur)) {
       if (pinned) pinned.removeAttribute('aria-describedby');
@@ -73,7 +75,7 @@
   }
   function describe(n, box) {
     var d = D[n];
-    var row = el('div', 'tip-diff s-' + d.status + (d.format ? ' k-format' : ''));
+    var row = el('div', 'tip-diff s-' + d.status + (d.format ? ' k-format' : '') + (d.geometry ? ' k-geometry' : ''));
     var title = el('div', 'tip-head');
     title.appendChild(el('span', 'tip-kind', d.kind));
     title.appendChild(el('span', 'tip-status', d.label));

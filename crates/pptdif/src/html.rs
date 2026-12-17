@@ -598,6 +598,8 @@ fn difference_data(d: &Difference<'_>) -> Value {
                 "kind": kind_label(c.kind),
                 // The 서식 toggle hides these.
                 "format": c.kind == Kind::Format,
+                // Drawn in their own colour, apart from edits of content.
+                "geometry": c.kind == Kind::Geometry,
                 "status": status_class(c.status),
                 "label": status_label(c.status),
                 "base": side(&c.base),
@@ -890,6 +892,32 @@ mod tests {
         assert!(!["hidden", "auto", "scroll"].iter().any(|v| rule.contains(&format!("overflow-x:{v}"))), "{rule}");
         assert!(style.contains("header{position:sticky"));
         assert!(style.contains(".side{position:sticky"));
+    }
+
+    /// Position and size changes, and formatting, are flagged for the page so
+    /// it draws each in its own line apart from edits of content.
+    #[test]
+    fn difference_data_flags_geometry_and_format() {
+        use crate::diff::{Change, Kind, Status};
+        let flags = |kind| {
+            let change = Change {
+                id: "p1".into(),
+                kind,
+                status: Status::Changed,
+                base: None,
+                other: None,
+                properties: Vec::new(),
+                marks: None,
+            };
+            let data = super::difference_data(&super::Difference { source: super::Source::Slide(&change), pair: None });
+            (data["geometry"].as_bool(), data["format"].as_bool())
+        };
+        assert_eq!(flags(Kind::Geometry), (Some(true), Some(false)));
+        assert_eq!(flags(Kind::Format), (Some(false), Some(true)));
+        assert_eq!(flags(Kind::Table), (Some(false), Some(false)));
+        let style: String = super::STYLE.split_whitespace().collect();
+        assert!(style.contains(".d.geo{--c:var(--geometry);}"), "geometry line missing");
+        assert!(style.contains(".tip-diff.k-geometry{--c:var(--geometry);}"), "geometry tooltip missing");
     }
 
     #[test]
