@@ -721,7 +721,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     header(&mut out, comparison, all.len());
     out.push_str("<main>");
     out.push_str(r#"<div class="side" id="side">"#);
-    toggles(&mut out);
+    toggles(&mut out, pairs.iter().any(|p| p.status != Status::Same));
     slide_list(&mut out, comparison, &pairs);
     key_list(&mut out);
     out.push_str("</div>");
@@ -863,14 +863,17 @@ fn not_compared(message: &str) -> String {
     format!("{file}비교하지 않은 내용이 있습니다 ({}).", things.join(", "))
 }
 
-/// What the report shows, over the slide list.
-fn toggles(out: &mut String) {
+/// What the report shows, over the slide list. It opens on the changed
+/// slides alone, unless no slide changed: then the unchanged ones are all
+/// there is to show.
+fn toggles(out: &mut String, any_changed: bool) {
     out.push_str(r#"<div class="toggles" role="group" aria-label="보기">"#);
+    let only = if any_changed { " checked" } else { "" };
     // Each toggle names its key, which report.js answers to.
     for (id, checked, label, title, key) in [
-        ("only", "", "변경된 슬라이드만", "변경된 슬라이드만 보기 (O)", 'O'),
+        ("only", only, "변경된 슬라이드만", "변경된 슬라이드만 보기 (O)", 'O'),
         ("expand", "", "같은 슬라이드 펼치기", "같은 슬라이드 펼치기 (E)", 'E'),
-        ("fmtck", " checked", "서식 변경 표시", "서식 변경 표시 (F)", 'F'),
+        ("fmtck", "", "서식 변경 표시", "서식, 위치/크기 변경 표시 (F)", 'F'),
     ] {
         let _ = write!(
             out,
@@ -889,7 +892,8 @@ fn slide_count(pair: &SlidePair) -> String {
         s => (format!(r#"<span class="tone {}">{}</span>"#, status_class(s), status_label(s)), 1),
     };
     let n = pair.changes.len();
-    let count = if n > named { n.to_string() } else { String::new() };
+    // report.js lowers the count while formatting is hidden.
+    let count = if n > named { format!(r#"<span class="c">{n}</span>"#) } else { String::new() };
     if word.is_empty() && count.is_empty() { word } else { format!(r#"<span class="n">{word}{count}</span>"#) }
 }
 

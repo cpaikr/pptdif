@@ -367,7 +367,9 @@ without its installers and receipts.
 - **Layout:** a top bar with counts, search, and previous and next
   difference with the current position ("3 / 16"); a left panel with
   switches (changed slides only, expand unchanged, formatting; keys O, E,
-  F; formatting off leaves its differences undrawn and unstepped), a list
+  F; formatting starts off, and off leaves formatting and position or size
+  differences undrawn, unstepped, and out of the slide counts, and a slide
+  with no other change is hidden with the unchanged ones), a list
   of slides with a change count each, and the keys; and the two slides of
   each pair side by side. B or Ctrl+B hides the panel. Labels are Korean;
   the readers are the maintainer's colleagues (see
@@ -383,7 +385,10 @@ without its installers and receipts.
   images and charts is not found.
 - **Slides:** each pane shows its slides in aligned order; an inserted or
   deleted slide has a hatched placeholder opposite it, and moved slides
-  are marked. An unchanged slide starts collapsed to its heading
+  are marked. The report opens with the "changed slides only" switch (O)
+  on, so unchanged slides are hidden until it is turned off, a search of
+  the whole deck runs, or a link names one; when no slide changed it
+  starts off. A shown unchanged slide starts collapsed to its heading
   (`<details>`); it opens on click, when the slide list jumps to it, when
   a search steps into it, or with the "expand unchanged" switch. In the
   slide list, a run of two or more unchanged slides is one line until that

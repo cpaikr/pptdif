@@ -24,7 +24,11 @@ Start broad, then narrow:
    if that file exists, pick a new name rather than `--force` unless the
    user wants it replaced. The report shows what `--slide` and `--kind`
    select, every such change whatever `--limit` says, and never replaces a
-   compared deck. On Windows with PowerPoint installed it draws the changed
+   compared deck. It opens on the changed slides alone; the
+   변경된 슬라이드만 switch (O) shows the unchanged ones, and formatting,
+   position, and size changes start hidden, unless they are all that
+   changed, until 서식 변경 표시 (F) is on.
+   On Windows with PowerPoint installed it draws the changed
    slides as PowerPoint renders them, which takes about a minute; add
    `--no-images` for a quick schematic report. Without PowerPoint the report
    is schematic and carries an `images_unavailable` warning.
