@@ -54,8 +54,9 @@ the CLI. See [PLAN.md](PLAN.md).
   `--format html -o FILE` writes a self-contained report: each slide pair
   side by side with every difference drawn on both slides (shapes, changed
   words, table cells), `j` and `k` to step through them (with Shift, from
-  changed slide to changed slide), and the old and new values on hover (a
-  long text once, with its changes in place). PowerPoint (Windows) renders the changed slides, which takes about a
+  changed slide to changed slide), the old and new values on hover (a
+  long text once, with its changes in place), and a search (`/`) of both
+  decks' text. PowerPoint (Windows) renders the changed slides, which takes about a
   minute; with `--no-images`, or without PowerPoint, slides are drawn
   schematically. The report never
   replaces a compared deck, and replaces another file only with `--force`.

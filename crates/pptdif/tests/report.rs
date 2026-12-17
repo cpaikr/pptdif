@@ -11,6 +11,66 @@ fn deck(slides: Vec<RawSlide>) -> Presentation {
     pptdif::read_bytes(slides.into_iter().fold(RawDeck::new(), RawDeck::slide).to_bytes()).unwrap()
 }
 
+/// The report reads in the later deck's order: an added slide where it was
+/// added, a removed one after the slide it followed, under its old number.
+#[test]
+fn slides_read_in_the_later_decks_order() {
+    let slide = |title: &str| content_slide(title, &[&format!("{title} text that only this slide has")]);
+    let a = deck(vec![slide("Cover"), slide("Risks"), slide("Costs"), slide("Appendix")]);
+    let b = deck(vec![slide("Cover"), slide("Costs"), slide("Sensitivity"), slide("Appendix")]);
+    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let html = render(&c, &a, &b, &Report::default());
+    let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
+    let titles = ["Cover", "Risks", "Costs", "Sensitivity", "Appendix"];
+    for place in [nav, &html[html.find("id=\"pairs\"").unwrap()..]] {
+        let at: Vec<usize> = titles.iter().map(|t| place.find(t).unwrap()).collect();
+        assert!(at.is_sorted(), "{at:?}");
+    }
+    assert!(nav.contains(r#"<span class="no">이전 2</span><span class="t">Risks"#), "{nav}");
+    assert!(nav.contains(r#"<span class="no">3</span><span class="t">Sensitivity"#), "{nav}");
+    // The differences are numbered in the same order.
+    let data = &html[html.find(r#"id="diffs">"#).unwrap()..];
+    assert!(data.find(r#""status":"removed""#).unwrap() < data.find(r#""status":"added""#).unwrap());
+}
+
+/// Removed slides that lead the deck or follow one another keep their order.
+#[test]
+fn removed_slides_keep_their_places() {
+    let slide = |title: &str| content_slide(title, &[&format!("{title} text that only this slide has")]);
+    let a = deck(["Alpha", "Bravo", "Cost", "Delta", "Echo", "Final"].map(slide).to_vec());
+    let b = deck(["Final", "Cost"].map(slide).to_vec());
+    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let html = render(&c, &a, &b, &Report::default());
+    let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
+    let numbers: Vec<&str> = nav.split(r#"class="no">"#).skip(1).map(|s| &s[..s.find('<').unwrap()]).collect();
+    assert_eq!(numbers, ["이전 1", "이전 2", "1", "2", "이전 4", "이전 5"]);
+}
+
+/// Warnings reach the reader in Korean, the original in the tooltip; the one
+/// that only says PowerPoint drew the slides is left out.
+#[test]
+fn warnings_are_for_the_reader() {
+    let (a, b) = pair();
+    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let warn = |code: &str, message: &str| {
+        let warnings = [(code.to_owned(), message.to_owned())];
+        render(&c, &a, &b, &Report { warnings: &warnings, images: None })
+    };
+    assert!(!warn("rendered_by_powerpoint", "drawn").contains(r#"class="warn""#));
+    let missing = warn("images_unavailable", "slides are drawn schematically: <why>");
+    assert!(missing.contains(r#"title="slides are drawn schematically: &lt;why&gt;">PowerPoint로"#), "{missing}");
+    let skipped = warn(
+        "not_compared",
+        "a.pptx: pptdif does not compare 2 SmartArt diagrams, 1 slide's animations, VBA macros, 3 new things",
+    );
+    let korean = "a.pptx: 비교하지 않은 내용이 있습니다 (SmartArt 2개, 애니메이션이 있는 슬라이드 1장, VBA 매크로, 3 new things).";
+    assert!(skipped.contains(korean), "{skipped}");
+    assert!(warn("alignment_fallback", "a table pair has more").contains("아주 큰 표는"));
+    assert!(warn("alignment_fallback", "more than").contains("가까운 위치끼리"));
+    // A code the report does not know is shown as it came.
+    assert!(warn("other", "as <is>").contains(">as &lt;is&gt;</p>"));
+}
+
 fn pair() -> (Presentation, Presentation) {
     let a = deck(vec![
         content_slide("Plan <draft>", &["Order the timber railings this week", "Book the crane"]),
@@ -59,7 +119,10 @@ fn the_report_is_one_self_contained_document() {
     // Each toggle names its key; formatting starts shown, and its
     // differences say so for the toggle to hide them.
     for (id, key) in [("only", 'O'), ("expand", 'E'), ("fmtck", 'F')] {
-        assert!(html.contains(&format!("id=\"{id}\"")) && html.contains(&format!("<kbd>{key}</kbd></label>")));
+        assert!(
+            html.contains(&format!("id=\"{id}\""))
+                && html.contains(&format!("<kbd aria-hidden=\"true\">{key}</kbd></label>"))
+        );
     }
     assert!(html.contains(r#"id="fmtck" checked"#));
     assert!(html.contains(r#""format":false"#));
@@ -168,9 +231,8 @@ fn a_deck_against_itself_reports_no_changes() {
     let c = diff::compare("a.pptx", &a, "a.pptx", &a, CompareOptions::default());
     let html = render(&c, &a, &a, &Report::default());
     assert!(!html.contains("data-d="));
-    // With nothing to step through, no key list is offered; the toggles
-    // still name theirs.
-    assert!(!html.contains(r#"class="keys""#));
+    // The keys still work the search and the panel.
+    assert!(html.contains(r#"class="keys""#));
     assert!(html.contains("pair same") && html.contains("차이 없음"));
 }
 

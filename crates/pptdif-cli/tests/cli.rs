@@ -304,11 +304,11 @@ fn the_html_report_collapses_unchanged_slides() {
     assert!(added.starts_with("added\"") && !added.contains("<details>"));
     assert!(html.contains(r#"id="expand""#));
 
-    // The slide list folds the run of unchanged slides into one closed entry
-    // and keeps the added slide outside it.
+    // The slide list shows the run of unchanged slides as one line and keeps
+    // the added slide outside it.
     let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
-    let run = &nav[nav.find(r#"<details class="run">"#).expect("folded run")..];
-    let run = &run[..run.find("</details>").unwrap()];
+    let run = &nav[nav.find(r#"<div class="run"><div class="fold">"#).expect("folded run")..];
+    let run = &run[..run.find("</a></div>").unwrap() + 4];
     assert!(run.contains(&format!("같은 슬라이드 {}장", same.len())));
     assert_eq!(run.matches(r#"class="same""#).count(), same.len());
     assert!(!run.contains("Next steps") && nav.contains("Next steps"));
