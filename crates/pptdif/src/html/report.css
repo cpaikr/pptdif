@@ -12,6 +12,7 @@
   --removed: #d12c2c;
   --moved: #2f6fd8;
   --format: #9b51e0;
+  --geometry: #0e8a9a;
   --line: #8b949e;
   --mark: #ffd98a;
   --font: system-ui, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
@@ -321,6 +322,10 @@ mark { background: var(--mark); color: inherit; border-radius: 2px; }
 .d.fmt { --c: var(--format); }
 :is(.shape, .para, .cell).d.fmt:not(.cur) { outline: 2px dotted var(--c); outline-offset: -2px; }
 ul.off li.d.fmt:not(.cur) { outline-style: dotted; }
+/* Position or size only: teal with a dashed outline, so a box that moved
+   or grew never reads as a changed value. */
+.d.geo { --c: var(--geometry); }
+:is(.shape, .para, .cell).d.geo:not(.cur) { outline: 2px dashed var(--c); outline-offset: -2px; }
 /* A mark whose every difference the 서식 toggle hides: drawn as unchanged. */
 :is(.shape, .para, .cell).d.quiet { background: none; mix-blend-mode: normal; cursor: auto; }
 .slide.d.quiet { box-shadow: 0 1px 2px rgba(27, 36, 48, 0.12), 0 4px 14px rgba(27, 36, 48, 0.08); cursor: auto; }
@@ -370,6 +375,7 @@ ul.off.deck { max-width: 880px; }
 .tip-diff.s-removed { --c: var(--removed); }
 .tip-diff.s-moved { --c: var(--moved); }
 .tip-diff.k-format { --c: var(--format); }
+.tip-diff.k-geometry { --c: var(--geometry); }
 .tip-diff + .tip-diff { border-top: 1px solid var(--rule); }
 .tip-head {
   display: flex;
@@ -384,7 +390,7 @@ ul.off.deck { max-width: 880px; }
 .tip-kind { font-weight: 700; }
 .tip-status { padding: 0 6px; border-radius: 3px; background: var(--c); color: #fff; font-weight: 600; }
 .s-changed .tip-status, .s-added .tip-status { color: #111; }
-.k-format .tip-status { color: #fff; }
+.k-format .tip-status, .k-geometry .tip-status { color: #fff; }
 .tip-at { color: var(--sign-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .tip-n { color: var(--sign-soft); }
 .tip-values > * { min-width: 0; overflow-wrap: anywhere; }
