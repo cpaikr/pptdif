@@ -423,13 +423,22 @@ fn table_changes(
             t.rows[r].get(c).filter(|cell| !cell.merged).and_then(|cell| cell.fill.clone())
         };
         let (fa, fb) = (fill(ta, r, c), fill(tb, s, d));
-        if props.is_empty() && fa != fb {
-            props.push(Property { name: "fill", base: opt(fa.as_deref()), other: opt(fb.as_deref()) });
-        }
         let same_text = x == y;
+        // A cell's fill, like the formatting of its text, is a format change
+        // located at the cell, so the report's formatting toggle hides it.
+        let fill_change = (props.is_empty() && fa != fb).then(|| {
+            let p = Property { name: "fill", base: opt(fa.as_deref()), other: opt(fb.as_deref()) };
+            changed(
+                Kind::Format,
+                at(ai, ra, Some(r), Some(c), x.clone()),
+                at(bi, rb, Some(s), Some(d), y.clone()),
+                vec![p],
+            )
+        });
         if !same_text || !props.is_empty() {
             changes.push(changed(Kind::Table, at(ai, ra, Some(r), Some(c), x), at(bi, rb, Some(s), Some(d), y), props));
         }
+        changes.extend(fill_change);
         if same_text && let (Some(ca), Some(cb)) = (ta.rows[r].get(c), tb.rows[s].get(d)) {
             // Unchanged text: its formatting, located at the cell.
             for mut f in text_format_changes(&ca.text, (ai, ra), &cb.text, (bi, rb), (None, None), work.inherited, work)
@@ -440,7 +449,6 @@ fn table_changes(
                         side.column = Some(col + 1);
                     }
                 }
-                f.kind = Kind::Table;
                 changes.push(f);
             }
         }

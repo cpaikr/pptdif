@@ -41,7 +41,8 @@ the CLI. See [PLAN.md](PLAN.md).
   no position of its own is not compared until inheritance is resolved), formatting as written
   (runs and paragraphs of unchanged text, a shape's outline, fill,
   line, and shape style), z-order and grouping, tables (columns and rows aligned, then
-  cells, with their own fills; a table's style, style options, and
+  cells; a cell's own fill and the formatting of its text are `format`
+  changes located at the cell; a table's style, style options, and
   background as one change on the table), pictures by image content, charts' cached series, comments with
   their authors and replies, and the deck's sections. Formatting and
   geometry show the values in effect, inherited through the layout,
