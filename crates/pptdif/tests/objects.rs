@@ -479,7 +479,7 @@ fn linked_pictures_compare_by_their_target() {
 }
 
 #[test]
-fn merged_cells_moved_rows_and_cell_formatting_are_table_changes() {
+fn merged_cells_and_moved_rows_are_table_changes_and_cell_formatting_is_format() {
     let base: &[&[&str]] = &[&["Item", "Cost"], &["Timber", "120"], &["Steel", "80"], &["Glass", "60"]];
     let moved: &[&[&str]] = &[&["Item", "Cost"], &["Glass", "60"], &["Timber", "120"], &["Steel", "80"]];
     let t = |rows: &[&[&str]]| deck(vec![one(&table(6, "T", rows))]);
@@ -495,9 +495,13 @@ fn merged_cells_moved_rows_and_cell_formatting_are_table_changes() {
 
     let bold = table(6, "T", base).replacen("<a:r><a:t>Timber", r#"<a:r><a:rPr b="1"/><a:t>Timber"#, 1);
     let c = compare(&t(base), &deck(vec![one(&bold)]));
-    let f = of(&c, Kind::Table);
+    // A cell's formatting is a format change located at the cell, so it can
+    // be hidden with the rest of the formatting.
+    assert!(of(&c, Kind::Table).is_empty(), "{:?}", changes(&c));
+    let f = of(&c, Kind::Format);
     assert_eq!(f.len(), 1, "{:?}", changes(&c));
-    assert_eq!((f[0].properties[0].name, f[0].base.as_ref().unwrap().row), ("bold", Some(2)));
+    let at = f[0].base.as_ref().unwrap();
+    assert_eq!((f[0].properties[0].name, at.row, at.column.is_some()), ("bold", Some(2), true));
 }
 
 #[test]
@@ -629,13 +633,17 @@ fn a_cells_own_fill_is_a_change_on_that_cell() {
     let a = styled("<a:tblPr/>", "<a:tcPr/>", "120");
     for (figure, changed_text) in [("120", false), ("130", true)] {
         let c = compare(&a, &styled("<a:tblPr/>", yellow, figure));
+        // The fill is formatting; a changed figure is a table change apart.
         let t = of(&c, Kind::Table);
-        assert_eq!(t.len(), 1, "{:?}", changes(&c));
-        let (base, other) = (t[0].base.as_ref().unwrap(), t[0].other.as_ref().unwrap());
-        assert_eq!((other.row, other.column), (Some(2), Some(2)));
+        assert_eq!(t.len(), usize::from(changed_text), "{:?}", changes(&c));
+        assert!(t.iter().all(|t| t.properties.is_empty()), "{:?}", changes(&c));
+        let f = of(&c, Kind::Format);
+        assert_eq!(f.len(), 1, "{:?}", changes(&c));
+        let (base, other) = (f[0].base.as_ref().unwrap(), f[0].other.as_ref().unwrap());
+        assert_eq!((other.row, other.column, other.paragraph), (Some(2), Some(2), None));
         assert_eq!(base.text != other.text, changed_text);
-        assert_eq!(t[0].properties.len(), 1);
-        assert_eq!((t[0].properties[0].name, t[0].properties[0].base.is_null()), ("fill", true));
+        assert_eq!(f[0].properties.len(), 1);
+        assert_eq!((f[0].properties[0].name, f[0].properties[0].base.is_null()), ("fill", true));
     }
 }
 

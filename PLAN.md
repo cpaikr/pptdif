@@ -192,6 +192,9 @@ input and exporting slide images.
 - **Formatting:** v1 compares run and paragraph properties as written
   (font, size, bold, italic, underline, strike, colour kept symbolic,
   highlight; alignment, level, bullet, spacing) and shape fill and line.
+  Inside a table, a cell's own fill and the formatting of its text are
+  `format` changes that carry the cell's row and column, so the report's
+  formatting toggle hides them with the rest.
   M3 resolves the effective value through the chain: run, paragraph, the
   shape's list styles, the layout placeholder, the master placeholder, the
   master's text styles, the presentation's default text style, and theme

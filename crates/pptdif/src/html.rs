@@ -260,10 +260,11 @@ impl OnSide {
         let key = if shape.position == 0 { Mark::Group(shape.id) } else { Mark::Leaf(shape.position) };
         let on = self.shapes.entry(key).or_default();
         match (change.kind, side.paragraph, side.row, side.column) {
+            // A cell's formatting is drawn on the cell, ahead of its paragraph.
+            (Kind::Table | Kind::Format, _, Some(r), Some(c)) => on.cells.entry((r, c)).or_default().push(n),
             (Kind::Text | Kind::Format, Some(p), _, _) => {
                 on.paragraphs.entry(p).or_default().push((n, marks.unwrap_or_default().to_vec()));
             }
-            (Kind::Table, _, Some(r), Some(c)) => on.cells.entry((r, c)).or_default().push(n),
             (Kind::Table, _, Some(r), None) => on.rows.entry(r).or_default().push(n),
             (Kind::Table, _, None, Some(c)) => on.columns.entry(c).or_default().push(n),
             _ => on.whole.push(n),
@@ -918,6 +919,36 @@ mod tests {
         let style: String = super::STYLE.split_whitespace().collect();
         assert!(style.contains(".d.geo{--c:var(--geometry);}"), "geometry line missing");
         assert!(style.contains(".tip-diff.k-geometry{--c:var(--geometry);}"), "geometry tooltip missing");
+    }
+
+    /// A cell's formatting is drawn on its cell, so the formatting toggle
+    /// hides it there, even though it also names its paragraph.
+    #[test]
+    fn cell_formatting_is_drawn_on_its_cell() {
+        use crate::diff::{Change, Kind, ShapeRef, Side, Status};
+        let shape = ShapeRef { id: Some(4), name: "Table 5".into(), placeholder: None, position: 2 };
+        let side = Side {
+            slide: 1,
+            shape: Some(shape),
+            paragraph: Some(1),
+            row: Some(11),
+            column: Some(3),
+            text: Some("33".into()),
+        };
+        let change = Change {
+            id: "p1".into(),
+            kind: Kind::Format,
+            status: Status::Changed,
+            base: Some(side.clone()),
+            other: Some(side.clone()),
+            properties: Vec::new(),
+            marks: None,
+        };
+        let mut on = super::OnSide::default();
+        on.add(0, &change, &side, None);
+        let drawn = &on.shapes[&super::Mark::Leaf(2)];
+        assert_eq!(drawn.cells.get(&(11, 3)), Some(&vec![0]));
+        assert!(drawn.paragraphs.is_empty());
     }
 
     #[test]

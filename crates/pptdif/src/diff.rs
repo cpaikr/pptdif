@@ -147,7 +147,8 @@ pub struct Side {
     /// 1-based paragraph, for text and notes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paragraph: Option<usize>,
-    /// 1-based table row and column, for table changes.
+    /// 1-based table row and column, for table changes and the formatting
+    /// of a cell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub row: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
