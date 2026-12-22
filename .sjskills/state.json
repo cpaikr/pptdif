@@ -8,16 +8,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "7f6ef56c6b4eb10abf8c9e5dc0246bba85702eb373ebe53d2e4d8a40aa81ff02",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
-    },
-    {
-      "scope": "project",
-      "skill": "cleanup-projects",
-      "target": ".agents",
-      "sourceIdentity": "github:sjunepark/agent-scripts",
-      "treeHashAlgorithm": "tree-sha256-v3",
-      "treeHash": "614f58c8c9fd464ac1c3869d8a659e65e45e95e7e0091c95671db31390e9e6f2",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -26,7 +17,7 @@
       "sourceIdentity": "github:sjunepark/mytech",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "48afb20bf637261cfe063d630bb91d521a585094dedd96752ee2ea3f8460916a",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -35,7 +26,7 @@
       "sourceIdentity": "github:upstash/context7",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "c78451859f750d5c8e2d6b5a78ad63f25bf1229029cde6b4f5f20519cecbc933",
-      "recordedAt": "2026-11-26T01:16:40.355245Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -44,7 +35,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "f59544dd783527f4d95c846247123f06d69bc9437a1fde78cb4814bcc6a1743d",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -53,7 +44,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "8d8a0feb80c58490c7566632bbda5b37e89d73877f86e608e5ddbca671321936",
-      "recordedAt": "2026-12-21T14:48:03.1915185Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -62,16 +53,16 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "77e9b681e73f54ab1af7f199ae350cd900004eab12a3050644af3d1be99d5f73",
-      "recordedAt": "2026-12-21T14:48:03.1915185Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
       "skill": "impeccable",
       "target": ".agents",
-      "sourceIdentity": "github:pbakaus/impeccable/.agents/skills/impeccable",
+      "sourceIdentity": "github:pbakaus/impeccable",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "f159a63db5623ea61ea6ac52771c39d90a5033ca40b2ff01928d840a48cedb4d",
-      "recordedAt": "2026-12-22T06:06:59.4865844Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -80,7 +71,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "38bcba2b16703cb32aba056c4bba8411e620223aa39a155b204f42c0c8d5d08e",
-      "recordedAt": "2026-12-20T04:04:01.8006522Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -89,7 +80,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "cca56dcdb2b30f3ee1911c7cb0a7d97f0df6b52b13038bd625387272320f21d3",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:43.722035Z"
     },
     {
       "scope": "project",
@@ -98,16 +89,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "7f6ef56c6b4eb10abf8c9e5dc0246bba85702eb373ebe53d2e4d8a40aa81ff02",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
-    },
-    {
-      "scope": "project",
-      "skill": "cleanup-projects",
-      "target": ".claude",
-      "sourceIdentity": "github:sjunepark/agent-scripts",
-      "treeHashAlgorithm": "tree-sha256-v3",
-      "treeHash": "614f58c8c9fd464ac1c3869d8a659e65e45e95e7e0091c95671db31390e9e6f2",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -116,7 +98,7 @@
       "sourceIdentity": "github:sjunepark/mytech",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "48afb20bf637261cfe063d630bb91d521a585094dedd96752ee2ea3f8460916a",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -125,7 +107,7 @@
       "sourceIdentity": "github:upstash/context7",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "c78451859f750d5c8e2d6b5a78ad63f25bf1229029cde6b4f5f20519cecbc933",
-      "recordedAt": "2026-11-26T01:16:40.355245Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -134,7 +116,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "f59544dd783527f4d95c846247123f06d69bc9437a1fde78cb4814bcc6a1743d",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -143,7 +125,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "8d8a0feb80c58490c7566632bbda5b37e89d73877f86e608e5ddbca671321936",
-      "recordedAt": "2026-12-21T14:48:03.1915185Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -152,16 +134,16 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "77e9b681e73f54ab1af7f199ae350cd900004eab12a3050644af3d1be99d5f73",
-      "recordedAt": "2026-12-21T14:48:03.1915185Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
       "skill": "impeccable",
       "target": ".claude",
-      "sourceIdentity": "github:pbakaus/impeccable/.agents/skills/impeccable",
+      "sourceIdentity": "github:pbakaus/impeccable",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "f159a63db5623ea61ea6ac52771c39d90a5033ca40b2ff01928d840a48cedb4d",
-      "recordedAt": "2026-12-22T06:06:59.4865844Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -170,7 +152,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "38bcba2b16703cb32aba056c4bba8411e620223aa39a155b204f42c0c8d5d08e",
-      "recordedAt": "2026-12-20T04:04:01.8006522Z"
+      "recordedAt": "2026-12-22T08:19:46.423359Z"
     },
     {
       "scope": "project",
@@ -179,7 +161,7 @@
       "sourceIdentity": "github:sjunepark/agent-scripts",
       "treeHashAlgorithm": "tree-sha256-v3",
       "treeHash": "cca56dcdb2b30f3ee1911c7cb0a7d97f0df6b52b13038bd625387272320f21d3",
-      "recordedAt": "2026-12-15T14:02:12.076833Z"
+      "recordedAt": "2026-12-22T08:19:43.722035Z"
     }
   ]
 }
