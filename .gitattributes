@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.pptx binary
 *.png binary
+
+# sjskills verifies installed copies byte for byte, so keep their line endings.
+.agents/skills/** -text
+.claude/skills/** -text

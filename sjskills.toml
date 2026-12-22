@@ -1,6 +1,2 @@
 version = 1
 profiles = ["dev", "rust"]
-
-[[direct]]
-name = "impeccable"
-source = "pbakaus/impeccable/.agents/skills/impeccable"
