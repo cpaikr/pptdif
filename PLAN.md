@@ -427,13 +427,15 @@ without its installers and receipts.
   to the first one on the next or previous changed slide (keycaps under the
   slide list name the keys), and hovering one lights it and its
   counterpart and shows both values
-  ("81 → 941") and changed properties in a tooltip. A long changed text is
+  ("81 → 941") and changed properties in a card, which a click pins so its
+  text can be selected and copied (C copies it all; clicking alone does not
+  copy, as it would replace what the reader had on the clipboard). A long changed text is
   shown there once, with removed words struck and added ones marked where
   they sit and long unchanged stretches cut to their ends, and so is a text
   whose format or place alone changed; a text rewritten too far to mark its
   words shows both versions. When a changed paragraph's, table cell's, or
   notes paragraph's two texts are each one number (2026-12-17, as xldif v0.3.0 does for
-  numeric cells), the tooltip adds 차이 and 증감률: the difference in the
+  numeric cells), the card adds 차이 and 증감률: the difference in the
   texts' own currency sign, separators, decimals, and unit (`+66억원`; in
   percentage points between percentages, `+1.5%p`), and that over the
   base's magnitude (none for a base of 0). Negatives may be written `-`,

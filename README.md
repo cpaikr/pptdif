@@ -72,12 +72,14 @@ the CLI. See [PLAN.md](PLAN.md).
   side by side with every difference drawn on both slides (shapes, changed
   words, table cells), `j` and `k` to step through them (with Shift, from
   changed slide to changed slide), the old and new values on hover (a
-  long text once, with its changes in place), and a search (`/`) of both
+  long text once, with its changes in place), kept open by a click for
+  selecting or copying them (`c` copies them all, with the slide's number),
+  and a search (`/`) of both
   decks' text. It opens on the changed slides alone (all slides when none
   changed); the 변경된 슬라이드만 switch (`o`) lists the unchanged ones too.
   Formatting, position, and size changes start hidden unless they are all
   that changed; the 서식 변경 표시 switch (`f`) shows them. The 변경 표시 switch
-  (`h`) takes every mark off the slides, and stepping with them, without
+  (`h`) takes every mark off the slides, and stepping and copying with them, without
   changing which slides are listed. PowerPoint (Windows) renders the
   changed slides, which takes about a minute; with `--no-images`, or without PowerPoint, slides are drawn
   schematically. The report never

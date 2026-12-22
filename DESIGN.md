@@ -195,7 +195,7 @@ Flat. Regions are divided by a rule and the panel's tint. Only the detail card f
 ### Switches
 On or off, never checkboxes: 28 by 16px, cobalt when on. Each names its key on a keycap at the row's end. One that would have no effect is disabled: 펼치기 while 변경된 슬라이드만 is on, and both during a search of the whole deck. 변경된 슬라이드만 starts on, unless no slide changed; 서식 변경 표시 and 펼치기 start off, though 서식 변경 표시 starts on when formatting is all that changed. 서식 변경 표시 covers position and size changes too; while it is off, slide counts leave them out, and a slide with nothing else changed lists faintly and hides with 변경된 슬라이드만.
 
-변경 표시 starts on. Off, the slides show clean: no tints, cues, number tags, or cards, and J, K, and the stepper rest, dimmed. It hides marks, not differences, so the slides listed, their counts, the other switches, search, and the scroll position stay as they were; on again, stepping goes on from the same difference.
+변경 표시 starts on. Off, the slides show clean: no tints, cues, number tags, or cards, and J, K, C, and the stepper rest, dimmed. It hides marks, not differences, so the slides listed, their counts, the other switches, search, and the scroll position stay as they were; on again, stepping goes on from the same difference.
 
 ### Slide list
 Slides only, never their changes: number, title, and a count or a status word. The order and numbers are the later deck's; a removed slide sits after the slide it followed, as `이전 8`. A run of unchanged slides is one faint line. The current row is filled cobalt. During a search only slides with matches are listed, each with its count on yellow.
@@ -208,6 +208,20 @@ A light tint (16%, or 8% under marked words) that multiplies with the slide, plu
 
 ### Detail card
 Opens beside the difference on the later slide, or on the earlier one when the reader points there. Number tag, kind, status word, and place, then old and new values; two plain numbers add 차이 and 증감률.
+
+Pointing at a mark previews its card. A click, J, or K pins it, and only a pinned card has buttons, which is how the two are told apart. While one is pinned, other marks light up when pointed at but leave the card alone, so the way to it is safe, and its text can be dragged over and copied; a drag never closes it, and selects nothing outside it. Another click or step moves the pin. Esc, the X, an empty spot among the slides, or turning 변경 표시 off closes the card, and so does scrolling it off the screen, so that pointing previews again.
+
+Copying is always asked for; a click on a mark never touches the clipboard. An icon beside 이전 and 이후 copies that whole text, unwoven and uncut (one icon, 내용, where both are the same). 전체 복사, or C, copies every difference the mark stands for, those past the card's four included, as plain lines that name the slide:
+
+```
+[슬라이드 3 (이전 2)] 텍스트 변경 - 본문 · 1번째 문단
+이전: 81
+이후: 941
+차이: +860
+증감률: +1,061.7%
+```
+
+The icon turns to a check and the card's last line says what was copied, for 1.6 seconds. Where the browser blocks it, that line says to select the text and press Ctrl+C.
 
 ### Search
 In the header, so it stays when the panel is hidden. It shows the position, how many matches each deck has, the Enter key once there is something to step to, and a switch that limits it to changed text.
@@ -231,5 +245,6 @@ The current difference's ring closes in from 12px over 260ms, and switches slide
 - **Don't** list changes in the panel or in a table beside the slides.
 - **Don't** use a status tone for decoration, or yellow for anything but search.
 - **Don't** number every table cell at rest.
+- **Don't** copy on a click that only means to look.
 - **Don't** use dark bands, page shadows, or a second accent.
 - **Don't** add motion beyond the two above.

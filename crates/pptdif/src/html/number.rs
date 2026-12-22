@@ -1,5 +1,5 @@
 //! The difference between two texts that are each one number, as the
-//! report's tooltip shows it: 차이 (the other value minus the base) and
+//! report's card shows it: 차이 (the other value minus the base) and
 //! 증감률 (that over the base's magnitude), as xldif's report does for two
 //! numeric cells.
 //!

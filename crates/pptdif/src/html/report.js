@@ -3,11 +3,12 @@
   var D = JSON.parse(document.getElementById('diffs').textContent);
   var tip = document.getElementById('tip');
   var pos = document.getElementById('pos');
-  // The current difference's description, apart from the tooltip, which
-  // hovering refills with other differences.
+  // The current difference's description, apart from the card, which also
+  // holds buttons and, once let go, what is pointed at.
   var desc = document.getElementById('desc');
   var cur = -1;
-  var pinned = null;
+  // The mark the card is pinned to, and the differences the card holds.
+  var pinned = null, card = [];
 
   // Elements by difference number: every element whose data-d lists it.
   var at = D.map(function () { return []; });
@@ -50,6 +51,12 @@
     if (cur >= 0 && !visible(cur)) {
       unpin();
       light([], 'cur');
+    }
+    // A pinned card drops what is now hidden, and its numbers follow.
+    if (pinned) {
+      card = card.filter(visible);
+      fill(card, true);
+      stay();
     }
     count();
   }
@@ -178,8 +185,13 @@
   var resizing = 0;
   window.addEventListener('resize', function () {
     cancelAnimationFrame(resizing);
-    resizing = requestAnimationFrame(layout);
+    resizing = requestAnimationFrame(function () {
+      layout();
+      stay();
+    });
   });
+  // Folds, switches, and the panel move the slides under a pinned card.
+  new ResizeObserver(function () { stay(); }).observe(document.getElementById('pairs'));
 
   function reveal(el) {
     for (var p = el; p; p = p.parentElement) {
@@ -190,8 +202,9 @@
     }
   }
 
-  // The tooltip: what changed, as both values or as one text with the
-  // changed words marked, built as text.
+  // The card: what changed, as both values or as one text with the changed
+  // words marked, built as text. Pointing at a mark previews it; a click or
+  // a step pins it, with buttons to copy and close.
   function el(tag, cls, text) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -209,7 +222,65 @@
     e.appendChild(document.createTextNode(value(v)));
     return e;
   }
-  function describe(n, box) {
+  function where(d) {
+    return (d.other && d.other.at) || (d.base && d.base.at);
+  }
+  // The texts to copy, by name: both sides, or the one they share.
+  function sides(d) {
+    var a = d.base && d.base.text, b = d.other && d.other.text;
+    if (a == null && b == null) return [];
+    return a === b ? [['내용', a]] : [['이전', a], ['이후', b]];
+  }
+  // A difference as plain text that reads on its own once pasted: where it
+  // is, then everything the card says, with both texts in full.
+  function written(n) {
+    var d = D[n], at = where(d);
+    var lines = ['[' + d.place + '] ' + d.kind + ' ' + d.label + (at ? ' - ' + at : '')];
+    sides(d).forEach(function (s) { lines.push(s[0] + ': ' + value(s[1])); });
+    if (d.dif) lines.push('차이: ' + d.dif.text, '증감률: ' + (d.dif.pct || '계산 불가 (이전 값 0)'));
+    d.props.forEach(function (p) { lines.push(p[0] + ': 이전 ' + value(p[1]) + ', 이후 ' + value(p[2])); });
+    return lines.join('\n');
+  }
+  // Copies, and says so on the card's last line and on the button.
+  var saying = 0;
+  function copy(text, what, button) {
+    var said = tip.querySelector('.tip-said');
+    function say(ok) {
+      clearTimeout(saying);
+      [].forEach.call(tip.querySelectorAll('.done'), function (b) { b.classList.remove('done'); });
+      said.textContent = ok ? what + ' 복사됨' : '복사가 막혀 있습니다. 글자를 선택해 Ctrl+C를 누르세요.';
+      button.classList.toggle('done', ok);
+      stay();
+      saying = setTimeout(function () {
+        said.textContent = '';
+        button.classList.remove('done');
+      }, ok ? 1600 : 6000);
+    }
+    // Missing where the page is not trusted, as over plain http.
+    if (!navigator.clipboard) return say(false);
+    navigator.clipboard.writeText(text).then(function () { say(true); }, function () { say(false); });
+  }
+  // Every difference of the mark, those past the card's four included.
+  function copyAll() {
+    copy(card.map(written).join('\n\n'), card.length > 1 ? card.length + '건' : '전체', tip.querySelector('.tip-all'));
+  }
+  var COPY = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><g class="ask"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></g><path class="ok" d="M3 8.5l3.2 3.2L13 5"/></svg>';
+  var CLOSE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  function button(cls, icon, name, act) {
+    var b = el('button', cls);
+    b.type = 'button';
+    b.innerHTML = icon;
+    b.title = name;
+    b.setAttribute('aria-label', name);
+    b.onclick = act;
+    return b;
+  }
+  // The button that copies one side, or nothing where that side has no text.
+  function copier(side) {
+    if (side[1] == null || side[1] === '') return document.createDocumentFragment();
+    return button('tip-copy', COPY, side[0] + ' 복사', function () { copy(side[1], side[0], this); });
+  }
+  function describe(n, box, pin) {
     var d = D[n];
     var row = el('div', 'tip-diff tone ' + (d.format ? 'fmt' : d.geometry ? 'geo' : d.status));
     var title = el('div', 'tip-head');
@@ -217,16 +288,18 @@
     if (i >= 0) title.appendChild(el('span', 'tag', i + 1));
     title.appendChild(el('span', 'tip-kind', d.kind));
     title.appendChild(el('span', 'tip-status', d.label));
-    var where = (d.other && d.other.at) || (d.base && d.base.at);
-    if (where) title.appendChild(el('span', 'tip-at', where));
+    if (where(d)) title.appendChild(el('span', 'tip-at', where(d)));
     row.appendChild(title);
     var a = d.base && d.base.text, b = d.other && d.other.text;
     if (a != null || b != null) {
       var short = (a || '').length <= 24 && (b || '').length <= 24 && (a || '').indexOf('\n') < 0 && (b || '').indexOf('\n') < 0;
       if (short && a !== b) {
         var line = el('div', 'tip-values');
-        line.appendChild(both(a, '이전 ', 'tip-old'));
-        line.appendChild(both(b, '이후 ', 'tip-new'));
+        [[a, '이전', 'tip-old'], [b, '이후', 'tip-new']].forEach(function (v) {
+          var side = line.appendChild(el('span', 'tip-side'));
+          side.appendChild(both(v[0], v[1] + ' ', v[2]));
+          if (pin) side.appendChild(copier([v[1], v[0]]));
+        });
         row.appendChild(line);
       } else if (d.merged) {
         // One text with the changed words in place. The spoken labels stand
@@ -243,12 +316,21 @@
           text.appendChild(edit);
         });
         row.appendChild(text);
+        // The two sides are woven into one here, so their buttons stand
+        // under it, each for its whole text.
+        if (pin) {
+          var names = row.appendChild(el('div', 'tip-names'));
+          sides(d).forEach(function (s) {
+            names.appendChild(el('span', null, s[0])).appendChild(copier(s));
+          });
+        }
       } else {
         var grid = el('dl', 'tip-long');
-        grid.appendChild(el('dt', null, '이전'));
-        grid.appendChild(el('dd', 'tip-old', value(a)));
-        grid.appendChild(el('dt', null, '이후'));
-        grid.appendChild(el('dd', 'tip-new', value(b)));
+        [['이전', a, 'tip-old'], ['이후', b, 'tip-new']].forEach(function (s) {
+          var name = grid.appendChild(el('dt', null, s[0]));
+          if (pin) name.appendChild(copier(s));
+          grid.appendChild(el('dd', s[2], value(s[1])));
+        });
         row.appendChild(grid);
       }
       if (d.dif) {
@@ -275,19 +357,47 @@
     }
     box.appendChild(row);
   }
-  function show(list, anchor, pin) {
+  function fill(list, pin) {
     tip.classList.toggle('pinned', !!pin);
     tip.textContent = '';
-    list.slice(0, 4).forEach(function (n) { describe(n, tip); });
+    if (pin) {
+      tip.appendChild(el('div', 'tip-top')).appendChild(button('tip-close', CLOSE, '닫기 (Esc)', function () {
+        var mark = pinned;
+        unpin();
+        mark.focus({ preventScroll: true });
+      }));
+    }
+    list.slice(0, 4).forEach(function (n) { describe(n, tip, pin); });
     if (list.length > 4) tip.appendChild(el('div', 'tip-more', '외 ' + (list.length - 4) + '건'));
+    if (pin) {
+      var foot = tip.appendChild(el('div', 'tip-foot'));
+      var all = foot.appendChild(button('tip-all', COPY, '전체 복사 (C)', copyAll));
+      all.appendChild(el('span', null, '전체 복사'));
+      all.appendChild(el('kbd', null, 'C'));
+      foot.appendChild(el('span', 'tip-said')).setAttribute('role', 'status');
+    }
     tip.hidden = false;
+  }
+  function put(anchor) {
     var r = anchor.getBoundingClientRect();
     var w = tip.offsetWidth, h = tip.offsetHeight;
     var x = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
     var y = r.bottom + 8;
     if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 8);
-    tip.style.left = x + 'px';
-    tip.style.top = y + 'px';
+    // On whole pixels: between them, Chromium drops the start of some
+    // selections dragged from the card.
+    tip.style.left = Math.round(x) + 'px';
+    tip.style.top = Math.round(y) + 'px';
+  }
+  // A pinned card keeps to its mark without being built again, which would
+  // drop a selection in it. It is let go once the mark is folded away or has
+  // taken it off the screen, where it would only keep others from showing.
+  function stay() {
+    if (!pinned) return;
+    if (!pinned.getClientRects().length) return unpin();
+    put(pinned);
+    var r = tip.getBoundingClientRect();
+    if (r.bottom <= 0 || r.top >= window.innerHeight) unpin();
   }
   function hide() {
     tip.hidden = true;
@@ -297,6 +407,7 @@
   function unpin() {
     if (pinned) pinned.removeAttribute('aria-describedby');
     pinned = null;
+    card = [];
     hide();
   }
 
@@ -314,7 +425,8 @@
     var later = at[n].filter(function (e) { return e.closest('.pane.other') && !e.classList.contains('none'); });
     return later[0] || at[n][0];
   }
-  function select(n, scroll, chosen) {
+  // A click pins all that its mark stands for, as pointing at it showed.
+  function select(n, scroll, chosen, list) {
     if (n < 0 || n >= D.length || !visible(n)) return;
     cur = n;
     unspot();
@@ -326,8 +438,11 @@
     at[n].forEach(reveal);
     if (scroll) first.scrollIntoView({ block: 'center' });
     if (pinned) pinned.removeAttribute('aria-describedby');
-    show([n], first, true);
-    desc.textContent = tip.innerText;
+    card = list || [n];
+    fill(card, true);
+    put(first);
+    // What the card says, without its buttons.
+    desc.textContent = [].map.call(tip.querySelectorAll('.tip-diff, .tip-more'), function (e) { return e.innerText; }).join('\n');
     first.setAttribute('aria-describedby', 'desc');
     first.focus({ preventScroll: true });
     pinned = first;
@@ -419,10 +534,11 @@
     else if (e.code === 'KeyK') go(-1);
     else if (toggles[e.code] && !e.shiftKey) document.getElementById(toggles[e.code]).click();
     else if ((k === 'ArrowDown' || k === 'ArrowUp' || k === 'PageDown' || k === 'PageUp') && pinned && !tip.hidden && tip.scrollHeight > tip.clientHeight) {
-      // A long pinned tooltip scrolls from the keyboard.
+      // A long pinned card scrolls from the keyboard.
       var line = k.indexOf('Page') === 0 ? tip.clientHeight - 24 : 40;
       tip.scrollBy(0, k === 'ArrowDown' || k === 'PageDown' ? line : -line);
     }
+    else if (e.code === 'KeyC' && !e.shiftKey && pinned) copyAll();
     else if (e.code === 'Slash' && !e.shiftKey) query.select();
     else if (k === 'Escape') {
       if (words || waiting) {
@@ -437,28 +553,75 @@
 
   // Hover: the difference and its counterpart on the other side light up.
   document.addEventListener('mouseover', function (e) {
-    // Inside the tooltip, keep it as it is so long values can be scrolled.
-    if (tip.contains(e.target)) return;
     var t = e.target.closest && e.target.closest('[data-d]');
     var list = pointed(t);
-    if (!list.length) {
-      light([], 'hov');
-      if (pinned) show([cur], pinned, true); else hide();
-      return;
-    }
-    light(list, 'hov');
-    show(list, t);
+    if (list.length || hovered.length) light(list, 'hov');
+    // A pinned card stays whatever the pointer crosses on its way there.
+    if (pinned) return;
+    if (!list.length) return hide();
+    fill(list);
+    put(t);
   });
+  // A selection begun in the card keeps to it, however far the drag goes:
+  // past an edge it ends at the nearest text inside. The browser would run it
+  // through the slides, or back to the card's start, as the card comes last
+  // in the page, and would scroll the page under it at the window's edge.
+  // Both are undone each frame, before they are painted, as that scrolling
+  // moves the selection without a mouse event.
+  var drag = null;
+  document.addEventListener('mousedown', function (e) {
+    drag = null;
+    // Only from the text: a button or the scrollbar leaves a selection be.
+    if (e.button !== 0 || !e.target.closest('.tip-diff, .tip-more') || e.target.closest('button')) return;
+    drag = { x: e.clientX, y: e.clientY, left: window.scrollX, top: window.scrollY };
+    requestAnimationFrame(hold);
+  });
+  document.addEventListener('mousemove', function (e) {
+    if (!drag) return;
+    // Let go outside the window.
+    if (!(e.buttons & 1)) return void (drag = null);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  });
+  document.addEventListener('mouseup', function () {
+    if (drag) drag.over = true;
+  });
+  function hold() {
+    if (!drag || !pinned) return void (drag = null);
+    if (window.scrollX !== drag.left || window.scrollY !== drag.top) {
+      window.scrollTo(drag.left, drag.top);
+      stay();
+    }
+    keep(drag.x, drag.y);
+    if (drag.over) drag = null;
+    else requestAnimationFrame(hold);
+  }
+  function keep(x, y) {
+    var chosen = getSelection(), foot = tip.querySelector('.tip-foot');
+    if (!tip.contains(chosen.anchorNode)) return;
+    var r = tip.getBoundingClientRect(), end = foot.getBoundingClientRect().top;
+    if (y < r.top) return chosen.extend(tip, 0);
+    if (y >= end) return chosen.extend(tip, [].indexOf.call(tip.childNodes, foot));
+    if (x >= r.left && x < r.right || !document.caretPositionFromPoint) return;
+    // Clear of the rounded corners, and still left or right of the text.
+    var to = document.caretPositionFromPoint(x < r.left ? r.left + 12 : r.right - 12, y);
+    if (to && tip.contains(to.offsetNode)) chosen.extend(to.offsetNode, to.offset);
+  }
   document.addEventListener('click', function (e) {
     var t = e.target.closest && e.target.closest('[data-d]');
     var list = pointed(t);
-    if (!list.length) return;
+    if (!list.length) {
+      // Empty space among the slides closes the card, unless the click only
+      // ended a selection of text.
+      if (pinned && e.target.closest('#pairs') && !e.target.closest('a, summary') && getSelection().isCollapsed) unpin();
+      return;
+    }
     // A number tag stands for its mark on the same slide.
     var pane = t.closest('.pane');
-    select(list[0], false, at[list[0]].filter(function (e) { return e.closest('.pane') === pane; })[0]);
+    select(list[0], false, at[list[0]].filter(function (e) { return e.closest('.pane') === pane; })[0], list);
   });
   window.addEventListener('scroll', function () {
-    if (!tip.hidden && pinned) show([cur], pinned, true);
+    stay();
     follow();
   }, { passive: true });
 
@@ -510,7 +673,6 @@
     var hidden = document.body.classList.toggle('no-panel');
     panel.setAttribute('aria-expanded', String(!hidden));
     layout();
-    if (!tip.hidden && pinned) show([cur], pinned, true);
   };
 
   // Search: every paragraph, on both decks, that has the words, or only
