@@ -983,6 +983,7 @@ fn toggles(out: &mut String, any_changed: bool) {
     for (id, checked, label, title, key) in [
         ("only", only, "변경된 슬라이드만", "변경된 슬라이드만 보기 (O)", 'O'),
         ("expand", "", "같은 슬라이드 펼치기", "같은 슬라이드 펼치기 (E)", 'E'),
+        ("drawn", " checked", "변경 표시", "변경 표시와 차이 이동 켜기 또는 끄기 (H)", 'H'),
         ("fmtck", "", "서식 변경 표시", "서식, 위치/크기 변경 표시 (F)", 'F'),
     ] {
         let _ = write!(
@@ -1069,7 +1070,9 @@ fn key_list(out: &mut String) {
         // Keys pressed together join with +; separate keys stand apart.
         let joint = if matches!(keys.first(), Some(&("Shift" | "Alt"))) { " + " } else { " " };
         let caps = keys.iter().map(|key| format!("<kbd>{key}</kbd>")).collect::<Vec<_>>().join(joint);
-        let _ = write!(out, "<dt>{caps}</dt><dd>{action}</dd>");
+        // The stepping keys rest while the marks are off.
+        let step = if matches!(keys.last(), Some(&("J" | "K"))) { r#" class="step""# } else { "" };
+        let _ = write!(out, "<dt{step}>{caps}</dt><dd>{action}</dd>");
     }
     out.push_str("</dl></div>");
 }

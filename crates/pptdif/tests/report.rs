@@ -118,7 +118,7 @@ fn the_report_is_one_self_contained_document() {
     assert!(html.contains("<kbd>Shift</kbd> + <kbd>J</kbd></dt><dd>다음 변경 슬라이드</dd>"));
     // Each toggle names its key; formatting, position and size start
     // hidden, and their differences say so for the toggle to show them.
-    for (id, key) in [("only", 'O'), ("expand", 'E'), ("fmtck", 'F')] {
+    for (id, key) in [("only", 'O'), ("expand", 'E'), ("drawn", 'H'), ("fmtck", 'F')] {
         assert!(
             html.contains(&format!("id=\"{id}\""))
                 && html.contains(&format!("<kbd aria-hidden=\"true\">{key}</kbd></label>"))
@@ -127,6 +127,10 @@ fn the_report_is_one_self_contained_document() {
     assert!(html.contains(r#"id="fmtck" aria-keyshortcuts"#));
     assert!(html.contains("서식, 위치/크기 변경 표시 (F)"));
     assert!(html.contains(r#""format":false"#));
+    // The marks start drawn, and the keys that step through them are told
+    // apart, to rest while the marks are off.
+    assert!(html.contains(r#"id="drawn" checked"#));
+    assert_eq!(html.matches(r#"<dt class="step">"#).count(), 4);
     // Changed slides alone are shown at first; unchanged ones stay a
     // switch away, and nothing is unfolded.
     assert!(html.contains(r#"id="only" checked"#));
