@@ -27,7 +27,9 @@ Start broad, then narrow:
    compared deck. It opens on the changed slides alone; the
    변경된 슬라이드만 switch (O) shows the unchanged ones, and formatting,
    position, and size changes start hidden, unless they are all that
-   changed, until 서식 변경 표시 (F) is on. Turning 변경 표시 (H) off shows
+   changed, until 서식 변경 표시 (F) is on. There a slide's layout or a
+   shape's name, changed alone, counts as formatting, though its `kind` in
+   the JSON stays `slide` or `shape`. Turning 변경 표시 (H) off shows
    the same slides without any marks. Clicking a difference keeps its
    description open, to select from or copy (C copies all of it, with the
    slide's number).

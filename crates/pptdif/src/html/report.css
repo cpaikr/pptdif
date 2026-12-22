@@ -319,6 +319,7 @@ mark { background: color-mix(in srgb, var(--c, var(--changed)) 24%, transparent)
 /* In a table full of changes the tint carries it; full outlines turn to bars. */
 .dense .cell.d:not([data-s="moved"], .fmt) { outline: 1px solid color-mix(in srgb, var(--c) 32%, transparent); }
 .slide.d:not(.none) { box-shadow: inset 0 0 0 2px var(--c); }
+.slide.d.fmt:not(.cur) { box-shadow: none; outline: 2px dotted var(--c); outline-offset: -2px; }
 :is(.shape, .para, .cell).d.hov { --tint: color-mix(in srgb, var(--c) 28%, transparent); z-index: 3; }
 /* The current difference: ringed in its tone, with white between, so it
    stands out on any slide. */
@@ -343,7 +344,7 @@ ul.off li.quiet { display: none; }
    matches keep theirs. */
 body.unmarked #pairs :is(.shape, .para, .cell):not(.spot) { outline: 0; }
 body.unmarked #pairs :is(.shape, .para, .cell, mark) { background: none; }
-body.unmarked #pairs .slide { box-shadow: none; }
+body.unmarked #pairs .slide { box-shadow: none; outline: 0; }
 body.unmarked #pairs .d { cursor: auto; }
 body.unmarked #pairs .tag { display: none; }
 

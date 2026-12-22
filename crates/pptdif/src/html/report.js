@@ -41,9 +41,11 @@
       var list = numbers(e).filter(visible);
       e.classList.toggle('quiet', !list.length);
       // Drawn in the formatting tone when formatting is all it shows.
-      e.classList.toggle('fmt', list.length > 0 && list.every(function (n) { return D[n].format; }));
-      // Likewise in the position tone when position or size is all it shows.
-      e.classList.toggle('geo', list.length > 0 && list.every(function (n) { return D[n].geometry; }));
+      var fmt = list.length > 0 && list.every(function (n) { return D[n].format; });
+      e.classList.toggle('fmt', fmt);
+      // In the position tone when position or size is all it shows, or all
+      // besides formatting: neither is an edit of content.
+      e.classList.toggle('geo', !fmt && list.length > 0 && list.every(function (n) { return D[n].format || D[n].geometry; }));
     });
     // Slides come and go first, so the tags are placed on those shown.
     hush();

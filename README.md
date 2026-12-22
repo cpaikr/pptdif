@@ -78,7 +78,8 @@ the CLI. See [PLAN.md](PLAN.md).
   decks' text. It opens on the changed slides alone (all slides when none
   changed); the 변경된 슬라이드만 switch (`o`) lists the unchanged ones too.
   Formatting, position, and size changes start hidden unless they are all
-  that changed; the 서식 변경 표시 switch (`f`) shows them. The 변경 표시 switch
+  that changed; the 서식 변경 표시 switch (`f`) shows them. A slide's layout
+  or a shape's name, changed alone, counts as formatting here. The 변경 표시 switch
   (`h`) takes every mark off the slides, and stepping and copying with them, without
   changing which slides are listed. PowerPoint (Windows) renders the
   changed slides, which takes about a minute; with `--no-images`, or without PowerPoint, slides are drawn
