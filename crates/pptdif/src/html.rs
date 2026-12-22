@@ -660,6 +660,20 @@ fn unmatched(folded: &[&Change], status: Status) -> String {
     format!("{} {}", parts.join(", "), status_label(status))
 }
 
+/// Whether the 서식 toggle hides a change: formatting, and a slide's layout
+/// or a shape's name when nothing else about it changed. Neither is content:
+/// what another layout does to the slide is reported as its own changes, and
+/// a name shows nowhere on the slide.
+fn is_formatting(c: &Change) -> bool {
+    let only = |name| !c.properties.is_empty() && c.properties.iter().all(|p| p.name == name);
+    match c.kind {
+        Kind::Format => true,
+        Kind::Slide => only("layout"),
+        Kind::Shape => only("name"),
+        _ => false,
+    }
+}
+
 /// The page's data for one difference: what the card and the off-slide
 /// list show.
 fn difference_data(d: &Difference<'_>) -> Value {
@@ -676,7 +690,7 @@ fn difference_data(d: &Difference<'_>) -> Value {
                 "place": d.pair.map(slide_name),
                 "kind": kind_label(c.kind),
                 // The 서식 toggle hides these.
-                "format": c.kind == Kind::Format,
+                "format": is_formatting(c),
                 // Drawn in their own colour, apart from edits of content.
                 "geometry": c.kind == Kind::Geometry,
                 "status": status_class(c.status),

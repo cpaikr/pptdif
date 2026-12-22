@@ -221,6 +221,39 @@ fn a_text_only_its_format_changed_is_shown_once() {
     assert!(html.contains(r#""merged":[["same","Order the railings"]]"#));
 }
 
+/// A renamed shape or another layout is formatting in the report, unless
+/// something else about the shape or slide changed with it.
+#[test]
+fn a_new_name_or_layout_alone_is_formatting() {
+    let slide = || deck(vec![RawSlide::new(1, &text_shape(2, "Title 3", Some(("title", 0)), "Scope"))]);
+    let formats = |edit: fn(&mut pptdif::model::Slide)| -> Vec<bool> {
+        let (a, mut b) = (slide(), slide());
+        edit(&mut b.slides[0]);
+        let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+        assert!(c.slides[0].changes.iter().all(|c| matches!(c.kind, Kind::Slide | Kind::Shape)), "{c:?}");
+        let html = render(&c, &a, &b, &Report::default());
+        let data = &html[html.find(r#"id="diffs">"#).unwrap() + r#"id="diffs">"#.len()..];
+        let diffs: serde_json::Value = serde_json::from_str(&data[..data.find("</script>").unwrap()]).unwrap();
+        diffs.as_array().unwrap().iter().map(|d| d["format"].as_bool().unwrap()).collect()
+    };
+    assert_eq!(formats(|s| s.shapes[0].name = "Title 1".into()), [true]);
+    assert_eq!(formats(|s| s.layout = Some("Basic".into())), [true]);
+    assert_eq!(
+        formats(|s| {
+            s.shapes[0].name = "Title 1".into();
+            s.shapes[0].hidden = true;
+        }),
+        [false]
+    );
+    assert_eq!(
+        formats(|s| {
+            s.layout = Some("Basic".into());
+            s.hidden = true;
+        }),
+        [false]
+    );
+}
+
 #[test]
 fn table_cells_are_drawn_and_marked_on_the_slide() {
     let table =

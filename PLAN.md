@@ -384,7 +384,8 @@ without its installers and receipts.
   difference with the current position ("3 / 16"); a left panel with
   switches (changed slides only, expand unchanged, formatting; keys O, E,
   F; formatting starts off, and off leaves formatting and position or size
-  differences undrawn, unstepped, and out of the slide counts, and a slide
+  differences undrawn, unstepped, and out of the slide counts; a layout or
+  shape name changed alone counts as formatting; and a slide
   with no other change is hidden with the unchanged ones), a list
   of slides with a change count each, and the keys; and the two slides of
   each pair side by side. B or Ctrl+B hides the panel. Labels are Korean;
@@ -420,7 +421,8 @@ without its installers and receipts.
   (changed words marked), or table cell (the table is drawn as a grid from
   `gridCol` widths, `tr` heights, and spans) is outlined in its status
   colour; a mark that shows only formatting is grey and dotted, and one
-  that shows only position or size is violet and dashed. Changes with no place on the slide (notes, comments, deck-wide
+  that shows only position or size, with or without formatting, is violet
+  and dashed. Changes with no place on the slide (notes, comments, deck-wide
   objects) are listed under the slide. Differences are numbered across the
   report, with the number on both slides (a table has one tag for its
   cells): `j` and `k` step through them across slides, with Shift
