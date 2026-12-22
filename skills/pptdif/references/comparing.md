@@ -28,7 +28,9 @@ Start broad, then narrow:
    변경된 슬라이드만 switch (O) shows the unchanged ones, and formatting,
    position, and size changes start hidden, unless they are all that
    changed, until 서식 변경 표시 (F) is on. Turning 변경 표시 (H) off shows
-   the same slides without any marks.
+   the same slides without any marks. Clicking a difference keeps its
+   description open, to select from or copy (C copies all of it, with the
+   slide's number).
    On Windows with PowerPoint installed it draws the changed
    slides as PowerPoint renders them, which takes about a minute; add
    `--no-images` for a quick schematic report. Without PowerPoint the report

@@ -130,7 +130,10 @@ fn the_report_is_one_self_contained_document() {
     // The marks start drawn, and the keys that step through them are told
     // apart, to rest while the marks are off.
     assert!(html.contains(r#"id="drawn" checked"#));
-    assert_eq!(html.matches(r#"<dt class="step">"#).count(), 4);
+    assert_eq!(html.matches(r#"<dt class="step">"#).count(), 5);
+    assert!(html.contains(r#"<dt class="step"><kbd>C</kbd></dt><dd>차이 설명 복사</dd>"#));
+    // The card holds buttons once pinned, so it is no tooltip.
+    assert!(html.contains(r#"<div id="tip" role="group" aria-label="차이 설명" hidden></div>"#));
     // Changed slides alone are shown at first; unchanged ones stay a
     // switch away, and nothing is unfolded.
     assert!(html.contains(r#"id="only" checked"#));
@@ -164,7 +167,7 @@ fn the_report_is_one_self_contained_document() {
     let text = diffs.as_array().unwrap().iter().position(|d| d["kind"] == "텍스트").unwrap();
     assert_eq!(html.matches(r#"class="para d" "#).count(), 2);
     assert!(html.contains(&format!(r#"data-d="{text}""#)));
-    // The tooltip's text: the sentence once, its changed word in place.
+    // The card's text: the sentence once, its changed word in place.
     assert_eq!(
         diffs[text]["merged"],
         serde_json::json!([
@@ -176,6 +179,34 @@ fn the_report_is_one_self_contained_document() {
     );
     // A change without texts has none.
     assert!(diffs[geometry]["merged"].is_null());
+}
+
+/// A copied difference says which slide it is on, in both decks where the
+/// numbers differ, and carries both texts in full where the card cuts them.
+#[test]
+fn a_difference_can_be_copied_on_its_own() {
+    let long = "This sentence stays as it was. ".repeat(12);
+    let body = |word: &str| format!("Order the {word} railings. {}", long.trim_end());
+    let a = deck(vec![
+        content_slide("Plan", &["Site opens in March"]),
+        content_slide("Railings", &[&body("timber")]),
+        content_slide("Dropped", &["Only the earlier deck has this"]),
+    ]);
+    let b = deck(vec![
+        content_slide("Summary", &["Only the later deck has this"]),
+        content_slide("Plan", &["Site opens in March"]),
+        content_slide("Railings", &[&body("steel")]),
+    ]);
+    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let html = render(&c, &a, &b, &Report::default());
+    let data = &html[html.find(r#"id="diffs">"#).unwrap()..];
+    let diffs: serde_json::Value =
+        serde_json::from_str(&data[data.find('>').unwrap() + 1..data.find("</script>").unwrap()]).unwrap();
+    let places: Vec<&str> = diffs.as_array().unwrap().iter().map(|d| d["place"].as_str().unwrap()).collect();
+    assert_eq!(places, ["슬라이드 1", "슬라이드 3 (이전 2)", "이전 슬라이드 3"]);
+    assert!(diffs[1]["merged"].to_string().contains('…'), "{}", diffs[1]);
+    assert_eq!(diffs[1]["base"]["text"], body("timber"));
+    assert_eq!(diffs[1]["other"]["text"], body("steel"));
 }
 
 #[test]
@@ -198,11 +229,11 @@ fn table_cells_are_drawn_and_marked_on_the_slide() {
     let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
     let html = render(&c, &a, &b, &Report::default());
     // One cell differs: it is a marked grid cell on each side, and the
-    // data carries both values for the tooltip.
+    // data carries both values for the card.
     assert_eq!(html.matches(r#"class="cell d""#).count(), 2, "{html}");
     assert!(html.contains("grid-area:2/2/span 1/span 1"));
     assert!(html.contains(r#""text":"81""#) && html.contains(r#""text":"941""#));
-    // Both values are numbers, so the tooltip also gets their difference.
+    // Both values are numbers, so the card also gets their difference.
     assert!(html.contains(r#""dif":{"text":"+860","pct":"+1,061.7%"}"#), "{html}");
 }
 

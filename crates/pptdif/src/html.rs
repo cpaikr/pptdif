@@ -660,7 +660,7 @@ fn unmatched(folded: &[&Change], status: Status) -> String {
     format!("{} {}", parts.join(", "), status_label(status))
 }
 
-/// The page's data for one difference: what the tooltip and the off-slide
+/// The page's data for one difference: what the card and the off-slide
 /// list show.
 fn difference_data(d: &Difference<'_>) -> Value {
     let props = |p: &[crate::diff::Property]| -> Vec<Value> {
@@ -673,6 +673,7 @@ fn difference_data(d: &Difference<'_>) -> Value {
             json!({
                 "id": c.id,
                 "pair": d.pair.map(|p| p.id.as_str()),
+                "place": d.pair.map(slide_name),
                 "kind": kind_label(c.kind),
                 // The 서식 toggle hides these.
                 "format": c.kind == Kind::Format,
@@ -695,6 +696,7 @@ fn difference_data(d: &Difference<'_>) -> Value {
             json!({
                 "id": format!("{}:table:{}:{}", d.pair.map_or("", |p| p.id.as_str()), table.base.position, table.other.position),
                 "pair": d.pair.map(|p| p.id.as_str()),
+                "place": d.pair.map(slide_name),
                 "kind": kind_label(Kind::Table),
                 "status": status_class(Status::Changed),
                 "label": "전체 교체",
@@ -708,6 +710,7 @@ fn difference_data(d: &Difference<'_>) -> Value {
             json!({
                 "id": o.id,
                 "pair": "objects",
+                "place": "프레젠테이션 전체",
                 "kind": kind_label(o.kind),
                 "status": status_class(o.status),
                 "label": status_label(o.status),
@@ -746,6 +749,17 @@ fn slide_label(pair: &SlidePair) -> String {
     match (&pair.base, &pair.other) {
         (_, Some(r)) => r.index.to_string(),
         (Some(r), None) => format!("이전 {}", r.index),
+        (None, None) => String::new(),
+    }
+}
+
+/// Where a copied difference is, for a reader without the report: the slide
+/// in the later deck, and its number in the earlier one if that differs.
+fn slide_name(pair: &SlidePair) -> String {
+    match (&pair.base, &pair.other) {
+        (Some(a), Some(b)) if a.index != b.index => format!("슬라이드 {} (이전 {})", b.index, a.index),
+        (_, Some(r)) => format!("슬라이드 {}", r.index),
+        (Some(r), None) => format!("이전 슬라이드 {}", r.index),
         (None, None) => String::new(),
     }
 }
@@ -896,7 +910,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     let data: Vec<Value> = all.iter().map(difference_data).collect();
     let _ = writeln!(
         out,
-        r#"</div></main><div id="tip" role="tooltip" hidden></div><div id="desc" hidden></div><script type="application/json" id="diffs">{}</script><script>{SCRIPT}</script></body></html>"#,
+        r#"</div></main><div id="tip" role="group" aria-label="차이 설명" hidden></div><div id="desc" hidden></div><script type="application/json" id="diffs">{}</script><script>{SCRIPT}</script></body></html>"#,
         inline_json(&Value::Array(data))
     );
     out
@@ -1064,14 +1078,16 @@ fn key_list(out: &mut String) {
         (&["/"], "검색"),
         (&["Enter"], "다음 검색 결과"),
         (&["Alt", "C"], "변경 내역만 검색"),
+        (&["C"], "차이 설명 복사"),
         (&["B"], "왼쪽 패널 숨기기"),
         (&["Esc"], "설명, 검색 닫기"),
     ] {
         // Keys pressed together join with +; separate keys stand apart.
         let joint = if matches!(keys.first(), Some(&("Shift" | "Alt"))) { " + " } else { " " };
         let caps = keys.iter().map(|key| format!("<kbd>{key}</kbd>")).collect::<Vec<_>>().join(joint);
-        // The stepping keys rest while the marks are off.
-        let step = if matches!(keys.last(), Some(&("J" | "K"))) { r#" class="step""# } else { "" };
+        // The stepping keys, and the one that copies the card, rest while the
+        // marks are off.
+        let step = if matches!(keys, ["C"] | [.., "J" | "K"]) { r#" class="step""# } else { "" };
         let _ = write!(out, "<dt{step}>{caps}</dt><dd>{action}</dd>");
     }
     out.push_str("</dl></div>");
