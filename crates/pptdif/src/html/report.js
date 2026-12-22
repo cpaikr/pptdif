@@ -10,6 +10,12 @@
   // The mark the card is pinned to, and the differences the card holds.
   var pinned = null, card = [];
 
+  // A finger points at nothing before it taps, so a tap only pins: a preview
+  // first would, on iOS, take the tap for itself.
+  var touch = window.matchMedia('(hover: none)');
+  // Whether the card is docked at the bottom, as report.css decides.
+  function docked() { return getComputedStyle(document.documentElement).getPropertyValue('--docked').trim() === '1'; }
+
   // Elements by difference number: every element whose data-d lists it.
   var at = D.map(function () { return []; });
   var marks = [].slice.call(document.querySelectorAll('[data-d]'));
@@ -131,6 +137,8 @@
   }
   // Each tag hangs at the left of its text or shape, level with its top, and
   // past any tag already there: further left, or below where the slide ends.
+  // Where that leads far off or past the slide's foot, as on a small slide
+  // full of changes, it takes the nearest free place instead.
   // A table's one tag lies over its corner; its cells' own tags are held back
   // until hovered or current, so a table of changed figures stays readable.
   // Everything is measured before anything moves.
@@ -153,9 +161,21 @@
       var covered = function () {
         return others.filter(function (o) { return x < o.x + o.w && o.x < x + t.w && y < o.y + o.h && o.y < y + t.h; })[0];
       };
+      var wx = x, wy = y;
       for (var hit = cell ? null : covered(); hit; hit = covered()) {
         if (hit.x - t.w - 2 >= 0) x = hit.x - t.w - 2;
         else y = hit.y + hit.h + 2;
+      }
+      if (y > t.f.height - t.h - 2 && y > wy || y - wy > 2 * (t.h + 2)) {
+        var best = Infinity, bx = wx, by = wy;
+        for (y = 0; y <= t.f.height - t.h - 2; y += 6) {
+          for (x = 0; x <= t.f.width - t.w - 2; x += 6) {
+            var far = Math.hypot(x - wx, y - wy);
+            if (far < best && !covered()) best = far, bx = x, by = y;
+          }
+        }
+        x = bx;
+        y = by;
       }
       if (!cell) others.push({ x: x, y: y, w: t.w, h: t.h });
       t.el.style.left = x + 'px';
@@ -178,8 +198,15 @@
     pos.textContent = shown.length ? (i < 0 ? '-' : i + 1) + ' / ' + shown.length : '차이 없음';
   }
 
+  // `--head` is the height that stays on screen: docked, scrolling tucks what
+  // is above the search away, or the whole header where it does not stick.
+  var headed = 0;
   function head() {
-    document.documentElement.style.setProperty('--head', document.querySelector('header').offsetHeight + 'px');
+    var header = document.querySelector('header'), root = document.documentElement.style;
+    var tuck = docked() ? header.querySelector('.find').offsetTop - 8 : 0;
+    headed = getComputedStyle(header).position === 'sticky' ? header.offsetHeight - tuck : 0;
+    root.setProperty('--tuck', tuck + 'px');
+    root.setProperty('--head', headed + 'px');
   }
   // The header grows a line when its parts wrap, a search's results included.
   head();
@@ -188,6 +215,7 @@
   window.addEventListener('resize', function () {
     cancelAnimationFrame(resizing);
     resizing = requestAnimationFrame(function () {
+      head();
       layout();
       stay();
     });
@@ -250,7 +278,7 @@
     function say(ok) {
       clearTimeout(saying);
       [].forEach.call(tip.querySelectorAll('.done'), function (b) { b.classList.remove('done'); });
-      said.textContent = ok ? what + ' 복사됨' : '복사가 막혀 있습니다. 글자를 선택해 Ctrl+C를 누르세요.';
+      said.textContent = ok ? what + ' 복사됨' : '복사가 막혀 있습니다. 글자를 선택해 ' + (touch.matches ? '복사하세요.' : 'Ctrl+C를 누르세요.');
       button.classList.toggle('done', ok);
       stay();
       saying = setTimeout(function () {
@@ -381,11 +409,12 @@
     tip.hidden = false;
   }
   function put(anchor) {
+    if (docked()) return void (tip.style.left = tip.style.top = '');
     var r = anchor.getBoundingClientRect();
     var w = tip.offsetWidth, h = tip.offsetHeight;
     var x = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
     var y = r.bottom + 8;
-    if (y + h > window.innerHeight - 8) y = Math.max(8, r.top - h - 8);
+    if (y + h > window.innerHeight - 8) y = Math.max(headed + 8, r.top - h - 8);
     // On whole pixels: between them, Chromium drops the start of some
     // selections dragged from the card.
     tip.style.left = Math.round(x) + 'px';
@@ -394,10 +423,12 @@
   // A pinned card keeps to its mark without being built again, which would
   // drop a selection in it. It is let go once the mark is folded away or has
   // taken it off the screen, where it would only keep others from showing.
+  // Docked, it is out of the way of the slides and stays until closed.
   function stay() {
     if (!pinned) return;
     if (!pinned.getClientRects().length) return unpin();
     put(pinned);
+    if (docked()) return;
     var r = tip.getBoundingClientRect();
     if (r.bottom <= 0 || r.top >= window.innerHeight) unpin();
   }
@@ -427,6 +458,24 @@
     var later = at[n].filter(function (e) { return e.closest('.pane.other') && !e.classList.contains('none'); });
     return later[0] || at[n][0];
   }
+  // Docked, the room is what the header and the card leave. A step centres
+  // both sides there, or the one described where both do not fit; a tapped
+  // mark moves only if the card would cover it.
+  function bring(first, n, step) {
+    var top = headed + 8, bottom = tip.getBoundingClientRect().top - 8;
+    var a = first.getBoundingClientRect(), from = a.top, to = a.bottom;
+    if (!step && from >= top && to <= bottom) return;
+    if (step) {
+      at[n].forEach(function (e) {
+        var r = e.getBoundingClientRect();
+        if (!r.height || e.classList.contains('none')) return;
+        from = Math.min(from, r.top);
+        to = Math.max(to, r.bottom);
+      });
+      if (to - from > bottom - top) from = a.top, to = a.bottom;
+    }
+    window.scrollBy(0, to - from > bottom - top ? from - top : (from + to - top - bottom) / 2);
+  }
   // A click pins all that its mark stands for, as pointing at it showed.
   function select(n, scroll, chosen, list) {
     if (n < 0 || n >= D.length || !visible(n)) return;
@@ -438,11 +487,13 @@
     if (!first) return;
     reveal(first);
     at[n].forEach(reveal);
-    if (scroll) first.scrollIntoView({ block: 'center' });
+    var dock = docked();
+    if (scroll && !dock) first.scrollIntoView({ block: 'center' });
     if (pinned) pinned.removeAttribute('aria-describedby');
     card = list || [n];
     fill(card, true);
     put(first);
+    if (dock) bring(first, n, scroll);
     // What the card says, without its buttons.
     desc.textContent = [].map.call(tip.querySelectorAll('.tip-diff, .tip-more'), function (e) { return e.innerText; }).join('\n');
     first.setAttribute('aria-describedby', 'desc');
@@ -510,6 +561,8 @@
   }
   document.getElementById('next').onclick = function () { step(1); };
   document.getElementById('prev').onclick = function () { step(-1); };
+  document.getElementById('nextslide').onclick = function () { stepSlide(1); };
+  document.getElementById('prevslide').onclick = function () { stepSlide(-1); };
 
   // The toggles' keys, by the physical key as below.
   var toggles = { KeyO: 'only', KeyE: 'expand', KeyH: 'drawn', KeyF: 'fmtck', KeyB: 'panel' };
@@ -555,6 +608,7 @@
 
   // Hover: the difference and its counterpart on the other side light up.
   document.addEventListener('mouseover', function (e) {
+    if (touch.matches) return;
     var t = e.target.closest && e.target.closest('[data-d]');
     var list = pointed(t);
     if (list.length || hovered.length) light(list, 'hov');
@@ -657,7 +711,7 @@
   function draw() {
     var on = drawn.checked;
     document.body.classList.toggle('unmarked', !on);
-    document.getElementById('prev').disabled = document.getElementById('next').disabled = !on;
+    [].forEach.call(document.querySelectorAll('.ride button'), function (b) { b.disabled = !on; });
     if (!on) {
       if (pinned) pinned.blur();
       unpin();
@@ -799,6 +853,9 @@
     tally();
     follow();
   }
+  if (touch.matches) query.placeholder = '검색';
+  document.getElementById('nexthit').onclick = function () { seek(1); };
+  document.getElementById('prevhit').onclick = function () { seek(-1); };
   query.oninput = later;
   within.onchange = search;
   var ended = false, ending = 0;
@@ -814,7 +871,11 @@
       return;
     }
     clearTimeout(ending);
-    if (e.key === 'Enter') seek(e.shiftKey ? -1 : 1);
+    if (e.key === 'Enter') {
+      seek(e.shiftKey ? -1 : 1);
+      // Puts the on-screen keyboard away, off what was found.
+      if (touch.matches) query.blur();
+    }
     else if (e.key === 'Escape') {
       query.value = '';
       search();

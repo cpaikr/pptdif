@@ -951,9 +951,9 @@ fn header(out: &mut String, comparison: &Comparison, total: usize) {
             let _ = write!(out, r#"<span class="count tone {class}">{what} <b>{n}</b></span>"#);
         }
     }
-    out.push_str(r#"</div><div class="find" role="search"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg><input type="search" id="find" placeholder="검색 (/)" aria-label="슬라이드 내용 검색" autocomplete="off" spellcheck="false"><output id="found" aria-live="polite"></output><span class="go" title="다음 결과 (Enter), 이전 결과 (Shift+Enter)"><kbd>Enter</kbd> 다음</span><label title="변경된 내용에서만 검색 (Alt+C)"><input type="checkbox" role="switch" id="findin" aria-keyshortcuts="Alt+C"> 변경 내역만<kbd aria-hidden="true">Alt+C</kbd></label></div><div class="ride"><button type="button" id="prev" title="이전 차이 (K), Shift+K는 이전 변경 슬라이드">이전</button><output id="pos" aria-live="polite">"#);
+    out.push_str(r#"</div><div class="find" role="search"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg><input type="search" id="find" placeholder="검색 (/)" aria-label="슬라이드 내용 검색" autocomplete="off" spellcheck="false" enterkeyhint="search"><output id="found" aria-live="polite"></output><span class="go" title="다음 결과 (Enter), 이전 결과 (Shift+Enter)"><kbd>Enter</kbd> 다음</span><span class="hop"><button type="button" id="prevhit" aria-label="이전 검색 결과"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 10 8 5.5l4.5 4.5"/></svg></button><button type="button" id="nexthit" aria-label="다음 검색 결과"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 6 8 10.5 12.5 6"/></svg></button></span><label title="변경된 내용에서만 검색 (Alt+C)"><input type="checkbox" role="switch" id="findin" aria-keyshortcuts="Alt+C"> 변경 내역만<kbd aria-hidden="true">Alt+C</kbd></label></div><div class="ride"><button type="button" id="prevslide" aria-label="이전 변경 슬라이드"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3.5 3.5 8 8 12.5M13 3.5 8.5 8l4.5 4.5"/></svg></button><button type="button" id="prev" title="이전 차이 (K), Shift+K는 이전 변경 슬라이드">이전</button><output id="pos" aria-live="polite">"#);
     let _ = write!(out, "{}", if total == 0 { "차이 없음".to_owned() } else { format!("- / {total}") });
-    out.push_str(r#"</output><button type="button" id="next" title="다음 차이 (J), Shift+J는 다음 변경 슬라이드">다음</button></div>"#);
+    out.push_str(r#"</output><button type="button" id="next" title="다음 차이 (J), Shift+J는 다음 변경 슬라이드">다음</button><button type="button" id="nextslide" aria-label="다음 변경 슬라이드"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 3.5 12.5 8 8 12.5M3 3.5 7.5 8 3 12.5"/></svg></button></div>"#);
     out.push_str("</header>");
 }
 
@@ -1145,6 +1145,16 @@ mod tests {
         assert!(!["hidden", "auto", "scroll"].iter().any(|v| rule.contains(&format!("overflow-x:{v}"))), "{rule}");
         assert!(style.contains("header{position:sticky"));
         assert!(style.contains(".side{position:sticky"));
+    }
+
+    /// On a phone the card docks over the stepper instead of floating over the
+    /// header; `report.js` learns of it only from the property `report.css` sets.
+    #[test]
+    fn the_card_docks_where_the_page_is_small() {
+        let style: String = super::STYLE.split_whitespace().collect();
+        assert!(style.contains(":root{--docked:1;--dock:52px;}"));
+        assert!(style.contains("#tip{inset:auto0var(--dock);"));
+        assert!(super::SCRIPT.contains("getPropertyValue('--docked')"));
     }
 
     /// Position and size changes, and formatting, are flagged for the page so
