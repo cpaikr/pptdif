@@ -545,12 +545,16 @@ fn fetch_within_budget(settings: &Settings, now: Timestamp) -> Result<Evidence, 
         .map_err(|_| "Could not start the release refresh.".to_owned())?;
     receiver.recv_timeout(REFRESH_BUDGET).unwrap_or_else(|error| {
         Err(match error {
-            mpsc::RecvTimeoutError::Timeout => {
-                format!("Release refresh exceeded its {} ms budget.", REFRESH_BUDGET.as_millis())
-            }
+            mpsc::RecvTimeoutError::Timeout => budget_exceeded(),
             mpsc::RecvTimeoutError::Disconnected => "The release refresh stopped unexpectedly.".to_owned(),
         })
     })
+}
+
+/// The request's own timeout and the wait for its thread end together, and
+/// either may be noticed first, so both say this.
+fn budget_exceeded() -> String {
+    format!("Release refresh exceeded its {} ms budget.", REFRESH_BUDGET.as_millis())
 }
 
 fn fetch_evidence(url: &str, https_only: bool, now: Timestamp) -> Result<Evidence, String> {
@@ -567,6 +571,7 @@ fn fetch_evidence(url: &str, https_only: bool, now: Timestamp) -> Result<Evidenc
 fn fetch_manifest(url: &str, https_only: bool) -> Result<Option<Vec<u8>>, String> {
     http::get(url, https_only, REFRESH_BUDGET, MAX_MANIFEST_BYTES).map_err(|error| match error {
         GetError::Request => "The release manifest request failed.".to_owned(),
+        GetError::TimedOut => budget_exceeded(),
         GetError::Status(status) => format!("The release manifest request returned HTTP {status}."),
         GetError::TooLarge => format!("The release manifest exceeds {MAX_MANIFEST_BYTES} bytes."),
         GetError::Interrupted => "The release manifest response was interrupted.".to_owned(),
@@ -674,6 +679,14 @@ mod tests {
             origin: None,
             cache_directory,
         }
+    }
+
+    /// Without the wait around it, the request's own timeout names the budget.
+    #[test]
+    fn a_request_past_the_budget_says_so_itself() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        assert_eq!(fetch_evidence(&url, false, Timestamp::now()), Err(budget_exceeded()));
     }
 
     #[test]

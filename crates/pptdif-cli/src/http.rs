@@ -5,8 +5,10 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GetError {
-    /// No response: DNS, connection, TLS, timeout, or a refused redirect.
+    /// No response: DNS, connection, TLS, or a refused redirect.
     Request,
+    /// The whole GET, reading included, took longer than its `timeout`.
+    TimedOut,
     Status(u16),
     TooLarge,
     Interrupted,
@@ -31,12 +33,48 @@ pub fn get(url: &str, https_only: bool, timeout: Duration, max_bytes: u64) -> Re
         .tls_config(tls)
         .build()
         .new_agent();
-    let mut response = agent.get(url).call().map_err(|_| GetError::Request)?;
+    let mut response = agent.get(url).call().map_err(|error| match error {
+        ureq::Error::Timeout(_) => GetError::TimedOut,
+        _ => GetError::Request,
+    })?;
     match response.status().as_u16() {
         404 => Ok(None),
-        200..=299 => response.body_mut().with_config().limit(max_bytes).read_to_vec().map(Some).map_err(|error| {
-            if matches!(error, ureq::Error::BodyExceedsLimit(_)) { GetError::TooLarge } else { GetError::Interrupted }
-        }),
+        200..=299 => {
+            response.body_mut().with_config().limit(max_bytes).read_to_vec().map(Some).map_err(|error| match error {
+                ureq::Error::BodyExceedsLimit(_) => GetError::TooLarge,
+                ureq::Error::Timeout(_) => GetError::TimedOut,
+                _ => GetError::Interrupted,
+            })
+        }
         status => Err(GetError::Status(status)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GetError, get};
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
+    use std::time::Duration;
+
+    /// A server that sends `start` and then nothing, holding the connection
+    /// open until the client gives up.
+    fn stalled(start: &'static str) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.write_all(start.as_bytes());
+            let _ = stream.read_to_end(&mut Vec::new());
+        });
+        format!("http://{address}/")
+    }
+
+    #[test]
+    fn a_timeout_is_told_apart_before_and_during_the_body() {
+        for start in ["", "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhalf"] {
+            let result = get(&stalled(start), false, Duration::from_millis(300), 1_000);
+            assert_eq!(result, Err(GetError::TimedOut), "{start:?}");
+        }
     }
 }
