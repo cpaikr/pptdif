@@ -116,12 +116,13 @@ fn unchanged(code: &'static str, message: &str) -> Failure {
 fn get_failure(what: &str, error: GetError) -> Failure {
     let cause = match error {
         GetError::Request => format!("The {what} request failed"),
+        GetError::TimedOut => format!("The {what} download timed out"),
         GetError::Status(status) => format!("The {what} request returned HTTP {status}"),
         GetError::TooLarge => format!("The {what} is larger than any pptdif release should be"),
         GetError::Interrupted => format!("The {what} download was interrupted"),
     };
     let mut failure = unchanged("release_unavailable", &cause);
-    if matches!(error, GetError::Request | GetError::Interrupted) {
+    if matches!(error, GetError::Request | GetError::TimedOut | GetError::Interrupted) {
         failure.hint = Some("Check the connection to github.com and run pptdif upgrade again.".to_owned());
     }
     failure
