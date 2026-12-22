@@ -299,9 +299,40 @@ pub(super) fn table_labels(table: &Table) -> (Item, Item) {
     (item(&mut rows), item(&mut columns))
 }
 
-/// Columns align first, by their cells' text with the header as label;
-/// rows then align by their cells in aligned columns, so an inserted
-/// column cannot break row matching.
+#[path = "axes.rs"]
+mod axes;
+pub(super) use axes::period;
+
+/// Columns align first in a small edit. The row tokens then use the
+/// aligned columns so an inserted column cannot break row matching.
+fn edit_axes(ta: &Table, tb: &Table) -> (align::Alignment, align::Alignment) {
+    let column_item = |t: &Table, c: usize| {
+        let mut tokens: Vec<u64> = (0..t.rows.len()).map(|r| hash(&normalize(&cell_text(t, r, c)))).collect();
+        tokens.sort_unstable();
+        let header = normalize(&cell_text(t, 0, c));
+        Item { key: (!header.is_empty()).then_some(header), tokens, shape: 0 }
+    };
+    let ca: Vec<Item> = (0..columns(ta)).map(|c| column_item(ta, c)).collect();
+    let cb: Vec<Item> = (0..columns(tb)).map(|c| column_item(tb, c)).collect();
+    let cols = align::align(&ca, &cb, Options { positional_equal_gaps: true });
+    let col_map: HashMap<usize, usize> = cols.pairs.iter().chain(&cols.moves).copied().collect();
+
+    // A row's tokens tie each cell to its column on the other side.
+    let row_item = |t: &Table, r: usize, map: &dyn Fn(usize) -> Option<usize>| {
+        let mut tokens: Vec<u64> = (0..t.rows[r].len())
+            .filter_map(|c| map(c).map(|k| super::fnv(&[&k.to_le_bytes(), normalize(&cell_text(t, r, c)).as_bytes()])))
+            .collect();
+        tokens.sort_unstable();
+        let label = normalize(&cell_text(t, r, 0));
+        Item { key: (!label.is_empty()).then_some(label), tokens, shape: 0 }
+    };
+    let ra_items: Vec<Item> = (0..ta.rows.len()).map(|r| row_item(ta, r, &|c| col_map.get(&c).copied())).collect();
+    let rb_items: Vec<Item> = (0..tb.rows.len()).map(|r| row_item(tb, r, &Some)).collect();
+    let rows = align::align(&ra_items, &rb_items, Options { positional_equal_gaps: true });
+
+    (cols, rows)
+}
+
 /// The most grid cells (rows times the widest row) a table comparison
 /// reads; a larger table, which a ragged hostile file can make from few
 /// records, is not compared cell by cell and the comparison falls back.
@@ -333,30 +364,8 @@ fn table_changes(
         }
         return changes;
     }
-    let column_item = |t: &Table, c: usize| {
-        let mut tokens: Vec<u64> = (0..t.rows.len()).map(|r| hash(&normalize(&cell_text(t, r, c)))).collect();
-        tokens.sort_unstable();
-        let header = normalize(&cell_text(t, 0, c));
-        Item { key: (!header.is_empty()).then_some(header), tokens, shape: 0 }
-    };
-    let ca: Vec<Item> = (0..columns(ta)).map(|c| column_item(ta, c)).collect();
-    let cb: Vec<Item> = (0..columns(tb)).map(|c| column_item(tb, c)).collect();
-    let cols = align::align(&ca, &cb, Options { positional_equal_gaps: true });
+    let (cols, rows) = if work.strict_table { axes::align(ta, tb) } else { edit_axes(ta, tb) };
     let col_map: HashMap<usize, usize> = cols.pairs.iter().chain(&cols.moves).copied().collect();
-
-    // A row's tokens tie each cell to its column on the other side.
-    let row_item = |t: &Table, r: usize, map: &dyn Fn(usize) -> Option<usize>| {
-        let mut tokens: Vec<u64> = (0..t.rows[r].len())
-            .filter_map(|c| map(c).map(|k| super::fnv(&[&k.to_le_bytes(), normalize(&cell_text(t, r, c)).as_bytes()])))
-            .collect();
-        tokens.sort_unstable();
-        let label = normalize(&cell_text(t, r, 0));
-        Item { key: (!label.is_empty()).then_some(label), tokens, shape: 0 }
-    };
-    let ra_items: Vec<Item> = (0..ta.rows.len()).map(|r| row_item(ta, r, &|c| col_map.get(&c).copied())).collect();
-    let rb_items: Vec<Item> = (0..tb.rows.len()).map(|r| row_item(tb, r, &Some)).collect();
-    let rows = align::align(&ra_items, &rb_items, Options { positional_equal_gaps: true });
-
     let at = |slide, r: &ShapeRef, row: Option<usize>, column: Option<usize>, text: String| Side {
         row: row.map(|x| x + 1),
         column: column.map(|x| x + 1),
@@ -368,10 +377,10 @@ fn table_changes(
         |t: &Table, r: usize| (0..t.rows[r].len()).map(|c| cell_text(t, r, c)).collect::<Vec<_>>().join(" | ");
     let paired_cols: HashSet<usize> = col_map.keys().copied().collect();
     let paired_cols_b: HashSet<usize> = col_map.values().copied().collect();
-    for c in (0..ca.len()).filter(|c| !paired_cols.contains(c)) {
+    for c in (0..columns(ta)).filter(|c| !paired_cols.contains(c)) {
         changes.push(Change::new(Kind::Table, Status::OnlyBase, Some(at(ai, ra, None, Some(c), header(ta, c))), None));
     }
-    for c in (0..cb.len()).filter(|c| !paired_cols_b.contains(c)) {
+    for c in (0..columns(tb)).filter(|c| !paired_cols_b.contains(c)) {
         changes.push(Change::new(Kind::Table, Status::OnlyOther, None, Some(at(bi, rb, None, Some(c), header(tb, c)))));
     }
     // Rows and columns that moved with their content.
@@ -412,6 +421,10 @@ fn table_changes(
     }
     cell_pairs.sort_unstable();
     for (r, c, s, d) in cell_pairs {
+        if c < ta.rows[r].len() && d < tb.rows[s].len() {
+            work.compared_cells += 1;
+            work.interior_cells += usize::from(r > 0 && c > 0 && s > 0 && d > 0);
+        }
         let (x, y) = (cell_text(ta, r, c), cell_text(tb, s, d));
         let merged = |t: &Table, r: usize, c: usize| t.rows[r].get(c).is_some_and(|cell| cell.merged);
         let mut props = Vec::new();

@@ -10,9 +10,11 @@ holds what is left. Remove an item when it lands.
   margins, and anchoring, and a shape's own effects (`a:effectLst`). A
   shape style (`p:style`) compares as written: what the theme gives for it
   is not resolved.
-- **Alignment on real decks.** Review slide pairing on real version pairs
-  once `fixtures/private/` has some; tune boilerplate (footers, logos)
-  that repeats on most slides out of the slide tokens if it misleads.
+- **Alignment on real decks.** Check inferred pairs across more templates
+  and languages, especially repeated tables, split slides and decks where
+  unrelated slides share the same header or logo. Check multi-level
+  headings and transposed tables separately. The strict alignment uses
+  first-row headings and cannot infer all changes of orientation.
 
 ## Verification
 

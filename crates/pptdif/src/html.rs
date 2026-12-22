@@ -689,7 +689,8 @@ fn pair_number(pair: &SlidePair) -> String {
 }
 
 fn pair_title(pair: &SlidePair) -> String {
-    pair.other.as_ref().or(pair.base.as_ref()).and_then(|r| r.title.clone()).unwrap_or_default()
+    let title = pair.other.as_ref().or(pair.base.as_ref()).and_then(|r| r.title.clone()).unwrap_or_default();
+    if pair.inferred { format!("[추정 매칭] {title}") } else { title }
 }
 
 const STYLE: &str = include_str!("html/report.css");
@@ -738,7 +739,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
         let collapsed = pair.status == Status::Same;
         let _ = write!(
             out,
-            r#"<section class="pair {}" id="{}">{}<h2><span class="no">{}</span> {} <span class="status{}">{}</span></h2>{}<div class="panes">"#,
+            r#"<section class="pair {}" id="{}">{}<h2><span class="no">{}</span> {} <span class="status{}">{}</span></h2>{}"#,
             status_class(pair.status),
             esc(&pair.id),
             if collapsed { "<details><summary>" } else { "" },
@@ -748,6 +749,43 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
             status_label(pair.status),
             if collapsed { "</summary>" } else { "" }
         );
+        if let (Some(x), Some(y)) = (&pair.base, &pair.other) {
+            let count = |deck: &Presentation, index: usize| {
+                deck.slides[index - 1].all_shapes().filter(|s| s.table.is_some()).count()
+            };
+            let (m, n) = (count(base, x.index), count(other, y.index));
+            if m + n > 0 {
+                let k = pair.table_pairs.len();
+                let cells: usize = pair.table_pairs.iter().map(|p| p.compared_cells).sum();
+                let interior: usize = pair.table_pairs.iter().map(|p| p.interior_cells).sum();
+                let inferred = pair.table_pairs.iter().filter(|p| p.inferred).count();
+                let _ = write!(
+                    out,
+                    r#"<p class="coverage">표 {k}쌍 연결 (추정 {inferred}쌍) | {cells}셀 비교 (첫 행과 열 제외 {interior}셀) | 미연결 표 이전 {}, 이후 {}"#,
+                    m - k,
+                    n - k
+                );
+                if cells == 0 {
+                    out.push_str(" | 셀 비교 안 됨");
+                } else if interior == 0 {
+                    out.push_str(" | 머리글과 첫 열만 비교");
+                } else if inferred > 0 {
+                    out.push_str(" | 대응이 확인된 행과 열만 비교");
+                }
+                out.push_str("</p>");
+            }
+        }
+        for id in &pair.related {
+            if let Some(target) = pairs.iter().find(|p| p.id == *id) {
+                let _ = write!(
+                    out,
+                    r##"<a class="coverage" href="#{}">관련 표 후보 {}</a> "##,
+                    esc(id),
+                    pair_number(target)
+                );
+            }
+        }
+        out.push_str(r#"<div class="panes">"#);
         for (is_base, label, deck, r, on, images) in [
             (true, &comparison.base.file, base, &pair.base, on_a, report.images.map(|i| &i.base)),
             (false, &comparison.other.file, other, &pair.other, on_b, report.images.map(|i| &i.other)),

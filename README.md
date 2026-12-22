@@ -31,8 +31,20 @@ the CLI. See [PLAN.md](PLAN.md).
 - `pptdif compare BASE OTHER [--slide N] [--kind KIND,...] [--limit N]
   [--all] [--tolerance PT] [--align content|position]` reports what
   changed.
-  Slides pair by title and text, so an inserted or reordered slide is one
-  change and a slide moved and edited is still one slide; shapes pair by
+  Slides pair by title and text. A further pass checks unmatched
+  slides for distinctive phrases, table labels and numbered dividers.
+  Review these inferred pairs in context, especially when a slide split
+  or merged. JSON marks them with `inferred: true`, the text listing with
+  `inferred slide pair` and HTML with `[추정 매칭]`. They count as paired
+  slides. Use `--align position` to bypass content alignment.
+  On related slides, `related` lists nearby pair ids to review for
+  possible merges or splits. These links never consume a slide.
+  Each `tablePairs` entry identifies both shapes, whether the table link
+  was inferred, and the number of cell positions compared. `comparedCells`
+  includes headers, blanks and unchanged cells. `interiorCells` excludes
+  the first row and first column on either side. Neither count measures
+  changed numbers. HTML shows coverage separately from changes.
+  Shapes pair by
   placeholder, id, name, and content (a replaced table by its labels);
   paragraphs align, so a new bullet is one change. Each change has a stable id and both sides' slide, shape,
   paragraph, and text. Fields (slide numbers, dates) compare by kind, so

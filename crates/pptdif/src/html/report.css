@@ -249,6 +249,8 @@ section.pair.same > details[open] { margin-bottom: 32px; }
 section.pair.same > details[open] > summary h2 { margin-bottom: 6px; }
 body.only-changes section.pair:is(.same, .hushed) { display: none; }
 
+section.pair .coverage { font-size: 13px; color: var(--soft); margin: 0 0 10px; }
+section.pair a.coverage { display: inline-block; color: var(--accent); margin-right: 12px; }
 .panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
 .pane { min-width: 0; }
 .pane-label { display: flex; gap: 8px; margin-bottom: 6px; font-size: 13px; color: var(--soft); }

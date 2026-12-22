@@ -87,11 +87,26 @@ added, removed, or holding other slides), `layout` and `master`
 - Pairing is by content: two slides that share a title and most text pair
   even when one was rewritten. When a pairing looks wrong, compare with
   `--align position` or read both slides with `pptdif text`.
+- Versions after 0.0.12 flag extra rewrite pairs as `inferred: true`
+  (`inferred slide pair` in text and `[추정 매칭]` in HTML). Check the
+  content on both sides before treating them as direct replacements.
+  A slide can cover parts of several earlier slides. Similar scores for
+  competing candidates can leave a removal and an addition separate.
 - A table deleted and pasted again with new figures still pairs, and its
   cells are compared, when its row names and first-row headings mostly
-  match. Otherwise (rows named only by years, or a title row above the
-  headings, with most figures changed) it is listed as one `shape` removed
-  and one added.
+  match. Versions after 0.0.12 can also recover tables by overlapping
+  row names and stable identifiers. A table left separate is listed as
+  a removed or added shape.
+- Where present, `related` gives pair ids for possible split or merged
+  content. Look up those pairs in the full listing. Treat these as
+  suggestions only.
+- Check `tablePairs` for coverage before reporting cell differences.
+  On inferred slides or inferred tables the tool compares only intersections
+  of unambiguous rows and columns. `comparedCells` counts cell positions,
+  including unchanged cells and headings. `interiorCells` excludes either
+  side's first row and column. A zero can mean only labels were aligned.
+  Inspect unmatched rows and columns with `text`. Keep original units and
+  reporting periods when quoting changes.
 - `not_compared` content (SmartArt, embedded objects, media, ink,
   animations) can change without a change being listed; say so when it is
   present and matters.

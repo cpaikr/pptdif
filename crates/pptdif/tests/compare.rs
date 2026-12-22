@@ -371,3 +371,268 @@ fn all_lists_unchanged_slides_whatever_the_kinds() {
     let listing = diff::listing(&c, &Filter { all: true, kinds: vec![Kind::Notes], ..Filter::default() });
     assert_eq!(listing.slides.len(), 4);
 }
+
+// Pairs found only after the title and whole-paragraph passes fail.
+#[test]
+fn paraphrases_survive_reordering_and_swapping_the_decks() {
+    let text = |line| RawSlide::new(1, &text_shape(8, "textbox", None, line));
+    let old = text("Northern observatory: field engineers recorded 542 meteor trails in August.");
+    let new = text("In August the northern observatory field engineers recorded 728 meteor trails.");
+    let mut a = five();
+    let mut b = five();
+    a.insert(1, old);
+    b.push(new);
+    let (a, b) = (deck(a), deck(b));
+    for (x, y, i, j) in [(&a, &b, 1, 6), (&b, &a, 5, 2)] {
+        let result = compare(x, y);
+        let pair = &result.slides[i];
+        assert!(pair.moved && pair.inferred);
+        assert_eq!(pair.other.as_ref().unwrap().index, j);
+        assert_eq!(result.slides.iter().filter(|p| p.inferred).count(), 1);
+    }
+    let by_index =
+        diff::compare("left", &a, "right", &b, CompareOptions { align: AlignMode::Position, ..Default::default() });
+    assert!(by_index.slides.iter().all(|p| !p.inferred));
+}
+
+#[test]
+fn a_rebuilt_table_can_pair_despite_new_titles_and_new_numbers() {
+    let make = |name, year, value| {
+        RawSlide::new(
+            1,
+            &format!(
+                "{}{}",
+                text_shape(2, "Heading", Some(("title", 0)), name),
+                pptdif_fixtures::table(
+                    10,
+                    "Measurements",
+                    &[&["Habitat", year], &["Woodland", value], &["Wetlands", value], &["Grassland", value]]
+                )
+            ),
+        )
+    };
+    let (a, b) = (
+        deck(vec![make("Bird census", "2012", "824")]),
+        deck(vec![make("Observed populations", "2014", "170"), content_slide("Oceans", &["Salinity"])]),
+    );
+    let result = compare(&a, &b);
+    assert_eq!(result.slides.len(), 2);
+    assert!(result.slides[0].inferred);
+    assert_eq!(result.slides[0].table_pairs[0].interior_cells, 0);
+    assert!(changes(&result).iter().any(|c| c.kind == Kind::Table));
+}
+
+#[test]
+fn a_shared_footer_or_equally_good_successors_cannot_identify_a_rewrite() {
+    let slide = |line| {
+        RawSlide::new(
+            1,
+            &format!(
+                "{}{}",
+                text_shape(2, "Heading", None, line),
+                text_shape(4, "Footer", Some(("ftr", 2)), "For internal distribution only")
+            ),
+        )
+    };
+    let old = deck(vec![slide("Orange trees")]);
+    let other = deck(vec![slide("Glacier lakes")]);
+    assert_eq!(compare(&old, &other).slides.len(), 2);
+    let a = deck(vec![slide("Orchard production forecasts 100")]);
+    let b = deck(vec![slide("Orchard production forecasts 200"), slide("Orchard production forecasts 300")]);
+    assert_eq!(compare(&a, &b).slides.len(), 3);
+}
+
+#[test]
+fn an_identical_numbered_marker_needs_context_to_pair_translated_dividers() {
+    let make = |title, anchors: usize| {
+        let mut slides = five();
+        slides.truncate(anchors);
+        slides.insert(0, content_slide("Water", &["Part 6"]));
+        slides.push(content_slide(title, &["Part 7"]));
+        // The primary pass pairs equal-size gaps with a shared paragraph.
+        // Inserting a page leaves the divider for rewrite matching.
+        if title != "Drought" {
+            slides.push(content_slide("Contact", &["Email"]));
+        }
+        deck(slides)
+    };
+    let (a, b) = (make("Drought", 1), make("가뭄", 1));
+    assert!(compare(&a, &b).slides[2].inferred);
+    let (a, b) = (make("Drought", 0), make("Furniture", 0));
+    assert_eq!(compare(&a, &b).slides.len(), 4);
+}
+
+#[test]
+fn one_shared_cell_does_not_identify_an_entire_table() {
+    let make = |title, amount| {
+        RawSlide::new(
+            1,
+            &format!(
+                "{}{}",
+                text_shape(2, "Heading", Some(("title", 0)), title),
+                pptdif_fixtures::table(3, "Stats", &[&["Information provided for illustrative purposes only", amount]])
+            ),
+        )
+    };
+    let a = deck(vec![make("Orchards", "120")]);
+    let b = deck(vec![make("Glaciers", "500"), content_slide("Soils", &["Clay"])]);
+    assert_eq!(compare(&a, &b).slides.len(), 3);
+}
+
+#[test]
+fn a_date_in_the_body_is_not_a_section_number() {
+    let make = |title| {
+        let mut slides = five();
+        slides.push(content_slide(title, &["FY 2014"]));
+        if title == "Camping" {
+            slides.push(content_slide("Notes", &["A"]));
+        }
+        deck(slides)
+    };
+    assert_eq!(compare(&make("History"), &make("Camping")).slides.len(), 8);
+}
+
+#[test]
+fn rebuilt_grid_reports_only_intersections_not_rolled_years() {
+    let example = |id, name, header, year, measurement| {
+        RawSlide::new(
+            1,
+            &format!(
+                "{}{}",
+                text_shape(3, "heading", Some(("title", 0)), "Observations"),
+                pptdif_fixtures::table(
+                    id,
+                    name,
+                    &[
+                        &["Site", header, year],
+                        &["Lakefront", measurement, measurement],
+                        &["Prairie", measurement, measurement],
+                        &["Orchard", measurement, measurement]
+                    ]
+                )
+            ),
+        )
+    };
+    let old = deck(vec![example(12, "Census", "2010", "2011", "71")]);
+    let new = deck(vec![example(48, "Counts", "2011년", "2012", "983")]);
+    for (x, y) in [(&old, &new), (&new, &old)] {
+        let result = diff::compare("x", x, "y", y, CompareOptions { align: AlignMode::Position, ..Default::default() });
+        let pair = &result.slides[0];
+        let table = &pair.table_pairs[0];
+        assert!(table.inferred);
+        assert_eq!((table.compared_cells, table.interior_cells), (8, 3));
+        assert!(pair.changes.iter().any(|c| c.kind == Kind::Table
+            && c.base.as_ref().is_some_and(|s| s.row == Some(2) && s.column.is_some())
+            && c.other.is_some()));
+        let listing = diff::listing(&result, &Filter { limit: 1, ..Filter::default() });
+        assert_eq!(listing.slides[0].table_pairs, pair.table_pairs);
+    }
+}
+
+#[test]
+fn two_indistinguishable_replacement_tables_are_left_unpaired() {
+    let t = |id, name, year, v| {
+        pptdif_fixtures::table(id, name, &[&["Station", year], &["Uptown", v], &["Midtown", v], &["Airport", v]])
+    };
+    let old = deck(vec![RawSlide::new(1, &t(2, "Old", "1985", "10"))]);
+    let new = deck(vec![RawSlide::new(1, &(t(7, "East", "1986", "12") + &t(8, "West", "1987", "14")))]);
+    let result =
+        diff::compare("x", &old, "y", &new, CompareOptions { align: AlignMode::Position, ..Default::default() });
+    assert!(result.slides[0].table_pairs.is_empty());
+}
+
+#[test]
+fn split_table_adds_a_hint_without_consuming_the_extra_slide() {
+    let make = |name, rows: &[&[&str]]| {
+        RawSlide::new(
+            1,
+            &format!(
+                "{}{}",
+                text_shape(2, "title", Some(("title", 0)), name),
+                pptdif_fixtures::table(3, "Observations", rows)
+            ),
+        )
+    };
+    let full = make(
+        "Weather",
+        &[
+            &["City", "Degrees"],
+            &["Dublin", "4"],
+            &["Vienna", "6"],
+            &["Nice", "12"],
+            &["Stockholm", "0"],
+            &["Bergen", "3"],
+            &["Oslo", "1"],
+        ],
+    );
+    let north = make("North", &[&["City", "Degrees"], &["Stockholm", "0"], &["Bergen", "3"], &["Oslo", "1"]]);
+    let old = deck(vec![full.clone()]);
+    let new = deck(vec![full, north]);
+    let result = compare(&old, &new);
+    assert_eq!(result.slides.len(), 2);
+    assert_eq!(result.slides[1].status, Status::OnlyOther);
+    assert_eq!(result.slides[0].related, ["p2"]);
+    assert_eq!(result.slides[1].related, ["p1"]);
+}
+
+#[test]
+fn a_summary_should_not_take_a_detail_table_by_substrings() {
+    let old = deck(vec![RawSlide::new(
+        1,
+        &pptdif_fixtures::table(
+            2,
+            "Logs",
+            &[&["Zone", "Count"], &["Birds", ""], &["Sandpipers", "120"], &["Plovers", "14"], &["Petrels", "80"]],
+        ),
+    )]);
+    let new = deck(vec![RawSlide::new(
+        1,
+        &pptdif_fixtures::table(
+            8,
+            "Survey",
+            &[
+                &["Region", "Count"],
+                &["Birds", "380"],
+                &["Eastern sandpipers", "25"],
+                &["Plovers at risk", "31"],
+                &["Wetland petrels", "18"],
+            ],
+        ),
+    )]);
+    let result =
+        diff::compare("x", &old, "y", &new, CompareOptions { align: AlignMode::Position, ..Default::default() });
+    assert!(result.slides[0].table_pairs.is_empty());
+}
+
+#[test]
+fn normalized_periods_support_a_set_of_renamed_rows() {
+    let old = deck(vec![RawSlide::new(
+        1,
+        &pptdif_fixtures::table(
+            4,
+            "Count",
+            &[
+                &["City", "2016", "2017", "2018"],
+                &["Madrid flights", "10", "20", "30"],
+                &["London flights", "12", "6", "7"],
+                &["Dublin flights", "8", "5", "9"],
+            ],
+        ),
+    )]);
+    let new = deck(vec![RawSlide::new(
+        1,
+        &pptdif_fixtures::table(
+            8,
+            "Total",
+            &[
+                &["City", "2017년", "2018년", "2019년"],
+                &["Madrid", "49", "42", "51"],
+                &["London", "52", "64", "68"],
+                &["Dublin", "75", "78", "81"],
+            ],
+        ),
+    )]);
+    let result =
+        diff::compare("x", &old, "y", &new, CompareOptions { align: AlignMode::Position, ..Default::default() });
+    assert_eq!(result.slides[0].table_pairs[0].interior_cells, 6);
+}
