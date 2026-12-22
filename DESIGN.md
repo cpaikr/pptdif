@@ -195,6 +195,8 @@ Flat. Regions are divided by a rule and the panel's tint. Only the detail card f
 ### Switches
 On or off, never checkboxes: 28 by 16px, cobalt when on. Each names its key on a keycap at the row's end. One that would have no effect is disabled: 펼치기 while 변경된 슬라이드만 is on, and both during a search of the whole deck. 변경된 슬라이드만 starts on, unless no slide changed; 서식 변경 표시 and 펼치기 start off, though 서식 변경 표시 starts on when formatting is all that changed. 서식 변경 표시 covers position and size changes too; while it is off, slide counts leave them out, and a slide with nothing else changed lists faintly and hides with 변경된 슬라이드만.
 
+변경 표시 starts on. Off, the slides show clean: no tints, cues, number tags, or cards, and J, K, and the stepper rest, dimmed. It hides marks, not differences, so the slides listed, their counts, the other switches, search, and the scroll position stay as they were; on again, stepping goes on from the same difference.
+
 ### Slide list
 Slides only, never their changes: number, title, and a count or a status word. The order and numbers are the later deck's; a removed slide sits after the slide it followed, as `이전 8`. A run of unchanged slides is one faint line. The current row is filled cobalt. During a search only slides with matches are listed, each with its count on yellow.
 

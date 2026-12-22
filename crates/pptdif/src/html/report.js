@@ -27,7 +27,13 @@
   var formats = document.getElementById('fmtck');
   var shown = [];
   // Position and size count as formatting: the switch shows or hides both.
+  // The 변경 표시 toggle is not asked here: it hides the marks, not the
+  // differences, so slides, counts, and the search's scope stay as they are.
   function visible(n) { return formats.checked || !(D[n].format || D[n].geometry); }
+  // The differences a mark answers to when pointed at: none while the marks
+  // are off.
+  var drawn = document.getElementById('drawn');
+  function pointed(el) { return el && drawn.checked ? numbers(el).filter(visible) : []; }
   function filter() {
     shown = D.map(function (d, n) { return n; }).filter(visible);
     marks.forEach(function (e) {
@@ -364,7 +370,7 @@
   // or from one now hidden, the next one after it in report order.
   function step(delta) {
     var len = shown.length;
-    if (!len) return;
+    if (!len || !drawn.checked) return;
     var i = shown.indexOf(cur);
     if (i < 0) {
       var after = shown.filter(function (n) { return n > cur; }).length;
@@ -379,7 +385,7 @@
   }
   function stepSlide(delta) {
     var starts = shown.filter(function (n, i) { return !i || section(n) !== section(shown[i - 1]); });
-    if (!starts.length) return;
+    if (!starts.length || !drawn.checked) return;
     var i = starts.filter(function (n) { return n <= cur; }).length - 1;
     if (i < 0) i = delta > 0 ? 0 : starts.length - 1;
     else i = (i + delta + starts.length) % starts.length;
@@ -389,7 +395,7 @@
   document.getElementById('prev').onclick = function () { step(-1); };
 
   // The toggles' keys, by the physical key as below.
-  var toggles = { KeyO: 'only', KeyE: 'expand', KeyF: 'fmtck', KeyB: 'panel' };
+  var toggles = { KeyO: 'only', KeyE: 'expand', KeyH: 'drawn', KeyF: 'fmtck', KeyB: 'panel' };
   // A focused toggle (once clicked) takes no text, so it keeps the keys.
   function typing(t) { return t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'checkbox'); }
   document.addEventListener('keydown', function (e) {
@@ -434,12 +440,7 @@
     // Inside the tooltip, keep it as it is so long values can be scrolled.
     if (tip.contains(e.target)) return;
     var t = e.target.closest && e.target.closest('[data-d]');
-    if (!t) {
-      light([], 'hov');
-      if (pinned) show([cur], pinned, true); else hide();
-      return;
-    }
-    var list = numbers(t).filter(visible);
+    var list = pointed(t);
     if (!list.length) {
       light([], 'hov');
       if (pinned) show([cur], pinned, true); else hide();
@@ -450,7 +451,7 @@
   });
   document.addEventListener('click', function (e) {
     var t = e.target.closest && e.target.closest('[data-d]');
-    var list = t ? numbers(t).filter(visible) : [];
+    var list = pointed(t);
     if (!list.length) return;
     // A number tag stands for its mark on the same slide.
     var pane = t.closest('.pane');
@@ -484,6 +485,24 @@
     filter();
     if (words) search();
   };
+
+  // The marks: off, the slides show as they are, and nothing steps to a
+  // difference or describes one. On again, the current one is lit as before
+  // and stepping goes on from it.
+  function draw() {
+    var on = drawn.checked;
+    document.body.classList.toggle('unmarked', !on);
+    document.getElementById('prev').disabled = document.getElementById('next').disabled = !on;
+    if (!on) {
+      if (pinned) pinned.blur();
+      unpin();
+      light([], 'hov');
+    }
+    light(on && cur >= 0 && visible(cur) ? [cur] : [], 'cur');
+    // Hidden tags have no size, so they are placed once they show.
+    if (on) layout();
+  }
+  drawn.onchange = draw;
 
   // The panel: hidden, the slides take its width.
   var panel = document.getElementById('panel');
@@ -646,6 +665,7 @@
     try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
     if (!id) return;
     if (id in byId) {
+      if (!drawn.checked) drawn.click();
       if (!visible(byId[id])) formats.click();
       return select(byId[id], true);
     }
@@ -665,6 +685,7 @@
   }
   // The toggles' state as written, or as the browser kept it on reload.
   unchanged();
+  draw();
   fromHash();
   follow();
   window.addEventListener('hashchange', fromHash);

@@ -150,7 +150,9 @@ body.finding .slide .para { mix-blend-mode: multiply; }
 .ride #prev { border-radius: 5px 0 0 5px; }
 .ride #next { border-radius: 0 5px 5px 0; }
 .ride button:hover { background: var(--rail-hover); }
-.ride button:active { background: color-mix(in srgb, var(--accent) 22%, var(--page)); }
+.ride:has(:disabled) { opacity: 0.6; }
+.ride button:disabled { background: var(--rail); color: var(--faint); cursor: default; }
+.ride button:active:enabled { background: color-mix(in srgb, var(--accent) 22%, var(--page)); }
 #pos { align-self: center; min-width: 88px; padding: 0 10px; font-size: 15px; font-weight: 600; text-align: center; }
 
 /* Wide enough for one line: long file names give way, not the controls. */
@@ -222,6 +224,7 @@ body.finding nav a:not(.hit), body.finding nav .n { display: none; }
 .keys dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; align-items: baseline; margin: 0; }
 .keys dt { white-space: nowrap; }
 .keys dd { margin: 0; }
+body.unmarked .keys :is(.step, .step + dd) { opacity: 0.6; }
 /* No keyboard to speak of, or no height to spare beside the list. */
 @media (pointer: coarse), (max-height: 559.98px) { .keys { display: none; } }
 
@@ -335,6 +338,14 @@ mark { background: color-mix(in srgb, var(--c, var(--changed)) 24%, transparent)
 .d.quiet mark { background: none; }
 .slide.d.quiet { box-shadow: none; cursor: auto; }
 ul.off li.quiet { display: none; }
+/* The marks switched off: each slide as it is, with no trace of which parts
+   changed, so the outlines a schematic slide gives its shapes go too. Search
+   matches keep theirs. */
+body.unmarked #pairs :is(.shape, .para, .cell):not(.spot) { outline: 0; }
+body.unmarked #pairs :is(.shape, .para, .cell, mark) { background: none; }
+body.unmarked #pairs .slide { box-shadow: none; }
+body.unmarked #pairs .d { cursor: auto; }
+body.unmarked #pairs .tag { display: none; }
 
 /* report.js places the tags: beside text and shapes, and one over a table's
    corner, whose cells show theirs only when hovered or current. */

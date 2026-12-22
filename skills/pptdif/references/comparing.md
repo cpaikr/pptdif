@@ -27,7 +27,8 @@ Start broad, then narrow:
    compared deck. It opens on the changed slides alone; the
    변경된 슬라이드만 switch (O) shows the unchanged ones, and formatting,
    position, and size changes start hidden, unless they are all that
-   changed, until 서식 변경 표시 (F) is on.
+   changed, until 서식 변경 표시 (F) is on. Turning 변경 표시 (H) off shows
+   the same slides without any marks.
    On Windows with PowerPoint installed it draws the changed
    slides as PowerPoint renders them, which takes about a minute; add
    `--no-images` for a quick schematic report. Without PowerPoint the report
