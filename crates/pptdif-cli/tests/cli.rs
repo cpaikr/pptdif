@@ -355,3 +355,33 @@ fn the_report_shows_what_slide_and_kind_select() {
     let html = std::fs::read_to_string(&report).unwrap();
     assert!(html.contains("Quarterly review") && !html.contains("Next steps"));
 }
+
+#[test]
+fn a_rewritten_slide_is_marked_for_review_in_all_formats() {
+    use pptdif_fixtures::{RawDeck, RawSlide, text_shape};
+    let dir = Work::new();
+    let write = |name, text| {
+        dir.file(
+            name,
+            &RawDeck::new()
+                .slide(RawSlide::new(1, &text_shape(2, "End", None, text)))
+                .slide(RawSlide::new(
+                    1,
+                    &text_shape(3, "Note", None, &format!("Travel reimbursement guidelines {name}")),
+                ))
+                .to_bytes(),
+        )
+    };
+    let a = write("a.pptx", "Annual science festival 2011");
+    let b = write("b.pptx", "Annual science festival 2012");
+    let report = dir.0.join("pairs.html");
+    let result = envelope(&pptdif(["compare", s(&a), s(&b), "--limit", "1"]));
+    assert_eq!(result["result"]["slides"][0]["inferred"], true);
+    assert_eq!(result["result"]["slides"][1]["inferred"], true);
+    let text = pptdif(["compare", s(&a), s(&b), "--format", "text", "--limit", "1"]);
+    assert_eq!(text.stdout.matches("inferred").count(), 2);
+    assert!(!text.stdout.contains("\tsame\t"));
+    let html = pptdif(["compare", s(&a), s(&b), "--format", "html", "--no-images", "-o", s(&report)]);
+    assert_eq!(html.code, 0);
+    assert!(std::fs::read_to_string(report).unwrap().contains("[추정 매칭]"));
+}

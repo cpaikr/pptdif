@@ -388,7 +388,24 @@ fn compare_text(listing: &Listing, warnings: &[Warning]) -> String {
         s.slides_moved
     );
     for pair in &listing.slides {
-        if pair.changes.is_empty() {
+        for table in &pair.table_pairs {
+            let _ = writeln!(
+                out,
+                "{}\ttable pair\t{} -> {}\t{} cells compared{}",
+                pair.id,
+                escape(&table.base.name),
+                escape(&table.other.name),
+                table.compared_cells,
+                if table.inferred { " (inferred)" } else { "" }
+            );
+        }
+        for id in &pair.related {
+            let _ = writeln!(out, "{}\trelated table candidate\t{}", pair.id, id);
+        }
+        if pair.inferred {
+            let _ = writeln!(out, "{}\tinferred slide pair", pair.id);
+        }
+        if pair.status == Status::Same {
             let at = |r: &Option<diff::SlideRef>| {
                 r.as_ref().map_or_else(|| "-".to_owned(), |r| format!("slide {}", r.index))
             };

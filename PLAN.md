@@ -22,8 +22,8 @@ Status:
   each slide's shape tree, text bodies (paragraphs, levels, runs, breaks,
   fields), notes, and comments; `inspect`, `text`, and `compare` (slides,
   shapes, text, notes) report them. Self-compare and swap symmetry hold as
-  properties over random decks. No private corpus exists yet, so the
-  alignment has not been reviewed on real version pairs.
+  properties over random decks. A further conservative
+  pass pairs rewritten slides, checked on synthetic and local version pairs.
 - M2 is done: geometry with a tolerance, formatting as written (runs and
   paragraphs of unchanged text; a shape's outline, fill, and line),
   z-order and grouping, tables, pictures by content hash, charts' cached
@@ -55,8 +55,8 @@ Status:
 - `pptdif upgrade` (2026-12-07; see "Upgrade") also first ships in
   v0.0.2, whose archive has the layout it expects. Its first real
   replacement, v0.0.2 to v0.0.3 on Windows, succeeded (2026-12-14).
-- Next action: real decks in `fixtures/private/` check slide pairing and
-  inheritance ([TODO.md](TODO.md)).
+- Next action: broaden checks of slide pairing and inheritance on diverse
+  templates ([TODO.md](TODO.md)).
 
 ## Decisions
 
@@ -140,10 +140,10 @@ input and exporting slide images.
 
 1. **Slides.** Each slide becomes an `align::Item`:
    - key: the normalized text of its title or centered-title placeholder
-     (whitespace, case, and a leading outline marker dropped, as xldif
-     normalizes row labels);
+     (whitespace removed and case folded);
    - tokens: hashes of each normalized paragraph, table cell text, picture
-     hash, and chart fingerprint;
+     hash, chart title and series names. Running header, footer, date and
+     slide number placeholders do not contribute to slide identity;
    - shape: a hash of the layout name.
 
    Decks are reordered far more often than sheets are, and reordered slides
@@ -153,6 +153,16 @@ input and exporting slide images.
    index) and reported as moved and changed. Duplicated template slides
    share a key; `align` already keeps a shared label from pairing ahead of
    content.
+
+   Before classifying moves, the rewrite pass compares distinctive
+   character fragments and table labels, giving less weight to recurring
+   text. Section names and paired neighbours can support a match. Both
+   slides must prefer each other with a margin over competitors. Repeated
+   numbered divider patterns need context from neighbouring matches
+   and matching layout. Numbered blocks also help disambiguate repeated
+   tables. Mark these extra pairs as inferred. Local table overlaps with
+   an unmatched slide can add navigation hints without changing alignment. If the pass exceeds its
+   budget, keep the primary alignment and report `alignment_fallback`.
 2. **Shapes within a slide pair.** Shapes are a set, so pairing is in
    steps, each over what is still unpaired:
    1. placeholders with the same type and index;
@@ -163,15 +173,18 @@ input and exporting slide images.
    4. for tables, their labels (each row's first cell holding a word, or
       the whole row when none does, and the first row; the less alike of
       the two at least `MIN_SIMILARITY`), content deciding among tables
-      with the same labels. A table pasted again with new figures keeps
-      nothing else. Rows named only by numbers or years, and a title
-      banner above the header, give it nothing to go by.
+      with the same labels.
+   5. for remaining tables, require a distinct best candidate on both
+      sides using row labels, headers and identifiers. Shared periods
+      or dimensions alone cannot identify a table.
 
    The rest are `onlyBase` or `onlyOther`. Group shapes pair first, then
    their children. A changed z-order is a property of the shape.
 3. **Inside a shape.** Paragraphs align as a sequence (tokens: words), so a
    new bullet is one change. Table columns then rows align as xldif aligns
-   a sheet.
+   a sheet. Inferred slides and recovered tables instead use unique
+   axis keys and common periods. Keep conflicting identifiers separate,
+   retain raw values and report the coverage of each comparison.
 4. **Determinism and symmetry.** As in xldif: fixed hashes (FNV-1a), ties by
    index, each pair aligned in a fixed order and turned round when needed,
    so swapping the files mirrors the result. Property tests hold this and

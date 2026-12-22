@@ -45,7 +45,11 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   - [chart.rs](crates/pptdif/src/chart.rs): a chart part's cached data
     (kinds, title, series names, categories, values);
   - [diff.rs](crates/pptdif/src/diff.rs): the comparison: slide pairing
-    (alignment, then order-free pairing of what is left), shape pairing,
+    (alignment, order-free pairing, then a bounded pass for rewrites in
+    [diff/rewrite.rs](crates/pptdif/src/diff/rewrite.rs)), shape pairing,
+    rebuilt table signatures in [diff/grid.rs](crates/pptdif/src/diff/grid.rs),
+    conservative row and column matching for inferred slides or tables in
+    [diff/axes.rs](crates/pptdif/src/diff/axes.rs),
     paragraph changes, ids, and the `compare` listing, over
     [diff/objects.rs](crates/pptdif/src/diff/objects.rs) (geometry,
     formatting of unchanged text, pictures, tables, charts, z-order and

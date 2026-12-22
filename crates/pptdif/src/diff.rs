@@ -5,7 +5,8 @@
 //!   label is its title, its tokens its paragraphs, and its shape its
 //!   layout. Slides left unpaired on both sides are then paired by
 //!   similarity regardless of order, so a slide that moved and was edited
-//!   is still one slide. A pair outside the longest in-order run is moved.
+//!   is still one slide. The rewrite pass can recover remaining pairs
+//!   from distinctive fragments and table labels. A pair outside the longest in-order run is moved.
 //! - **Shapes** are a set: they pair by placeholder, then by id and name,
 //!   then by name, then by content, and tables then by their row and
 //!   column labels ([`pair_shapes`]).
@@ -26,7 +27,9 @@ use crate::align::{self, Item, MIN_SIMILARITY, Options, fnv, longest_increasing}
 use crate::model::{Paragraph, Presentation, Shape, ShapeKind, Slide};
 use crate::textdiff::{Marker, Marks};
 
+mod grid;
 mod objects;
+mod rewrite;
 
 /// One vocabulary for `--kind` and the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -212,7 +215,21 @@ pub struct SlideRef {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TablePair {
+    pub base: ShapeRef,
+    pub other: ShapeRef,
+    pub inferred: bool,
+    pub compared_cells: usize,
+    pub interior_cells: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SlidePair {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub table_pairs: Vec<TablePair>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<String>,
     /// `p<n>`: base slides in order, then slides only in the other deck.
     pub id: String,
     pub status: Status,
@@ -221,6 +238,9 @@ pub struct SlidePair {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other: Option<SlideRef>,
     pub moved: bool,
+    /// Content evidence recovered a pair after primary slide alignment.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inferred: bool,
     pub changes: Vec<Change>,
 }
 
@@ -368,8 +388,15 @@ fn content_tokens(shape: &Shape) -> Vec<u64> {
     tokens
 }
 
+// Keep header and footer placeholders in the actual diff, but never let a common
+// footer be the only evidence for an in-place edit.
+fn is_running_placeholder(shape: &Shape) -> bool {
+    matches!(shape.placeholder.as_ref().map(|p| p.kind.as_str()), Some("sldNum" | "dt" | "ftr" | "hdr"))
+}
+
 fn slide_item(slide: &Slide) -> Item {
-    let mut tokens: Vec<u64> = leaves(slide).into_iter().flat_map(content_tokens).collect();
+    let mut tokens: Vec<u64> =
+        leaves(slide).into_iter().filter(|s| !is_running_placeholder(s)).flat_map(content_tokens).collect();
     tokens.sort_unstable();
     Item { key: title_of(slide).map(|t| normalize(&t)), tokens, shape: slide.layout.as_deref().map_or(0, hash) }
 }
@@ -387,7 +414,13 @@ fn items_hash(items: &[Item]) -> u64 {
 
 /// What every pairing in one comparison shares: whether any of them ran
 /// out of work and settled for less, and the budget for text marks.
+#[allow(clippy::struct_excessive_bools)] // Independent per-comparison and per-shape flags.
 struct Work {
+    strict_table: bool,
+    inferred_slide: bool,
+    compared_cells: usize,
+    interior_cells: usize,
+    table_pairs: Vec<TablePair>,
     fell_back: bool,
     tables_by_text: bool,
     marker: Marker,
@@ -406,15 +439,29 @@ const MAX_PAIRING_WORK: usize = 4_000_000;
 
 /// Paired slides `(base, other)`, in base order, and which of them moved.
 struct SlideMatch {
+    alternatives: Vec<(usize, usize)>,
+    inferred: HashSet<(usize, usize)>,
     pairs: Vec<(usize, usize)>,
     moved: HashSet<(usize, usize)>,
     fell_back: bool,
 }
 
-fn match_slides(base: &[Item], other: &[Item], mode: AlignMode, work: &mut Work) -> SlideMatch {
+fn match_slides(
+    decks: (&Presentation, &Presentation),
+    base: &[Item],
+    other: &[Item],
+    mode: AlignMode,
+    work: &mut Work,
+) -> SlideMatch {
     if mode == AlignMode::Position {
         let a = align::Alignment::positional(base.len(), other.len());
-        return SlideMatch { pairs: a.pairs, moved: HashSet::new(), fell_back: false };
+        return SlideMatch {
+            alternatives: Vec::new(),
+            inferred: HashSet::new(),
+            pairs: a.pairs,
+            moved: HashSet::new(),
+            fell_back: false,
+        };
     }
     // A fixed orientation, so that swapping the decks mirrors the pairing.
     let flip = items_hash(base) > items_hash(other);
@@ -445,6 +492,11 @@ fn match_slides(base: &[Item], other: &[Item], mode: AlignMode, work: &mut Work)
         }
     }
 
+    let (first, second) = if flip { (decks.1, decks.0) } else { decks };
+    let mut alternatives = Vec::new();
+    let mut inferred = rewrite::infer(first, second, &pairs, &mut alternatives, work);
+    pairs.extend(&inferred);
+
     // Pairs outside the longest run in order moved. Which of two crossing
     // pairs that is depends on the orientation, so it is settled before the
     // pairs are turned round.
@@ -454,13 +506,13 @@ fn match_slides(base: &[Item], other: &[Item], mode: AlignMode, work: &mut Work)
     let mut moved: HashSet<(usize, usize)> =
         pairs.iter().enumerate().filter(|(k, _)| !in_order.contains(k)).map(|(_, p)| *p).collect();
     if flip {
-        for p in &mut pairs {
+        for p in pairs.iter_mut().chain(&mut inferred).chain(&mut alternatives) {
             *p = (p.1, p.0);
         }
         moved = moved.into_iter().map(|(i, j)| (j, i)).collect();
         pairs.sort_unstable();
     }
-    SlideMatch { pairs, moved, fell_back: alignment.fell_back }
+    SlideMatch { alternatives, inferred: inferred.into_iter().collect(), pairs, moved, fell_back: alignment.fell_back }
 }
 
 /// Pairs items greedily by similarity (at least [`MIN_SIMILARITY`]), the
@@ -812,10 +864,11 @@ fn compare_slide(
 ) -> Vec<Change> {
     // A fixed orientation, as for the slides.
     if fingerprint(a) > fingerprint(b) {
-        return compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work)
-            .into_iter()
-            .map(Change::mirrored)
-            .collect();
+        let changes = compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work);
+        for pair in &mut work.table_pairs {
+            std::mem::swap(&mut pair.base, &mut pair.other);
+        }
+        return changes.into_iter().map(Change::mirrored).collect();
     }
     compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work)
 }
@@ -854,7 +907,10 @@ fn compare_slide_oriented(
     // A slide on another layout (by name, or one of two of a name)
     // inherits from something else: what it inherits is reported.
     work.inherited = a.layout != b.layout || ka != kb;
-    let pairs = pair_shapes(&la, &lb, work);
+    let mut pairs = pair_shapes(&la, &lb, work);
+    let inferred = grid::recover(&la, &lb, &pairs, work);
+    pairs.extend(&inferred);
+    pairs.sort_unstable();
     // Groups compare their own geometry: a group moved as a unit moves its
     // members without changing their coordinates inside it.
     let (ga, gb) = (groups(a), groups(b));
@@ -914,7 +970,19 @@ fn compare_slide_oriented(
         }
         let (ta, tb) = (sa.text.as_deref().unwrap_or_default(), sb.text.as_deref().unwrap_or_default());
         changes.extend(paragraph_changes(Kind::Text, (ta, ai, Some(&ra)), (tb, bi, Some(&rb)), work));
+        work.strict_table = work.inferred_slide || inferred.contains(&(i, j));
+        work.compared_cells = 0;
+        work.interior_cells = 0;
         changes.extend(objects::shape_changes(sa, (ai, &ra), sb, (bi, &rb), tolerance, work));
+        if sa.table.is_some() && sb.table.is_some() {
+            work.table_pairs.push(TablePair {
+                base: ra,
+                other: rb,
+                inferred: inferred.contains(&(i, j)),
+                compared_cells: work.compared_cells,
+                interior_cells: work.interior_cells,
+            });
+        }
     }
     // Z-order and group moves join the pair's shape change, one per shape.
     for ((i, j), props) in objects::arrangement_properties(&group_paths(a), &group_paths(b), &pairs) {
@@ -1011,9 +1079,19 @@ pub fn compare(
 ) -> Comparison {
     let ia: Vec<Item> = base.slides.iter().map(slide_item).collect();
     let ib: Vec<Item> = other.slides.iter().map(slide_item).collect();
-    let mut work = Work { fell_back: false, tables_by_text: false, marker: Marker::new(), inherited: false };
+    let mut work = Work {
+        strict_table: false,
+        inferred_slide: false,
+        compared_cells: 0,
+        interior_cells: 0,
+        table_pairs: Vec::new(),
+        fell_back: false,
+        tables_by_text: false,
+        marker: Marker::new(),
+        inherited: false,
+    };
     let (layout_a, layout_b) = (objects::layout_keys(base), objects::layout_keys(other));
-    let matched = match_slides(&ia, &ib, options.align, &mut work);
+    let matched = match_slides((base, other), &ia, &ib, options.align, &mut work);
     let by_base: HashMap<usize, usize> = matched.pairs.iter().copied().collect();
     let paired_other: HashSet<usize> = matched.pairs.iter().map(|p| p.1).collect();
 
@@ -1025,6 +1103,7 @@ pub fn compare(
                 let b = &other.slides[j];
                 let moved = matched.moved.contains(&(i, j));
                 let keys = (layout_a.get(i).and_then(Option::as_ref), layout_b.get(j).and_then(Option::as_ref));
+                work.inferred_slide = matched.inferred.contains(&(i, j));
                 let changes = compare_slide(a, i + 1, b, j + 1, options.tolerance, keys, &mut work);
                 let status = if moved {
                     Status::Moved
@@ -1053,6 +1132,9 @@ pub fn compare(
             status,
             base: Some(slide_ref(a, i + 1)),
             other: other_ref,
+            table_pairs: std::mem::take(&mut work.table_pairs),
+            related: Vec::new(),
+            inferred: by_base.get(&i).is_some_and(|&j| matched.inferred.contains(&(i, j))),
             moved,
             changes,
         });
@@ -1066,10 +1148,23 @@ pub fn compare(
             base: None,
             other: Some(slide_ref(b, j + 1)),
             moved: false,
+            inferred: false,
+            table_pairs: Vec::new(),
+            related: Vec::new(),
             changes: vec![Change::new(Kind::Slide, Status::OnlyOther, None, Some(side))],
         });
     }
+    let other_positions: HashMap<_, _> =
+        slides.iter().enumerate().filter_map(|(i, p)| Some((p.other.as_ref()?.index - 1, i))).collect();
+    for (i, j) in matched.alternatives {
+        let k = other_positions[&j];
+        for (from, to) in [(i, k), (k, i)] {
+            let id = slides[to].id.clone();
+            slides[from].related.push(id);
+        }
+    }
     for pair in &mut slides {
+        pair.related.sort_unstable();
         assign_ids(pair);
     }
     let mut objects = objects::section_changes(base, other, &matched.pairs);
@@ -1184,6 +1279,9 @@ pub fn listing(comparison: &Comparison, filter: &Filter) -> Listing {
             base: pair.base.clone(),
             other: pair.other.clone(),
             moved: pair.moved,
+            inferred: pair.inferred,
+            table_pairs: pair.table_pairs.clone(),
+            related: pair.related.clone(),
             changes: kept,
         });
     }
