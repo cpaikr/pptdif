@@ -180,7 +180,11 @@ Two weights only, 400 and 600. Hierarchy comes from weight and ink before size.
 
 A sticky white header holds the panel button, the two file names, the slide totals, search, and the stepper. Under it a sticky 264px panel holds, from the top, the switches, the slide list (the only part that scrolls), and the key list. Slide pairs fill the rest in two equal columns, 20px apart, with 40px between pairs, and 40vh at the end so the last difference can be centred.
 
-From 1280px the header stays on one line and long file names give way; below 1600px the totals make room while a search is on. At 900px and below the panel becomes a strip of switches and the two slides stack. Hiding the panel gives its width to the slides.
+From 1280px the header stays on one line and long file names give way; below 1600px the totals make room while a search is on. Hiding the panel gives its width to the slides.
+
+At 900px and below, and on a phone held sideways, the page is docked: the stepper is a 52px bar along the bottom, with buttons to the previous and next changed slide at its ends, and the detail card opens on top of it, at most 45vh tall, so neither covers the other or the header. The panel becomes a strip of switches, file names show whole, and scrolling tucks away all of the header but the search. The two slides stack upright; sideways they stay side by side and the header scrolls away, as there is no height to spare. A step scrolls both sides of the difference into the room left, or the later one where both do not fit.
+
+On touch screens keycaps are gone, buttons are at least 38px, and a number tag answers up to 9px around it, its neighbours first.
 
 ## Elevation & Depth
 
@@ -201,7 +205,7 @@ On or off, never checkboxes: 28 by 16px, cobalt when on. Each names its key on a
 Slides only, never their changes: number, title, and a count or a status word. The order and numbers are the later deck's; a removed slide sits after the slide it followed, as `이전 8`. A run of unchanged slides is one faint line. The current row is filled cobalt. During a search only slides with matches are listed, each with its count on yellow.
 
 ### Number tags
-White on the difference's tone, beside the text or shape, in a layer over the slide so it is never clipped or tinted. A table has one tag at its corner for all its cells; a cell shows its own only while hovered or current.
+White on the difference's tone, beside the text or shape, in a layer over the slide so it is never clipped or tinted. A table has one tag at its corner for all its cells; a cell shows its own only while hovered or current. A tag never leaves its slide: where a small slide is full of them, one that would stack past the foot, or far from its mark, takes the nearest free place.
 
 ### Difference marks
 A light tint (16%, or 8% under marked words) that multiplies with the slide, plus the status cue. The current difference is ringed in its tone with white between. With more than 24 changed cells in a table the cell outlines drop to a lighter 1px.
@@ -209,7 +213,7 @@ A light tint (16%, or 8% under marked words) that multiplies with the slide, plu
 ### Detail card
 Opens beside the difference on the later slide, or on the earlier one when the reader points there. Number tag, kind, status word, and place, then old and new values; two plain numbers add 차이 and 증감률.
 
-Pointing at a mark previews its card. A click, J, or K pins it, and only a pinned card has buttons, which is how the two are told apart. While one is pinned, other marks light up when pointed at but leave the card alone, so the way to it is safe, and its text can be dragged over and copied; a drag never closes it, and selects nothing outside it. Another click or step moves the pin. Esc, the X, an empty spot among the slides, or turning 변경 표시 off closes the card, and so does scrolling it off the screen, so that pointing previews again.
+Pointing at a mark previews its card. A click, J, or K pins it, and only a pinned card has buttons, which is how the two are told apart. While one is pinned, other marks light up when pointed at but leave the card alone, so the way to it is safe, and its text can be dragged over and copied; a drag never closes it, and selects nothing outside it. Another click or step moves the pin. Esc, the X, an empty spot among the slides, or turning 변경 표시 off closes the card, and so does scrolling it off the screen, so that pointing previews again. Docked, scrolling leaves it open. A finger never previews: a tap pins.
 
 Copying is always asked for; a click on a mark never touches the clipboard. An icon beside 이전 and 이후 copies that whole text, unwoven and uncut (one icon, 내용, where both are the same). 전체 복사, or C, copies every difference the mark stands for, those past the card's four included, as plain lines that name the slide:
 
@@ -224,7 +228,7 @@ Copying is always asked for; a click on a mark never touches the clipboard. An i
 The icon turns to a check and the card's last line says what was copied, for 1.6 seconds. Where the browser blocks it, that line says to select the text and press Ctrl+C.
 
 ### Search
-In the header, so it stays when the panel is hidden. It shows the position, how many matches each deck has, the Enter key once there is something to step to, and a switch that limits it to changed text.
+In the header, so it stays when the panel is hidden. It shows the position, how many matches each deck has, the Enter key once there is something to step to, and a switch that limits it to changed text. Docked, two arrow buttons step through the matches in place of the Enter key.
 
 ### Missing slide
 A grey hatch with the words on a white plate, so it never reads as a blank slide.

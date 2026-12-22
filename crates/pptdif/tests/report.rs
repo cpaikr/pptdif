@@ -116,6 +116,10 @@ fn the_report_is_one_self_contained_document() {
     }
     // The keys that step through the changes are named beside the slides.
     assert!(html.contains("<kbd>Shift</kbd> + <kbd>J</kbd></dt><dd>다음 변경 슬라이드</dd>"));
+    // What only keys do beside a keyboard has buttons for a phone.
+    for id in ["prevslide", "nextslide", "prevhit", "nexthit"] {
+        assert!(html.contains(&format!(r#"<button type="button" id="{id}" aria-label=""#)), "{id}");
+    }
     // Each toggle names its key; formatting, position and size start
     // hidden, and their differences say so for the toggle to show them.
     for (id, key) in [("only", 'O'), ("expand", 'E'), ("drawn", 'H'), ("fmtck", 'F')] {
