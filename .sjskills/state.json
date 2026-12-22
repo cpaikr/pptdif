@@ -25,8 +25,8 @@
       "target": ".agents",
       "sourceIdentity": "github:upstash/context7",
       "treeHashAlgorithm": "tree-sha256-v3",
-      "treeHash": "c78451859f750d5c8e2d6b5a78ad63f25bf1229029cde6b4f5f20519cecbc933",
-      "recordedAt": "2026-12-22T08:19:46.423359Z"
+      "treeHash": "2fa78533306640b86d8888fec48e096ca3488d58324646f6b73582fd0b76350e",
+      "recordedAt": "2026-12-22T10:02:34.6098697Z"
     },
     {
       "scope": "project",
@@ -106,8 +106,8 @@
       "target": ".claude",
       "sourceIdentity": "github:upstash/context7",
       "treeHashAlgorithm": "tree-sha256-v3",
-      "treeHash": "c78451859f750d5c8e2d6b5a78ad63f25bf1229029cde6b4f5f20519cecbc933",
-      "recordedAt": "2026-12-22T08:19:46.423359Z"
+      "treeHash": "2fa78533306640b86d8888fec48e096ca3488d58324646f6b73582fd0b76350e",
+      "recordedAt": "2026-12-22T10:02:34.6098697Z"
     },
     {
       "scope": "project",
