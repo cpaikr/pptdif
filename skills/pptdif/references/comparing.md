@@ -105,6 +105,10 @@ added, removed, or holding other slides), `layout` and `master`
   of unambiguous rows and columns. `comparedCells` counts cell positions,
   including unchanged cells and headings. `interiorCells` excludes either
   side's first row and column. A zero can mean only labels were aligned.
+  Versions after 0.0.13 set `replaced: true` when no data cells
+  correspond and each side has rows or columns the other lacks. Describe
+  such a table as replaced, reading both versions, rather than listing its
+  rows as edits; the HTML report shows it as one difference.
   Inspect unmatched rows and columns with `text`. Keep original units and
   reporting periods when quoting changes.
 - `not_compared` content (SmartArt, embedded objects, media, ink,

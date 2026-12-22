@@ -24,7 +24,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::align::{self, Item, MIN_SIMILARITY, Options, fnv, longest_increasing};
-use crate::model::{Paragraph, Presentation, Shape, ShapeKind, Slide};
+use crate::model::{Paragraph, Presentation, Shape, ShapeKind, Slide, Table};
 use crate::textdiff::{Marker, Marks};
 
 mod grid;
@@ -221,6 +221,9 @@ pub struct TablePair {
     pub inferred: bool,
     pub compared_cells: usize,
     pub interior_cells: usize,
+    /// None of the data cells correspond, and each side has rows or columns
+    /// the other lacks: the table was replaced rather than edited.
+    pub replaced: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -973,16 +976,25 @@ fn compare_slide_oriented(
         work.strict_table = work.inferred_slide || inferred.contains(&(i, j));
         work.compared_cells = 0;
         work.interior_cells = 0;
-        changes.extend(objects::shape_changes(sa, (ai, &ra), sb, (bi, &rb), tolerance, work));
-        if sa.table.is_some() && sb.table.is_some() {
+        let found = objects::shape_changes(sa, (ai, &ra), sb, (bi, &rb), tolerance, work);
+        if let (Some(ta), Some(tb)) = (&sa.table, &sb.table) {
+            // A single row or column has no data cells to correspond.
+            let has_data = |t: &Table| t.rows.len() > 1 && t.rows.iter().any(|r| r.len() > 1);
+            let unmatched = |status| found.iter().any(|c| c.kind == Kind::Table && c.status == status);
             work.table_pairs.push(TablePair {
                 base: ra,
                 other: rb,
                 inferred: inferred.contains(&(i, j)),
                 compared_cells: work.compared_cells,
                 interior_cells: work.interior_cells,
+                replaced: work.interior_cells == 0
+                    && has_data(ta)
+                    && has_data(tb)
+                    && unmatched(Status::OnlyBase)
+                    && unmatched(Status::OnlyOther),
             });
         }
+        changes.extend(found);
     }
     // Z-order and group moves join the pair's shape change, one per shape.
     for ((i, j), props) in objects::arrangement_properties(&group_paths(a), &group_paths(b), &pairs) {

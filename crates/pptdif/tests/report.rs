@@ -1,6 +1,6 @@
 //! The HTML report: self-contained, drawn from the comparison, escaped.
 
-use pptdif::diff::{self, CompareOptions};
+use pptdif::diff::{self, CompareOptions, Kind};
 use pptdif::html::{Images, Report, render};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{RawDeck, RawSlide, content_slide, paragraphs_shape, placed_box, text_shape};
@@ -200,6 +200,77 @@ fn table_cells_are_drawn_and_marked_on_the_slide() {
     assert!(html.contains(r#""text":"81""#) && html.contains(r#""text":"941""#));
     // Both values are numbers, so the tooltip also gets their difference.
     assert!(html.contains(r#""dif":{"text":"+860","pct":"+1,061.7%"}"#), "{html}");
+}
+
+/// A table whose data cells have no counterpart is one difference on each
+/// side, while the comparison still lists its rows and columns.
+#[test]
+fn a_replaced_table_is_one_difference() {
+    let slide = |name: &str, rows: &[&[&str]]| {
+        RawSlide::new(
+            1,
+            &[text_shape(2, "Title 1", Some(("title", 0)), "Lease terms"), pptdif_fixtures::table(4, name, rows)]
+                .concat(),
+        )
+    };
+    let a = deck(vec![slide(
+        "Old terms",
+        &[
+            &["Item", "Before", "After"],
+            &["Notice", "30 days", "60 days"],
+            &["Renewal", "None", "Once"],
+            &["Deposit", "5", "7"],
+        ],
+    )]);
+    let b = deck(vec![slide(
+        "New terms",
+        &[
+            &["Item", "Details"],
+            &["Tenant", "A bakery"],
+            &["Notice", "Two months"],
+            &["Renewal", "One time"],
+            &["Deposit", "Seven"],
+        ],
+    )]);
+    for (x, y, rows) in
+        [(&a, &b, ("열 2개 삭제", "행 1개, 열 1개 추가")), (&b, &a, ("행 1개, 열 1개 삭제", "열 2개 추가"))]
+    {
+        let c = diff::compare("a.pptx", x, "b.pptx", y, CompareOptions::default());
+        let pair = &c.slides[0];
+        assert!(pair.table_pairs[0].replaced, "{pair:?}");
+        assert_eq!(pair.changes.iter().filter(|c| c.kind == Kind::Table).count(), 4);
+        let html = render(&c, x, y, &Report::default());
+        assert!(!html.contains(r#"class="cell d""#), "{html}");
+        assert_eq!(html.matches(r#""label":"전체 교체""#).count(), 1);
+        assert_eq!(html.matches("k-table d").count(), 2, "{html}");
+        assert!(html.contains(rows.0) && html.contains(rows.1), "{html}");
+        // The new name joins the replacement; the title did not change.
+        assert!(html.contains(r#"["name","#) && html.contains(r#"<span class="c">1</span>"#), "{html}");
+
+        // Without the table changes there is nothing to fold.
+        let only = |kind| {
+            let mut c = c.clone();
+            c.slides[0].changes.retain(|c| c.kind == kind);
+            render(&c, x, y, &Report::default())
+        };
+        assert!(!only(Kind::Shape).contains("전체 교체") && only(Kind::Table).contains("전체 교체"));
+    }
+}
+
+/// One corresponding data cell, or rows missing on one side only, is an edit.
+#[test]
+fn an_edited_table_is_not_replaced() {
+    let slide = |rows: &[&[&str]]| RawSlide::new(1, &pptdif_fixtures::table(4, "Table 1", rows));
+    let old = deck(vec![slide(&[&["Item", "2024", "2025"], &["Rent", "10", "11"], &["Power", "3", "4"]])]);
+    for new in [
+        slide(&[&["Item", "2024", "2025"], &["Rent", "10", "12"], &["Water", "8", "9"]]),
+        slide(&[&["Item", "2024", "2025"]]),
+    ] {
+        let new = deck(vec![new]);
+        let c = diff::compare("a.pptx", &old, "b.pptx", &new, CompareOptions::default());
+        assert!(c.slides.iter().flat_map(|p| &p.table_pairs).all(|t| !t.replaced));
+        assert!(!render(&c, &old, &new, &Report::default()).contains("전체 교체"));
+    }
 }
 
 #[test]

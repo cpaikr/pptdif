@@ -88,7 +88,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   written with `-o` never replaces a compared deck, even with `--force`.
 - **One pairing.** The HTML report draws the slide pairs and changes the
   comparison made; it never pairs anything again, so it cannot disagree
-  with the JSON. It fetches nothing: styles, script, and slide images are
+  with the JSON. A table the comparison marks `replaced` is drawn as one
+  difference standing for its row, column, and cell changes. It fetches nothing: styles, script, and slide images are
   inline.
 - **Bounds.** File size, member count, each member's decompressed size
   (measured while reading), total decompressed size, XML depth, and the
