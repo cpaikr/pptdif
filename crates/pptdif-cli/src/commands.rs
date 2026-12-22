@@ -391,12 +391,13 @@ fn compare_text(listing: &Listing, warnings: &[Warning]) -> String {
         for table in &pair.table_pairs {
             let _ = writeln!(
                 out,
-                "{}\ttable pair\t{} -> {}\t{} cells compared{}",
+                "{}\ttable pair\t{} -> {}\t{} cells compared{}{}",
                 pair.id,
                 escape(&table.base.name),
                 escape(&table.other.name),
                 table.compared_cells,
-                if table.inferred { " (inferred)" } else { "" }
+                if table.inferred { " (inferred)" } else { "" },
+                if table.replaced { " (replaced)" } else { "" }
             );
         }
         for id in &pair.related {

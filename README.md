@@ -44,6 +44,10 @@ the CLI. See [PLAN.md](PLAN.md).
   includes headers, blanks and unchanged cells. `interiorCells` excludes
   the first row and first column on either side. Neither count measures
   changed numbers. HTML shows coverage separately from changes.
+  `replaced: true` (`(replaced)` in text) marks a table none of whose data
+  cells correspond while each side has rows or columns the other lacks. HTML
+  shows it as one difference (전체 교체); JSON and text still list its rows
+  and columns.
   Shapes pair by
   placeholder, id, name, and content (a replaced table by its labels);
   paragraphs align, so a new bullet is one change. Each change has a stable id and both sides' slide, shape,

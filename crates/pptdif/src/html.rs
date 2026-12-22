@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 
-use crate::diff::{Change, Comparison, Kind, ObjectChange, Side, SlidePair, Status};
+use crate::diff::{Change, Comparison, Kind, ObjectChange, ShapeRef, Side, SlidePair, Status, TablePair};
 use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table};
 use redline::Part;
 
@@ -243,6 +243,8 @@ struct Difference<'a> {
 
 enum Source<'a> {
     Slide(&'a Change),
+    /// A replaced table as one difference, standing for these changes.
+    Replaced(&'a TablePair, Vec<&'a Change>),
     Deck(&'a ObjectChange),
 }
 
@@ -289,6 +291,25 @@ fn reading_order(comparison: &Comparison) -> Vec<&SlidePair> {
     pairs
 }
 
+/// The replaced table a change belongs to, when the report folds it: its
+/// rows, columns, and cells, and what changed on the shape itself. Position
+/// and formatting stay apart, for the formatting toggle to show or hide.
+fn replaced_table<'a>(pair: &'a SlidePair, change: &Change) -> Option<&'a TablePair> {
+    let on = |c: &Change, t: &TablePair| {
+        let sits = |side: &Option<Side>, shape: &ShapeRef| {
+            side.as_ref().is_none_or(|s| s.shape.as_ref().is_some_and(|s| s.position == shape.position))
+        };
+        sits(&c.base, &t.base) && sits(&c.other, &t.other)
+    };
+    if change.kind != Kind::Table && !(change.kind == Kind::Shape && change.status == Status::Changed) {
+        return None;
+    }
+    pair.table_pairs.iter().filter(|t| t.replaced).find(|t| {
+        // `--kind` can leave the rows and columns out; then nothing is folded.
+        on(change, t) && pair.changes.iter().any(|c| c.kind == Kind::Table && on(c, t))
+    })
+}
+
 /// Every difference in report order, and where each pair's differences sit
 /// on each side, by pair in that order.
 fn differences<'a>(
@@ -299,8 +320,23 @@ fn differences<'a>(
     let mut sides = Vec::new();
     for &pair in pairs {
         let (mut a, mut b) = (OnSide::default(), OnSide::default());
+        // Where each replaced table's one difference is, by its base shape.
+        let mut replaced: HashMap<usize, usize> = HashMap::new();
         for c in &pair.changes {
             let n = all.len();
+            if let Some(table) = replaced_table(pair, c) {
+                let at = *replaced.entry(table.base.position).or_insert(n);
+                if at == n {
+                    for (side, shape) in [(&mut a, &table.base), (&mut b, &table.other)] {
+                        side.shapes.entry(Mark::Leaf(shape.position)).or_default().whole.push(n);
+                    }
+                    all.push(Difference { source: Source::Replaced(table, Vec::new()), pair: Some(pair) });
+                }
+                if let Source::Replaced(_, folded) = &mut all[at].source {
+                    folded.push(c);
+                }
+                continue;
+            }
             let marks = c.marks.as_ref();
             if let Some(side) = &c.base {
                 a.add(n, c, side, marks.map(|m| m.base.as_slice()));
@@ -606,13 +642,31 @@ fn number_dif(c: &Change) -> Value {
     found.map_or(Value::Null, |d| json!(d))
 }
 
+/// How many of a replaced table's rows and columns only one side has.
+fn unmatched(folded: &[&Change], status: Status) -> String {
+    let count = |row: bool| {
+        let on = |s: &Side| if row { s.row.is_some() } else { s.column.is_some() };
+        folded
+            .iter()
+            .filter(|c| c.kind == Kind::Table && c.status == status)
+            .filter(|c| c.base.as_ref().or(c.other.as_ref()).is_some_and(on))
+            .count()
+    };
+    let parts: Vec<String> = [(count(true), "행"), (count(false), "열")]
+        .into_iter()
+        .filter(|&(n, _)| n > 0)
+        .map(|(n, what)| format!("{what} {n}개"))
+        .collect();
+    format!("{} {}", parts.join(", "), status_label(status))
+}
+
 /// The page's data for one difference: what the tooltip and the off-slide
 /// list show.
 fn difference_data(d: &Difference<'_>) -> Value {
     let props = |p: &[crate::diff::Property]| -> Vec<Value> {
         p.iter().map(|p| json!([p.name, shown(&p.base), shown(&p.other)])).collect()
     };
-    match d.source {
+    match &d.source {
         Source::Slide(c) => {
             let side =
                 |s: &Option<Side>| s.as_ref().map(|s| json!({"slide": s.slide, "at": location(s), "text": s.text}));
@@ -631,6 +685,22 @@ fn difference_data(d: &Difference<'_>) -> Value {
                 "props": props(&c.properties),
                 "merged": merged(c),
                 "dif": number_dif(c),
+            })
+        }
+        Source::Replaced(table, folded) => {
+            let side = |s: &ShapeRef, status| json!({"at": s.name, "text": unmatched(folded, status)});
+            // What changed on the table itself; its cells are on the slides.
+            let own = |c: &&&Change| c.base.as_ref().is_some_and(|s| s.row.is_none() && s.column.is_none());
+            let own: Vec<Value> = folded.iter().filter(own).flat_map(|c| props(&c.properties)).collect();
+            json!({
+                "id": format!("{}:table:{}:{}", d.pair.map_or("", |p| p.id.as_str()), table.base.position, table.other.position),
+                "pair": d.pair.map(|p| p.id.as_str()),
+                "kind": kind_label(Kind::Table),
+                "status": status_class(Status::Changed),
+                "label": "전체 교체",
+                "base": side(&table.base, Status::OnlyBase),
+                "other": side(&table.other, Status::OnlyOther),
+                "props": own,
             })
         }
         Source::Deck(o) => {
@@ -657,7 +727,7 @@ fn off_slide(out: &mut String, numbers: &[usize], all: &[Difference<'_>], status
     }
     out.push_str(r#"<ul class="off">"#);
     for &n in numbers {
-        let Source::Slide(c) = all[n].source else { continue };
+        let Source::Slide(c) = &all[n].source else { continue };
         let side = if base { c.base.as_ref() } else { c.other.as_ref() };
         let text = side.and_then(|s| s.text.as_deref()).unwrap_or_default();
         let _ = write!(
@@ -708,8 +778,9 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     let (all, sides) = differences(comparison, &pairs);
     let statuses: Vec<Status> = all
         .iter()
-        .map(|d| match d.source {
+        .map(|d| match &d.source {
             Source::Slide(c) => c.status,
+            Source::Replaced(..) => Status::Changed,
             Source::Deck(o) => o.status,
         })
         .collect();
@@ -724,7 +795,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     out.push_str("<main>");
     out.push_str(r#"<div class="side" id="side">"#);
     toggles(&mut out, pairs.iter().any(|p| p.status != Status::Same));
-    slide_list(&mut out, comparison, &pairs);
+    slide_list(&mut out, comparison, &pairs, &all);
     key_list(&mut out);
     out.push_str("</div>");
     out.push_str(r#"<div id="pairs">"#);
@@ -925,12 +996,11 @@ fn toggles(out: &mut String, any_changed: bool) {
 /// What the slide list says of a pair: how many differences it has, after
 /// the status word where the slide itself came, went, or moved. A lone
 /// difference there is the one the word already names.
-fn slide_count(pair: &SlidePair) -> String {
+fn slide_count(pair: &SlidePair, n: usize) -> String {
     let (word, named) = match pair.status {
         Status::Same | Status::Changed => (String::new(), 0),
         s => (format!(r#"<span class="tone {}">{}</span>"#, status_class(s), status_label(s)), 1),
     };
-    let n = pair.changes.len();
     // report.js lowers the count while formatting is hidden.
     let count = if n > named { format!(r#"<span class="c">{n}</span>"#) } else { String::new() };
     if word.is_empty() && count.is_empty() { word } else { format!(r#"<span class="n">{word}{count}</span>"#) }
@@ -939,7 +1009,11 @@ fn slide_count(pair: &SlidePair) -> String {
 /// The slide list: a run of two or more unchanged slides shows as one line,
 /// so the list leads with what changed. Only the toggles switch between that
 /// line and the slides it stands for.
-fn slide_list(out: &mut String, comparison: &Comparison, pairs: &[&SlidePair]) {
+fn slide_list(out: &mut String, comparison: &Comparison, pairs: &[&SlidePair], all: &[Difference<'_>]) {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for pair in all.iter().filter_map(|d| d.pair) {
+        *counts.entry(pair.id.as_str()).or_default() += 1;
+    }
     out.push_str(r#"<nav aria-label="슬라이드">"#);
     for run in pairs.chunk_by(|a, b| a.status == Status::Same && b.status == Status::Same) {
         let folded = run.len() > 1 && run[0].status == Status::Same;
@@ -960,7 +1034,7 @@ fn slide_list(out: &mut String, comparison: &Comparison, pairs: &[&SlidePair]) {
                 status_class(pair.status),
                 slide_label(pair),
                 esc(&pair_title(pair)),
-                slide_count(pair)
+                slide_count(pair, counts.get(pair.id.as_str()).copied().unwrap_or(0))
             );
         }
         if folded {
