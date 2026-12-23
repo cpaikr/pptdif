@@ -1,7 +1,7 @@
 //! The HTML report: self-contained, drawn from the comparison, escaped.
 
 use pptdif::diff::{self, CompareOptions, Kind};
-use pptdif::html::{Images, Report, render};
+use pptdif::html::{Images, Report, SlideImage, TableLayout, render};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{RawDeck, RawSlide, content_slide, paragraphs_shape, placed_box, text_shape};
 
@@ -274,6 +274,41 @@ fn table_cells_are_drawn_and_marked_on_the_slide() {
     assert!(html.contains(r#""dif":{"text":"+860","pct":"+1,061.7%"}"#), "{html}");
 }
 
+#[test]
+fn reflowed_table_uses_the_image_bounds_and_tracks_only_on_the_measured_side() {
+    let slide = |rows: &[&[&str]]| RawSlide::new(1, &pptdif_fixtures::table(4, "Stock", rows));
+    let a = deck(vec![slide(&[&["Item", "Qty"], &["Total", "5"]])]);
+    let b = deck(vec![slide(&[&["Item", "Qty"], &["Beans", "2"], &["Total", "7"]])]);
+    let layout = TableLayout {
+        x: 1_219_200,
+        y: 685_800,
+        cx: 6_096_000,
+        cy: 2_743_200,
+        widths: vec![4_000_000, 2_096_000],
+        heights: vec![700_000, 1_343_200, 700_000],
+    };
+    let image = SlideImage { uri: "data:image/png;base64,AAAA".to_owned(), tables: [(4, layout)].into() };
+    let mut images = Images::default();
+    // The same shape id on the earlier slide has fewer rows. Reject
+    // mismatched measurements as a unit, including the outer rectangle.
+    images.base.insert(1, image.clone());
+    images.other.insert(1, image);
+    for (left, right) in [(&a, &b), (&b, &a)] {
+        let c = diff::compare("a", left, "b", right, CompareOptions::default());
+        let html = render(&c, left, right, &Report { warnings: &[], images: Some(&images) });
+        assert_eq!(html.matches("left:10.000%;top:10.000%;width:50.000%;height:40.000%").count(), 1);
+        assert_eq!(
+            html.matches("grid-template-columns:4000000fr 2096000fr;grid-template-rows:700000fr 1343200fr 700000fr")
+                .count(),
+            1
+        );
+        assert!(html.contains("grid-template-rows:370840fr 370840fr\""));
+        assert!(html.contains(r#"class="cell d" style="grid-area:3/2/"#));
+        let plain = render(&c, left, right, &Report::default());
+        assert!(plain.contains("grid-template-rows:370840fr 370840fr 370840fr"));
+    }
+}
+
 /// A table whose data cells have no counterpart is one difference on each
 /// side, while the comparison still lists its rows and columns.
 #[test]
@@ -370,7 +405,7 @@ fn slide_images_are_drawn_under_the_outlines() {
     let (a, b) = pair();
     let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
     let mut images = Images::default();
-    images.base.insert(2, "data:image/png;base64,AAAA".to_owned());
+    images.base.insert(2, SlideImage { uri: "data:image/png;base64,AAAA".to_owned(), ..SlideImage::default() });
     let html = render(&c, &a, &b, &Report { warnings: &[], images: Some(&images) });
     assert!(html.contains("background-image:url('data:image/png;base64,AAAA')"));
     assert!(html.contains("slide imaged"));

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pptdif::diff::{Comparison, Status};
-use pptdif::html::Images;
+use pptdif::html::{Images, SlideImage};
 use pptdif::model::Presentation;
 
 /// Slide images are this many pixels wide.
@@ -38,7 +38,31 @@ try {
     $deck = $app.Presentations.Open($path, -1, 0, 0)
     try {
       foreach ($n in $slides.Split(',')) {
-        if ($n) { $deck.Slides.Item([int]$n).Export((Join-Path $out ($n + '.png')), 'PNG', $width, $height) }
+        if (-not $n) { continue }
+        $slide = $deck.Slides.Item([int]$n)
+        $slide.Export((Join-Path $out ($n + '.png')), 'PNG', $width, $height)
+        # Query the layout after export. A failed measurement must not
+        # discard the image or any other table's measurements.
+        $layouts = @{}
+        foreach ($shape in $slide.Shapes) {
+          try {
+            if ($shape.HasTable -ne -1) { continue }
+            $rows = $shape.Table.Rows
+            $cols = $shape.Table.Columns
+            $layouts[[string]$shape.Id] = @{
+              x = [long]($shape.Left * 12700)
+              y = [long]($shape.Top * 12700)
+              cx = [long]($shape.Width * 12700)
+              cy = [long]($shape.Height * 12700)
+              heights = @(for ($i=1; $i -le $rows.Count; $i++) { [long]($rows.Item($i).Height * 12700) })
+              widths = @(for ($i=1; $i -le $cols.Count; $i++) { [long]($cols.Item($i).Width * 12700) })
+            }
+          } catch { continue }
+        }
+        if ($layouts.Count) {
+          $json = ConvertTo-Json -InputObject $layouts -Depth 4 -Compress
+          [IO.File]::WriteAllText((Join-Path $out ($n + '.json')), $json)
+        }
       }
     } finally { $deck.Close() }
   }
@@ -95,7 +119,7 @@ fn job(deck: &Path, presentation: &Presentation, slides: Vec<usize>) -> Result<J
 }
 
 /// Runs PowerPoint once over both jobs; the images as `data:` URIs.
-fn export(jobs: [&Job; 2]) -> Result<[HashMap<usize, String>; 2], String> {
+fn export(jobs: [&Job; 2]) -> Result<[HashMap<usize, SlideImage>; 2], String> {
     if !cfg!(windows) {
         return Err("slide images need PowerPoint, which runs on Windows only".to_owned());
     }
@@ -116,12 +140,17 @@ fn export(jobs: [&Job; 2]) -> Result<[HashMap<usize, String>; 2], String> {
         let first = why.lines().find(|l| !l.trim().is_empty()).unwrap_or("no reason given");
         return Err(format!("PowerPoint did not export the slides ({})", first.trim()));
     }
-    let read = |job: &Job| -> Result<HashMap<usize, String>, String> {
+    let read = |job: &Job| -> Result<HashMap<usize, SlideImage>, String> {
         let mut out = HashMap::new();
         for &n in &job.slides {
             let bytes = std::fs::read(job.out.0.join(format!("{n}.png")))
                 .map_err(|e| format!("slide {n} was not exported: {e}"))?;
-            out.insert(n, format!("data:image/png;base64,{}", pptdif::html::base64(&bytes)));
+            let uri = format!("data:image/png;base64,{}", pptdif::html::base64(&bytes));
+            let tables = std::fs::read(job.out.0.join(format!("{n}.json")))
+                .ok()
+                .and_then(|json| serde_json::from_slice(&json).ok())
+                .unwrap_or_default();
+            out.insert(n, SlideImage { uri, tables });
         }
         Ok(out)
     };

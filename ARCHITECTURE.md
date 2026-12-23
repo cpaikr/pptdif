@@ -68,7 +68,10 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   ([powerpoint.rs](crates/pptdif-cli/src/powerpoint.rs)): for the HTML report
   (unless `--no-images`), a hidden PowerPoint opens both decks read-only in one session and exports
   the changed slides as PNG into a scratch folder removed before the
-  command returns. PowerPoint draws; it never reads a deck for the
+  command returns. After each export it measures top-level tables in EMU.
+  The HTML renderer matches these measurements by deck, slide and shape id
+  and uses them only when the grid dimensions agree. The comparison and
+  schematic views always use the saved presentation. PowerPoint draws; it never reads a deck for the
   comparison. pptdif reaches the network only through
   [http.rs](crates/pptdif-cli/src/http.rs), for GitHub release files: the
   cached, advisory update check in

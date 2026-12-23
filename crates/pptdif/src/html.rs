@@ -22,11 +22,40 @@ use crate::diff::{Change, Comparison, Kind, ObjectChange, ShapeRef, Side, SlideP
 use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table};
 use redline::Part;
 
-/// Slide images by 1-based slide position, as `data:` URIs.
+/// Slide images by 1-based slide position.
 #[derive(Debug, Default, Clone)]
 pub struct Images {
-    pub base: HashMap<usize, String>,
-    pub other: HashMap<usize, String>,
+    pub base: HashMap<usize, SlideImage>,
+    pub other: HashMap<usize, SlideImage>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SlideImage {
+    pub uri: String,
+    /// Top-level tables by shape id, measured when exporting this image.
+    pub tables: HashMap<u32, TableLayout>,
+}
+
+/// PowerPoint can reflow a table on opening the deck. These measurements
+/// (EMU) belong only to the rendered image, never to the comparison.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TableLayout {
+    pub x: i64,
+    pub y: i64,
+    pub cx: i64,
+    pub cy: i64,
+    pub widths: Vec<i64>,
+    pub heights: Vec<i64>,
+}
+
+impl TableLayout {
+    fn fits(&self, table: &Table) -> bool {
+        self.cx > 0
+            && self.cy > 0
+            && self.heights.len() == table.rows.len()
+            && self.widths.len() == table_columns(table)
+            && self.heights.iter().chain(&self.widths).all(|&size| size > 0)
+    }
 }
 
 /// What the report shows besides the comparison.
@@ -426,10 +455,19 @@ fn paragraphs(out: &mut String, text: &[Paragraph], on: Option<&OnShape>, status
     }
 }
 
-/// A table as a grid on the slide, columns and rows in proportion to their
-/// saved widths and heights.
-fn table_grid(out: &mut String, table: &Table, on: Option<&OnShape>, statuses: &[Status], slide_cx: f64) {
-    let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0).max(table.widths.len());
+fn table_columns(table: &Table) -> usize {
+    table.rows.iter().map(Vec::len).max().unwrap_or(0).max(table.widths.len())
+}
+
+fn table_grid(
+    out: &mut String,
+    table: &Table,
+    layout: Option<&TableLayout>,
+    on: Option<&OnShape>,
+    statuses: &[Status],
+    slide_cx: f64,
+) {
+    let columns = table_columns(table);
     let track = |sizes: &[i64], count: usize| {
         (0..count)
             .map(|i| match sizes.get(i) {
@@ -442,8 +480,8 @@ fn table_grid(out: &mut String, table: &Table, on: Option<&OnShape>, statuses: &
     let _ = write!(
         out,
         r#"<div class="grid" style="grid-template-columns:{};grid-template-rows:{}">"#,
-        track(&table.widths, columns),
-        track(&table.heights, table.rows.len())
+        track(layout.map_or(&table.widths, |l| &l.widths), columns),
+        track(layout.map_or(&table.heights, |l| &l.heights), table.rows.len())
     );
     let missing = crate::model::Cell { text: Vec::new(), merged: true, span: (1, 1), fill: None };
     for (r, row) in table.rows.iter().enumerate() {
@@ -494,7 +532,7 @@ fn slide_box(
     size: Size,
     on: &OnSide,
     statuses: &[Status],
-    image: Option<&String>,
+    image: Option<&SlideImage>,
 ) {
     let ratio = format!("{} / {}", size.cx.max(1), size.cy.max(1));
     let Some(slide) = slide else {
@@ -512,7 +550,7 @@ fn slide_box(
             class.push_str(name);
         }
     }
-    let background = image.map_or(String::new(), |uri| format!(";background-image:url('{uri}')"));
+    let background = image.map_or(String::new(), |img| format!(";background-image:url('{}')", img.uri));
     let _ = write!(
         out,
         r#"<div class="frame"><div class="{class}" style="aspect-ratio:{ratio}{background}"{}>"#,
@@ -523,7 +561,7 @@ fn slide_box(
     // slide instead, so a difference on them still shows.
     let mut unplaced = String::new();
     let mut leaf = 0usize;
-    for (shape, at) in placed(slide) {
+    for (shape, mut at) in placed(slide) {
         let group = shape.kind == ShapeKind::Group;
         let key = if group {
             Mark::Group(shape.id)
@@ -536,7 +574,17 @@ fn slide_box(
         let marked_class = if whole.is_empty() { "" } else { " d" };
         let mut inner = String::new();
         if let Some(table) = &shape.table {
-            table_grid(&mut inner, table, here, statuses, w);
+            let layout = image.and_then(|img| img.tables.get(&shape.id?)).filter(|l| l.fits(table));
+            if let Some(l) = layout {
+                at = Some(Placed {
+                    x: l.x as f64,
+                    y: l.y as f64,
+                    cx: l.cx as f64,
+                    cy: l.cy as f64,
+                    degrees: at.map_or(0.0, |p| p.degrees),
+                });
+            }
+            table_grid(&mut inner, table, layout, here, statuses, w);
         } else if let Some(text) = &shape.text {
             paragraphs(&mut inner, text, here, statuses, w);
         }

@@ -82,7 +82,10 @@ the CLI. See [PLAN.md](PLAN.md).
   or a shape's name, changed alone, counts as formatting here. The 변경 표시 switch
   (`h`) takes every mark off the slides, and stepping and copying with them, without
   changing which slides are listed. PowerPoint (Windows) renders the
-  changed slides, which takes about a minute; with `--no-images`, or without PowerPoint, slides are drawn
+  changed slides, which takes about a minute. Table highlights use the
+  positions and row and column sizes PowerPoint reports after rendering.
+  Grouped tables and tables without matching measurements use the saved
+  layout. With `--no-images`, or without PowerPoint, slides are drawn
   schematically. The report never
   replaces a compared deck, and replaces another file only with `--force`.
 

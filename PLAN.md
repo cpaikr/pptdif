@@ -39,7 +39,9 @@ Status:
   slides, word marks, keyboard stepping, hover values, "changes only",
   phone layout); by default PowerPoint renders the changed slides
   (`--no-images` skips it) (one PowerPoint session for both
-  decks: about 50 seconds, most of it PowerPoint starting).
+  decks: about 50 seconds, most of it PowerPoint starting). The HTML
+  overlay now follows the rendered bounds and grid of top-level tables
+  when PowerPoint reflows them during export.
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
   invented demo pair) and a release workflow that builds the Windows x64
   archive when a `v*` tag is pushed. v0.0.1 to v0.0.7 are
