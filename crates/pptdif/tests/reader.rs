@@ -106,7 +106,7 @@ fn markup_compatibility_reads_the_choice_and_skips_the_fallback() {
 fn hidden_slides_notes_comments_and_animations() {
     let deck = RawDeck::new()
         .slide(RawSlide::new(0, "").notes("Speak slowly"))
-        .slide(RawSlide::new(1, "").hidden().comments(2).animated());
+        .slide(RawSlide::new(1, "").hidden().comments(2).animated(2));
     let deck = read_bytes(deck.to_bytes()).unwrap();
     let (a, b) = (&deck.slides[0], &deck.slides[1]);
     assert!(a.notes.is_some() && !a.hidden && a.comments.is_empty() && !a.animated);

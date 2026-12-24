@@ -10,9 +10,13 @@
 #![allow(clippy::format_collect)]
 
 use std::fmt::Write as _;
-use std::io::{Cursor, Write as _};
+use std::io::{Cursor, Read as _, Write as _};
 
 use zip::write::SimpleFileOptions;
+
+mod everything;
+
+pub use everything::everything;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -37,7 +41,10 @@ pub struct RawSlide {
     notes: Option<String>,
     comments: usize,
     replies: usize,
-    timing: bool,
+    /// XML before the shapes (`p:bg`) and after them (`p:clrMapOvr`,
+    /// `p:transition`, `p:timing`).
+    background: String,
+    settings: String,
     /// Extra parts this slide refers to: relationship id, kind, part name
     /// under `ppt/`, and bytes.
     parts: Vec<(String, &'static str, String, Vec<u8>)>,
@@ -95,11 +102,24 @@ impl RawSlide {
         self
     }
 
-    /// An animation timing tree.
+    /// A background (`p:bg`).
     #[must_use]
-    pub fn animated(mut self) -> Self {
-        self.timing = true;
+    pub fn background(mut self, xml: &str) -> Self {
+        xml.clone_into(&mut self.background);
         self
+    }
+
+    /// XML after the slide's shapes: `p:clrMapOvr`, `p:transition`, `p:timing`.
+    #[must_use]
+    pub fn settings(mut self, xml: &str) -> Self {
+        self.settings.push_str(xml);
+        self
+    }
+
+    /// An entrance on click for the shape with this id.
+    #[must_use]
+    pub fn animated(self, shape: u32) -> Self {
+        self.settings(&fade_in(shape))
     }
 }
 
@@ -351,12 +371,11 @@ impl RawDeck {
             let n = i + 1;
             let part = format!("ppt/slides/slide{n}.xml");
             let show = if slide.hidden { r#" show="0""# } else { "" };
-            let timing = if slide.timing { "<p:timing><p:tnLst><p:par/></p:tnLst></p:timing>" } else { "" };
             parts.push((
                 part.clone(),
                 format!(
-                    r#"<p:sld {NAMESPACES}{show}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:spTree></p:cSld>{timing}</p:sld>"#,
-                    slide.shapes
+                    r#"<p:sld {NAMESPACES}{show}><p:cSld>{}<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:spTree></p:cSld>{}</p:sld>"#,
+                    slide.background, slide.shapes, slide.settings
                 ),
             ));
             add_override(&part, "slide");
@@ -401,6 +420,10 @@ impl RawDeck {
             }
             for (rid, kind, name, bytes) in &slide.parts {
                 slide_rels.push((rid.clone(), kind, format!("../{name}")));
+                // Another slide of the deck, which a link leads to.
+                if *kind == "slide" {
+                    continue;
+                }
                 // Slides may share a part (an image); it is written once.
                 let member = format!("ppt/{name}");
                 if !binary.iter().any(|(n, _)| *n == member) {
@@ -463,9 +486,32 @@ pub fn renamed_member(mut archive: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
     archive
 }
 
+/// The members of an archive, by name, in its order.
+pub fn members(archive: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive)).expect("a fixture is an archive");
+    let mut out = Vec::new();
+    for i in 0..zip.len() {
+        let mut member = zip.by_index(i).expect("a fixture is whole");
+        let mut bytes = Vec::new();
+        member.read_to_end(&mut bytes).expect("a fixture is whole");
+        out.push((member.name().unwrap().into_owned(), bytes));
+    }
+    out
+}
+
+/// An archive of these members, stored as they are: packing costs a test
+/// that writes thousands more than reading does.
+pub fn stored(members: &[(String, Vec<u8>)]) -> Vec<u8> {
+    zip_with(members, zip::CompressionMethod::Stored)
+}
+
 fn zip_members(members: &[(String, Vec<u8>)]) -> Vec<u8> {
+    zip_with(members, zip::CompressionMethod::Deflated)
+}
+
+fn zip_with(members: &[(String, Vec<u8>)], method: zip::CompressionMethod) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(method);
     for (name, bytes) in members {
         zip.start_file(name.as_str(), options).expect("writing to memory cannot fail");
         zip.write_all(bytes).expect("writing to memory cannot fail");
@@ -625,6 +671,24 @@ pub fn content_slide(title: &str, bullets: &[&str]) -> RawSlide {
             paragraphs_shape(3, "Content Placeholder 2", Some(("body", 1)), &runs),
         ]
         .concat(),
+    )
+}
+
+/// A slide's `p:timing` as PowerPoint nests it, with one effect: the shape
+/// fades in on a click.
+pub fn fade_in(shape: u32) -> String {
+    let target = format!(r#"<p:tgtEl><p:spTgt spid="{shape}"/></p:tgtEl>"#);
+    let effect = format!(
+        r#"<p:par><p:cTn id="5" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:set><p:cBhvr><p:cTn id="6" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set><p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="7" dur="500"/>{target}</p:cBhvr></p:animEffect></p:childTnLst></p:cTn></p:par>"#
+    );
+    let step = |id: u32, delay: &str, inner: &str| {
+        format!(
+            r#"<p:par><p:cTn id="{id}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst><p:childTnLst>{inner}</p:childTnLst></p:cTn></p:par>"#
+        )
+    };
+    let main = step(3, "indefinite", &step(4, "0", &effect));
+    format!(
+        r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>{main}</p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"#
     )
 }
 
