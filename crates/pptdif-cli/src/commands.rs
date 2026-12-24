@@ -304,7 +304,7 @@ fn text_text(listing: &TextListing, warnings: &[Warning]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "{}", escape(&listing.file));
     for slide in &listing.slides {
-        let _ = writeln!(out, "slide {}\tid {}", slide.index, slide.id);
+        let _ = writeln!(out, "slide {}\tid {}{}", slide.index, slide.id, if slide.hidden { "\thidden" } else { "" });
         for shape in &slide.shapes {
             let label = match &shape.placeholder {
                 Some(p) => format!("{} [{p}]", escape(&shape.name)),
@@ -357,26 +357,31 @@ fn is_series(side: &Side) -> bool {
     side.shape.is_some() && side.paragraph.is_none() && side.row.is_none() && side.column.is_none()
 }
 
-fn change_line(c: &Change) -> String {
-    let status = match c.status {
+/// What became of a slide, a layout, or whatever else a line is about.
+const fn status_word(status: Status) -> &'static str {
+    match status {
         Status::Changed => "changed",
         Status::OnlyBase => "removed",
         Status::OnlyOther => "added",
         Status::Moved => "moved",
         Status::Same => "same",
-    };
+    }
+}
+
+fn change_line(c: &Change) -> String {
     let at = match (&c.base, &c.other) {
         (Some(a), Some(b)) => format!("{} -> {}", side_label(a), side_label(b)),
         (Some(a), None) => side_label(a),
         (None, Some(b)) => side_label(b),
         (None, None) => String::new(),
     };
-    let mut line = format!("{}\t{}\t{status}\t{at}", c.id, c.kind.as_str());
+    let mut line = format!("{}\t{}\t{}\t{at}", c.id, c.kind.as_str(), status_word(c.status));
     match (c.base.as_ref().and_then(|s| s.text.as_ref()), c.other.as_ref().and_then(|s| s.text.as_ref())) {
         (Some(a), Some(b)) if a != b => {
             let _ = write!(line, "\t{} => {}", escape(a), escape(b));
         }
-        (Some(t), Some(_)) if c.base.as_ref().is_some_and(is_series) => {
+        // Which one it was that moved, or which series of a chart differs.
+        (Some(t), Some(_)) if c.status == Status::Moved || c.base.as_ref().is_some_and(is_series) => {
             let _ = write!(line, "\t{}", escape(t));
         }
         (Some(t), None) | (None, Some(t)) => {
@@ -435,7 +440,7 @@ fn compare_text(listing: &Listing, warnings: &[Warning]) -> String {
         }
     }
     for o in &listing.objects {
-        let mut line = format!("{}\t{}\t{:?}", escape(&o.id), o.kind.as_str(), o.status);
+        let mut line = format!("{}\t{}\t{}", escape(&o.id), o.kind.as_str(), status_word(o.status));
         for p in &o.properties {
             line.push_str(&property_text(p));
         }

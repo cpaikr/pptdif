@@ -221,6 +221,7 @@ pub struct PointView {
 pub struct SlideText {
     pub index: usize,
     pub id: u32,
+    pub hidden: bool,
     pub shapes: Vec<ShapeText>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<ParagraphView>>,
@@ -310,6 +311,7 @@ pub fn text(file: &str, deck: &Presentation, slide: Option<usize>) -> TextListin
         .map(|(i, s)| SlideText {
             index: i + 1,
             id: s.id,
+            hidden: s.hidden,
             shapes: s
                 .all_shapes()
                 .filter_map(|shape| {

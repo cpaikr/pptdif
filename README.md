@@ -21,7 +21,8 @@ the CLI. See [PLAN.md](PLAN.md).
   pictures, tables, charts, notes, and comments, plus sections and the
   masters with their layouts. It prints no slide text.
 - `pptdif text DECK [--slide N]` lists every shape's paragraphs (with
-  outline level) and the speaker notes. In JSON, a table also has `table`
+  outline level) and the speaker notes, and says which slides are hidden. In
+  JSON, a table also has `table`
   (`rows` of cells, each with its `text`, `paragraphs`, `span` as
   `[columns, rows]`, and whether it is `merged` into a neighbour) and a
   chart `chart` (its `title` and each series' `name`, `formatCode`, and

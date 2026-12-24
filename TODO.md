@@ -78,11 +78,8 @@ missing one has landed.
     then fails after the whole comparison. A folder that doesn't exist is also
     noticed only then. `--force` writes over the old report in place, so a write
     that fails leaves neither.
-39. The text listing prints the state of layouts, masters, and sections as
-    `OnlyBase` and `OnlyOther`, and of slides as `removed` and `added`.
 40. Two decks of one file name have the same warnings, and nothing tells whose
     each one is.
-41. `text` doesn't say that a slide is hidden.
 
 ### Reproduced: the report
 

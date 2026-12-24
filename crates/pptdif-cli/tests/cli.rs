@@ -504,3 +504,43 @@ fn groups_nested_as_deep_as_can_be_work() {
     let slides = &html[..html.find(r#"id="diffs""#).unwrap()];
     assert!(slides.contains("Net sales rose<") && slides.contains("Net sales fell<"));
 }
+
+#[test]
+fn text_says_which_slides_are_hidden() {
+    let work = Work::new();
+    let slide = |title: &str| pptdif_fixtures::content_slide(title, &[]);
+    let raw = pptdif_fixtures::RawDeck::new().slide(slide("Shown")).slide(slide("Left out").hidden());
+    let deck = work.file("deck.pptx", &raw.to_bytes());
+    let slides = &envelope(&pptdif(["text", s(&deck)]))["result"]["slides"];
+    assert_eq!((&slides[0]["hidden"], &slides[1]["hidden"]), (&Value::Bool(false), &Value::Bool(true)));
+    let listing = pptdif(["text", s(&deck), "--format", "text"]).stdout;
+    let slides: Vec<&str> = listing.lines().filter(|line| line.starts_with("slide")).collect();
+    assert_eq!(slides, ["slide 1\tid 256", "slide 2\tid 257\thidden"]);
+}
+
+/// One word for what became of a thing, whether it is on a slide or not, and
+/// the text of what only moved, so that one sees which it was.
+#[test]
+fn the_listing_uses_one_word_for_each_status() {
+    use pptdif_fixtures::{RawSlide, table};
+    let work = Work::new();
+    let rows: [&[&str]; 4] = [&["Item", "Won"], &["Rent", "120"], &["Travel", "80"], &["Training", "45"]];
+    let deck = |rows: &[&[&str]], layouts: &[&str], name| {
+        let slide = RawSlide::new(1, &table(4, "Costs", rows));
+        work.file(name, &pptdif_fixtures::RawDeck::new().layout_names(layouts).slide(slide).to_bytes())
+    };
+    let a = deck(&rows, &["Title Slide", "Title and Content", "Two Content"], "a.pptx");
+    let b = deck(&[rows[0], rows[3], rows[1], rows[2]], &["Title Slide", "Title and Content", "Blank"], "b.pptx");
+    let listing = pptdif(["compare", s(&a), s(&b), "--format", "text"]).stdout;
+    let lines: Vec<Vec<&str>> = listing.lines().skip(1).map(|line| line.split('\t').skip(1).collect()).collect();
+    assert_eq!(
+        lines,
+        [
+            vec!["table pair", "Costs -> Costs", "8 cells compared"],
+            vec!["table", "moved", "slide 1 Costs row 4 -> slide 1 Costs row 2", "Training | 45"],
+            vec!["layout", "removed"],
+            vec!["layout", "added"],
+        ],
+        "{listing}"
+    );
+}

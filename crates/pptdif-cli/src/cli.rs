@@ -117,7 +117,7 @@ Examples:
   pptdif text deck.pptx --slide 3 --format text
 
 Fields (slide numbers, dates) show the text PowerPoint saved; line breaks
-inside a paragraph are \\n.")]
+inside a paragraph are \\n. hidden marks a slide that the show leaves out.")]
     Text {
         /// The presentation (.pptx or .pptm).
         deck: PathBuf,
