@@ -550,7 +550,6 @@ fn embedded_files_compare_by_what_is_in_them() {
         ("ppt/embeddings/Workbook1.xlsx", "a workbook", "A workbook", "shape object: "),
         ("ppt/media/media1.mp4", "a video", "A video", "shape media: "),
         ("ppt/ink/ink1.xml", "1 1, 2 2", "1 1, 3 3", "shape ink: "),
-        ("ppt/diagrams/data1.xml", "Survey", "Digging", "shape diagram: "),
         // A note drawn in a chart, and the colours a chart was pasted with.
         ("ppt/drawings/drawing1.xml", "Estimate", "Guess", "chart drawing[1].text: "),
         ("ppt/theme/themeOverride1.xml", "102030", "302010", "format themeOverride.clrScheme.dk2.color: "),
@@ -568,7 +567,6 @@ fn a_part_written_another_way_is_the_same() {
         ("ppt/drawings/drawing1.xml", r#"name="Note""#, "name='Note' "),
         ("ppt/theme/themeOverride1.xml", "<a:clrScheme ", "<a:clrScheme  "),
         ("ppt/diagrams/data1.xml", "<dgm:ptLst>", "<dgm:ptLst\n>"),
-        ("ppt/diagrams/layout1.xml", "<dgm:layoutDef ", "<dgm:layoutDef  "),
         ("ppt/ink/ink1.xml", "<trace>", "<trace >"),
     ];
     assert_eq!(said_of(&edits), [""; 0]);
@@ -614,7 +612,7 @@ fn every_file_of_a_kind_pptdif_does_not_know_is_compared() {
 /// edited what, the slide library, and what PowerPoint 2007 draws.
 #[test]
 fn parts_that_do_not_count_are_not_listed() {
-    const KINDS: [&str; 13] = [
+    const KINDS: [&str; 17] = [
         "notesMaster",
         "handoutMaster",
         "presProps",
@@ -628,6 +626,10 @@ fn parts_that_do_not_count_are_not_listed() {
         "vmlDrawing",
         "chartStyle",
         "chartColorStyle",
+        "diagramLayout",
+        "diagramQuickStyle",
+        "diagramColors",
+        "diagramDrawing",
     ];
     let with = |kind: &'static str, content: &str| {
         let slide = titled("").part("rIdW", kind, "other/part1.xml", content.as_bytes());

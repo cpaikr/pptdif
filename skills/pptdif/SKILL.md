@@ -36,9 +36,9 @@ document goes to the file while stdout carries a summary envelope. Exit 0
 means `ok: true`; 1 is a failure with `error.code`, `error.message`, and
 often `error.hint`; 2 is an invalid invocation. Read `warnings` before
 reporting: `not_compared` names what `inspect` and `text` don't show
-(SmartArt, embedded objects, media, ink, animations, custom shows, macros),
-or a file in a deck that `compare` could not read, and `alignment_fallback`
-says a pairing ran out of work and may be imperfect, or that a table over a
+(embedded objects, media, ink, animations, custom shows, macros), or a file
+in a deck that `compare` could not read, and `alignment_fallback` says a
+pairing ran out of work and may be imperfect, or that a table over a
 million cells was compared as a whole.
 A comparison may also carry an `advisories` entry, `update_available`: a
 newer pptdif is out. It says nothing about the decks and never changes the

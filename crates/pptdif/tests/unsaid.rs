@@ -1,6 +1,6 @@
 //! Nothing that differs between two decks goes unsaid.
 //!
-//! Each distinct place in the XML of four decks is changed on its own: an
+//! Each distinct place in the XML of five decks is changed on its own: an
 //! attribute, a text, an element taken out. A comparison with the deck as it
 //! was must say something, both ways round. What may stay unsaid is in
 //! [`EXCUSED`], which is written apart from the list the reader goes by, so
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use common::{assert_mirrored, compare, count};
 use pptdif::diff::SlidePair;
 use pptdif::model::Presentation;
-use pptdif_fixtures::{charts, everything, members, stored};
+use pptdif_fixtures::{charts, everything, members, smartart, stored};
 
 /// The kinds of parts whose places all count but for [`EXCUSED`], by what
 /// their names hold.
@@ -31,10 +31,11 @@ const COUNTED: &[(&str, &str)] = &[
     ("ppt/charts/", "chart"),
     ("ppt/drawings/drawing", "chartDrawing"),
     ("ppt/theme/themeOverride", "themeOverride"),
+    ("ppt/diagrams/data", "diagram"),
 ];
 
 /// Parts that are compared as a whole so far: one change in each is enough.
-const WHOLE: &[&str] = &["ppt/diagrams/", "ppt/ink/", "ppt/activeX/activeX"];
+const WHOLE: &[&str] = &["ppt/ink/", "ppt/activeX/activeX"];
 
 /// Parts that don't count at all, each with the reason.
 const UNCOUNTED_PARTS: &[(&str, &str)] = &[
@@ -44,6 +45,10 @@ const UNCOUNTED_PARTS: &[(&str, &str)] = &[
     ("ppt/tags/", "what an add-in noted for itself"),
     ("ppt/charts/style", "the preset of the gallery that the chart's look was picked from"),
     ("ppt/charts/colors", "the preset of the gallery that the chart's look was picked from"),
+    ("ppt/diagrams/layout", "the definition of a layout that the data names"),
+    ("ppt/diagrams/quickStyle", "the definition of a style that the data names"),
+    ("ppt/diagrams/colors", "the definition of colours that the data names"),
+    ("ppt/diagrams/drawing", "how PowerPoint drew the data by those definitions"),
     ("ppt/presProps.xml", "how the show runs and prints"),
     ("ppt/viewProps.xml", "how the window looked"),
     ("docProps/", "properties of the document"),
@@ -166,6 +171,10 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "chart: layout/",
             "chart: txPr/p/pPr/defRPr/",
             "chart: valScaling/",
+            "diagram: bg/",
+            "diagram: bg/effectLst/",
+            "diagram: whole/",
+            "diagram: prSet/",
         ],
     ),
     (
@@ -294,6 +303,48 @@ const EXCUSED: &[(&str, &[&str])] = &[
         "the place on a chart that a shape's anchor gives in other units",
         &["chartDrawing: sp/spPr/xfrm/off/*", "chartDrawing: sp/spPr/xfrm/ext/*"],
     ),
+    (
+        "a number that only the SmartArt itself uses",
+        &["cxn@modelId", "connectorPt@cxnId", "plainConnector@cxnId", "drawnPt@modelId"],
+    ),
+    (
+        "a connector that nobody wrote on or changed the look of is where any two boxes are",
+        &["plainConnector", "plainConnector@modelId", "cxn@parTransId", "cxn@sibTransId"],
+    ),
+    (
+        "a shape that nobody changed is where the layout has it",
+        &[
+            "plainShape",
+            "plainShape/prSet",
+            "plainShape/prSet/presLayoutVars",
+            "plainShape@modelId",
+            "plainShape/prSet@presAssocID",
+            "plainShape/prSet@presName",
+        ],
+    ),
+    ("a shape says itself which box it is for", &["drawnCxn/*"]),
+    ("only the rank of a box among those beside it counts", &["cxn@srcOrd", "cxn@destOrd"]),
+    (
+        "the layout notes it for itself",
+        &[
+            "prSet@presStyleLbl",
+            "prSet@presStyleIdx",
+            "prSet@presStyleCnt",
+            "presLayoutVars/orgChart/*",
+            "presLayoutVars/chPref/*",
+            "presLayoutVars/animOne/*",
+            "presLayoutVars/animLvl/*",
+            "presLayoutVars/resizeHandles/*",
+            "presLayoutVars/bulletEnabled/*",
+        ],
+    ),
+    ("a SmartArt runs, and its boxes hang, as they do unless somebody chooses", &["dir/", "usualBranch"]),
+    ("a box still waits for its text", &["prSet@phldr", "prSet@phldrT"]),
+    (
+        "where the gallery has the layout, the style, and the colours",
+        &["prSet@loCatId", "prSet@qsCatId", "prSet@csCatId"],
+    ),
+    ("it leads to the drawing", &["dataModelExt/*"]),
 ];
 
 /// A place in a part, and what stands there: the bytes of an attribute's
@@ -305,6 +356,33 @@ struct Spot {
 
 fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
+}
+
+/// What a point of a `SmartArt` is: a box, the whole, a connector, or a shape
+/// that the layout draws, the last two apart where nobody did anything to them.
+fn point_name(tag: &str, rest: &str) -> &'static str {
+    let inside = rest.split("</dgm:pt>").next().unwrap_or_default();
+    let has_looks = !inside.contains("<dgm:spPr/>") && !inside.contains("<dgm:spPr></dgm:spPr>");
+    let set = [" cust", "<a:t>", "=\"rev\"", "<dgm:hierBranch val=\"r\""];
+    let touched = has_looks || set.iter().any(|set| inside.contains(set));
+    match tag {
+        _ if tag.contains("type=\"doc\"") => "wholePt",
+        _ if tag.contains("type=\"pres\"") => {
+            if touched {
+                "drawnPt"
+            } else {
+                "plainShape"
+            }
+        }
+        _ if tag.contains("Trans\"") => {
+            if touched {
+                "connectorPt"
+            } else {
+                "plainConnector"
+            }
+        }
+        _ => "pt",
+    }
 }
 
 /// Every place of a part in the order of the file. The parts here are
@@ -351,6 +429,9 @@ fn spots(xml: &str) -> Vec<Spot> {
                 if says { "p" } else { "blank" }
             }
             "lnRef" | "fillRef" | "effectRef" if tag.contains("idx=\"0\"") => "noRef",
+            "pt" if name == "dgm:pt" => point_name(tag, if empty { "" } else { &xml[end..] }),
+            "cxn" if tag.contains("type=\"pres") => "drawnCxn",
+            "hierBranch" if tag.contains("\"init\"") => "usualBranch",
             "Choice" if tag.contains("Requires=\"v\"") => "forVml",
             "Fallback" if xml[..start].rsplit("Requires=").next().is_some_and(|c| c.starts_with("\"v\"")) => "taken",
             name => name,
@@ -450,6 +531,7 @@ const SAVED: usize = 0;
 const STYLED: usize = 1;
 const EVERYTHING: usize = 2;
 const CHARTS: usize = 3;
+const SMARTART: usize = 4;
 
 fn decks() -> Vec<Deck> {
     let saved = |name: &str| std::fs::read(format!("{}/../../fixtures/powerpoint/{name}", env!("CARGO_MANIFEST_DIR")));
@@ -459,6 +541,7 @@ fn decks() -> Vec<Deck> {
         one("powerpoint-styled.pptx", saved("powerpoint-styled.pptx").unwrap()),
         one("everything", everything().to_bytes()),
         one("charts", charts().to_bytes()),
+        one("smartart", smartart().to_bytes()),
     ]
 }
 
@@ -628,6 +711,11 @@ fn what_differs_in_the_deck_of_everything_is_said_or_excused() {
 #[test]
 fn what_differs_in_the_deck_of_charts_is_said_or_excused() {
     walk(CHARTS, |_| true);
+}
+
+#[test]
+fn what_differs_in_the_deck_of_smartart_is_said_or_excused() {
+    walk(SMARTART, |_| true);
 }
 
 /// An entry that excuses nothing would hide what goes missing later.

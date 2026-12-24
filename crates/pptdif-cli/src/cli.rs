@@ -27,9 +27,9 @@ Updates:
 
 pptdif reads .pptx and .pptm files (and their template and show variants)
 as saved; it needs no PowerPoint. The not_compared warning of inspect and
-text names what they do not show: SmartArt, embedded objects, media, ink,
-animations, custom shows, and macros. compare lists those where they differ,
-and carries the warning only for a file inside a deck that it cannot read.";
+text names what they do not show: embedded objects, media, ink, animations,
+custom shows, and macros. compare lists those where they differ, and carries
+the warning only for a file inside a deck that it cannot read.";
 
 #[derive(Debug, Parser)]
 #[command(

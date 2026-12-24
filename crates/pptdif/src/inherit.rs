@@ -433,7 +433,11 @@ fn resolve_shape(
     }
     sources.push(last.style);
     if let Some(text) = &mut shape.text {
-        resolve_paragraphs(text, &sources, Some(&last.text), theme, known)?;
+        // The style, the colours, and the layout of a SmartArt decide what its
+        // text doesn't say, and they aren't read.
+        let (sources, defaults): (&[_], _) =
+            if shape.kind == ShapeKind::Diagram { (&[], None) } else { (&sources, Some(&last.text)) };
+        resolve_paragraphs(text, sources, defaults, theme, known)?;
     }
     resolve_cells(shape, Some(&last.cells), theme, known)
 }

@@ -54,8 +54,10 @@ missing one has landed.
     slide that is not in the show gives the name of its part, and a section
     that lists a slide the deck lacks says nothing of it. The picture of an
     object that PowerPoint 2007 wrote compares by its image, and not by its crop
-    or outline in the VML drawing. No PowerPoint-saved deck seen so far has the
-    first three.
+    or outline in the VML drawing. An animation of one box of a SmartArt keeps
+    PowerPoint's id of the box, so another id is listed as a difference, and
+    which box it is can't be read from it (one of the 719 public decks has such
+    an animation). No PowerPoint-saved deck seen so far has the first three.
 
 ### Reproduced: hostile input, speed, and memory
 
@@ -151,7 +153,10 @@ Facts the code relies on that no PowerPoint-saved deck has shown yet:
 - how PowerPoint reads a chart that leaves out a setting for which the standard
   gives no answer (`autoTitleDeleted`, `plotVisOnly`, what a label shows).
   Writing one out is listed. When PowerPoint saved charts that python-pptx had
-  written, it added some of these.
+  written, it added some of these;
+- a link on a box of a SmartArt (`a:hlinkClick` in `dgm14:cNvPr`), and whether
+  PowerPoint gives the boxes new ids (`modelId`) when it lays a SmartArt out
+  again. The ids don't count.
 
 Observed in decks that PowerPoint saved:
 
@@ -190,6 +195,11 @@ Observed in public test decks that PowerPoint 2007 to 2024 saved
 | The password to modify a deck (`p:modifyVerifier`) | `tdf144943.pptx` (LO) |
 | The content types of `.pptm` (with `vbaProject`), `.potx`, `.ppsx`, and `.ppsm` | `PPTWithAttachments.pptm`, `bug59273.potx`, `testPPT.ppsx`, `testPPT.ppsm` |
 | Custom shows | `tdf125071.pptx` (LO) |
+| SmartArt: an assistant (`asst`), and boxes that hang to one side (`hierBranch`) | `Horizontal_Organization_Chart.pptx` (LO) |
+| SmartArt: text on the connector to the next box (`sibTrans`) | `cool15967_BasicProcess_ConnectorText.pptx` (LO) |
+| SmartArt: a box moved or resized by hand (`cust…` on a point of type `pres`) | `bnc870233_2.pptx` (LO) |
+| SmartArt: from right to left (`dir`), a background, a line around it, pictures in its boxes | `smartart-dir.pptx`, `Bar_List.pptx`, `smartart-tdf134221.pptx`, `smartart-picture-strip.pptx` (all LO) |
+| SmartArt: a point in a block with choices | `tdf131553.pptx` (LO) |
 | A chart point with its own number format | `aascu.org_workarea_downloadasset.aspx_id=5864.pptx` |
 | A paragraph's own `a:defRPr` with attributes | `45541_Footer.pptx` |
 | `fontScale` with `lnSpcReduction` | `60810.pptx` |

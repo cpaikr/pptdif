@@ -43,10 +43,13 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   and has no process I/O:
   - [reader.rs](crates/pptdif/src/reader.rs): `presentation.xml`, masters,
     layouts, and each slide's shape tree, notes, and comments, into the
-    model, and [reader/chart.rs](crates/pptdif/src/reader/chart.rs) a chart
+    model. [reader/chart.rs](crates/pptdif/src/reader/chart.rs) reads a chart
     of the older or the newer kind (`c:chartSpace`, `cx:chartSpace`): its
     kinds, title, and series, and everything else by path, apart by whether it
-    changes what one reads off the chart or only its looks;
+    changes what one reads off the chart or only its looks.
+    [reader/diagram.rs](crates/pptdif/src/reader/diagram.rs) reads a SmartArt
+    (`dgm:dataModel`): its boxes, in the order of its connections, as the
+    paragraphs of the shape, and what is said of a box as formatting of them;
   - [node.rs](crates/pptdif/src/node.rs): an element read whole, the one
     function that files what the reader has no field for by its path and
     value, the list of what in it doesn't count, and what attributes say
@@ -141,16 +144,16 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   is inside the parts the reader opens, and `UNREAD` in reader.rs for parts it
   doesn't open, by the kind of the relationship that leads to them. A kind that
   is neither there nor in `FOLLOWED`, the kinds the reader does know, compares as
-  a file, whether the deck, a page, a chart, or the drawing on one leads to it. Apart from these the reader skips only the five things that
+  a file, whether the deck, a page, a chart, the drawing on one, or a SmartArt
+  leads to it. Apart from these the reader skips only the five things that
   `UNCOUNTED`'s comment names, such as the rest of a markup-compatibility
   block, and what the package names beside the deck (document properties, a
   thumbnail).
   Nothing in the comparison drops a difference except what is on neither side
   to see: a line drawn on neither, blank text's formatting, a table style not
-  in use. Files inside a deck (pictures, media,
-  embedded objects, SmartArt) compare by a hash. `inspect` and `text` name in
-  one `not_compared` warning what they don't show, and `compare` a file it
-  could not read.
+  in use. Files inside a deck (pictures, media, embedded objects) compare by a
+  hash. `inspect` and `text` name in one `not_compared` warning what they don't
+  show, and `compare` a file it could not read.
 - **No property says the same on both sides.** Where two values that differ
   would read alike, the property says more, down to a hash.
 - **References follow the pairing.** A link to a slide or a custom show, a zoom,
@@ -169,7 +172,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   listed.
 - **A part that is named and missing is an error** where the reader would
   open it, like a damaged one. A missing picture, video, or embedded file is a
-  difference: PowerPoint opens such a deck.
+  difference: PowerPoint opens such a deck. What the reader doesn't open, such as
+  the drawing of a SmartArt, is never asked for.
 - **Equal properties are held once.** Runs, paragraphs, and shapes that say
   the same share one set (`Arc`, through a table kept while reading), so a run
   costs about 200 bytes.
@@ -252,7 +256,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   every distinct attribute, text, and element of the two decks PowerPoint
   saved and of those that hold what they lack
   ([`everything.rs`](crates/pptdif-fixtures/src/everything.rs),
-  [`charts.rs`](crates/pptdif-fixtures/src/charts.rs)), about 8,000 edits, each
+  [`charts.rs`](crates/pptdif-fixtures/src/charts.rs),
+  [`smartart.rs`](crates/pptdif-fixtures/src/smartart.rs)), about 9,500 edits, each
   on its own, and expects a change both ways round. Its list of what may go
   unsaid is written apart from the reader's, with a reason for each entry, and
   an entry that excuses nothing fails.
@@ -264,6 +269,9 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - [`crates/pptdif/tests/charts.rs`](crates/pptdif/tests/charts.rs) has what is
   said of each kind of edit to a chart, what doesn't count in one, and how series
   pair across the plots of a combined chart.
+- [`crates/pptdif/tests/smartart.rs`](crates/pptdif/tests/smartart.rs) has the same
+  for a SmartArt, the order in which its boxes are read, and that no box is lost or
+  read twice where the connections make no tree.
 - [`crates/pptdif/tests/embedded.rs`](crates/pptdif/tests/embedded.rs) covers
   embedded objects and controls as PowerPoint 2010 and 2007 write them, what is
   named by a number of its own (zooms, sections, custom shows), and that a part

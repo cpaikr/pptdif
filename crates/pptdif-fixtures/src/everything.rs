@@ -249,7 +249,10 @@ fn frames_slide() -> RawSlide {
         "rIdDm",
         "diagramData",
         "diagrams/data1.xml",
-        &part("dataModel", r#"><dgm:ptLst><dgm:pt modelId="1"><dgm:t>Survey</dgm:t></dgm:pt></dgm:ptLst>"#),
+        &part(
+            "dataModel",
+            r#" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt modelId="0" type="doc"><dgm:prSet loTypeId="urn:example/layout/steps" qsTypeId="urn:example/style/simple" csTypeId="urn:example/colors/plain"/></dgm:pt><dgm:pt modelId="1"><dgm:t><a:p><a:r><a:t>Survey</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst><dgm:cxnLst><dgm:cxn modelId="2" srcId="0" destId="1" srcOrd="0" destOrd="0"/></dgm:cxnLst>"#,
+        ),
     )
     .part(
         "rIdLo",

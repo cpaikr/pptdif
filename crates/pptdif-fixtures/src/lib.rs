@@ -16,9 +16,11 @@ use zip::write::SimpleFileOptions;
 
 mod charts;
 mod everything;
+mod smartart;
 
 pub use charts::{charts, newer_chart_frame};
 pub use everything::everything;
+pub use smartart::smartart;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";

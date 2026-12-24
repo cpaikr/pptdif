@@ -6,7 +6,7 @@ use pptdif::model::Presentation;
 use pptdif::{Error, ErrorCode, read_bytes};
 use pptdif_fixtures::{
     Edit, NAMESPACES, RawDeck, RawSlide, chart_frame, chart_part, charts, content_slide, everything, picture,
-    renamed_member, table, text_shape,
+    renamed_member, smartart, table, text_shape,
 };
 
 const P188: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
@@ -33,11 +33,12 @@ const PARTS: [&str; 15] = [
 type Deck = fn() -> RawDeck;
 
 /// Those that only the decks with more in them have.
-const MORE_PARTS: [(&str, Deck); 4] = [
+const MORE_PARTS: [(&str, Deck); 5] = [
     ("ppt/charts/combined.xml", charts),
     ("ppt/charts/waterfall.xml", charts),
     ("ppt/drawings/drawing1.xml", charts),
     ("ppt/theme/themeOverride1.xml", everything),
+    ("ppt/diagrams/data1.xml", smartart),
 ];
 
 /// A deck with all of [`PARTS`].

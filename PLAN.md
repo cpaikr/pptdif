@@ -98,17 +98,21 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   random are refused or compared without a crash. What the public decks show of
   the file format is in [TODO.md](TODO.md#verification).
 
+- Charts and SmartArt by the same rule (item 2 of the list below as it was). What
+  differs in a chart is said by name, on the chart or on the series: before, it
+  was a hash, shown only where the figures were the same. Waterfall, funnel, and
+  the other newer charts read like the older ones. A SmartArt's boxes are text,
+  which `text` shows, the report draws, and slides pair by. `tests/unsaid.rs`
+  makes about 9,500 edits now. In the public decks 1,786 more places of charts and
+  SmartArt were changed: nothing crashed, and what went unsaid is on the list or
+  doesn't show. 701 of the 719 equal themselves. In 541 pairs of consecutive
+  revisions of public decks, nine SmartArts read as another hash. Six now say which
+  words and boxes changed, and three, whose connections only stood in another order
+  in the file, say nothing.
+
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
 order. What is said here on how to fix them is decided, but not yet tried.
 
-2. **Charts and SmartArt by the same rule** (3, 12, 26). A chart's axes, legend,
-   and labels keep their paths, a series' own ones go with the series, and the
-   test covers `charts/` and `diagrams/`. Categories are one change where all
-   series share them, and dates show as dates. Series pair by name across the
-   plots of a combined chart. The figures of `cx:chartSpace` are read from
-   `cx:chartData`, marked unverified until PowerPoint has saved one. SmartArt's
-   text is read from the points of its data part (`dgm:pt`), in the order of its
-   connections, as the paragraphs of the shape.
 3. **Pairing** (20 to 24, 28, 31, 32, 35, 55). A shape's text or picture found once
    on each side pairs ahead of an id and name that say otherwise. Shapes without
    text pair by kind, outline, and place. Groups pair by their members, masters
@@ -146,10 +150,9 @@ order. What is said here on how to fix them is decided, but not yet tried.
 - A deck that names a part and doesn't hold it, such as a chart's or a layout's,
   is refused with the part's name. Before, it compared as if the chart weren't
   there. A missing picture, video, or embedded file is a difference. Of the 719
-  public decks two are refused for it, both cut down by hand, and one of them
-  lacks only SmartArt's drawings, which item 2 stops asking for. Alternative: a
+  public decks one is refused for it, which was cut down by hand. Alternative: a
   warning, and the rest compares.
-- pptdif turns the date serials of a chart into dates itself (item 2).
+- pptdif turns the date serials of a chart into dates itself.
   Alternative: xldif's number formats moved to `dif-core`. An earlier session of
   this run did that inside xldif's checkout, which was not its to change, and undid
   it: nothing was committed, and that checkout is clean. The patch is kept in this
@@ -248,8 +251,15 @@ exit codes are `dif-cli`'s.
   goes by what it is (`secondaryValueAxis`), a point by its place in the figures.
   The embedded workbook holds a size and a hash; the skill may hand it to
   xldif.
-- **By content only:** SmartArt (`dgm`), OLE objects, media, ink, other
-  graphic frames, and VBA hold a size and a hash.
+- **SmartArt:** the text of its boxes (`dgm:pt`) as the shape's paragraphs, in the
+  order of the connections, a box below another one level deeper, and the text of
+  a connector between the two it connects. The layout, the style, and the colours
+  are held by name. What was done to a box or its connector by hand is formatting
+  of the box's first paragraph (`box.fill`, `box.toNext.line`), so a change is shown
+  with its words and follows them when the box moves. A box without text goes by its
+  number. The parts that define the three, and PowerPoint's drawing, aren't read.
+- **By content only:** OLE objects, media, ink, other graphic frames, and VBA hold a
+  size and a hash.
 - **Everything else** an element says is kept under its path in the file.
   Extension lists are read like the rest: what PowerPoint writes in them by
   itself is on the list of what doesn't count.

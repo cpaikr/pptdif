@@ -133,6 +133,27 @@ pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
             "levelRef",
         ],
     ),
+    (
+        "the numbers that the parts of a SmartArt go by, and what its layout notes for itself",
+        &[
+            "pt@cxnId",
+            "cxn@modelId",
+            "cxn@destOrd",
+            "cxn@presId",
+            "prSet@presStyleLbl",
+            "prSet@presStyleIdx",
+            "prSet@presStyleCnt",
+            "presLayoutVars",
+        ],
+    ),
+    (
+        "which boxes of a SmartArt still wait for their text, and what they show until then",
+        &["prSet@phldr", "prSet@phldrT"],
+    ),
+    (
+        "in which group of the gallery the layout, style, and colours of a SmartArt are",
+        &["prSet@loCatId", "prSet@qsCatId", "prSet@csCatId"],
+    ),
     ("a field's copy of paragraph properties, which its paragraph has itself", &["fld/pPr"]),
     ("what PowerPoint computes", &["normAutofit@fontScale", "normAutofit@lnSpcReduction"]),
     (
@@ -1078,6 +1099,7 @@ mod tests {
             saved("powerpoint-styled.pptx"),
             pptdif_fixtures::everything().to_bytes(),
             pptdif_fixtures::charts().to_bytes(),
+            pptdif_fixtures::smartart().to_bytes(),
         ];
         let unread = ["ppt/notesMasters/", "ppt/presProps", "ppt/viewProps", "ppt/theme/theme2", "docProps/"];
         let mut left: Vec<&str> = UNCOUNTED.iter().flat_map(|(_, entries)| *entries).copied().collect();

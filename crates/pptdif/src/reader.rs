@@ -28,6 +28,9 @@ use crate::node::{self, Attribute, File, FileContent, Hash, Node, Reference, Sou
 use crate::{Error, ErrorCode, animation};
 
 mod chart;
+mod diagram;
+
+use diagram::Diagram;
 
 /// The files pptdif reads, as its messages name them.
 const PRESENTATION: package::Format =
@@ -153,7 +156,6 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         shows: HashMap::new(),
         files: HashMap::new(),
         drawings: HashMap::new(),
-        contents: HashMap::new(),
         charts: HashMap::new(),
         diagrams: HashMap::new(),
         overrides: HashMap::new(),
@@ -192,11 +194,7 @@ const FOLLOWED: &[&str] = &[
     "commentAuthors",
     "comments",
     "control",
-    "diagramColors",
     "diagramData",
-    "diagramDrawing",
-    "diagramLayout",
-    "diagramQuickStyle",
     "font",
     "hdphoto",
     "hyperlink",
@@ -231,6 +229,10 @@ const UNREAD: &[(&str, &[&str])] = &[
     (
         "the presets of the gallery that a chart's look was picked from; what they gave stands in the chart",
         &["chartStyle", "chartColorStyle"],
+    ),
+    (
+        "the definitions of a SmartArt's layout, style, and colours, which it names, and how PowerPoint drew it by them",
+        &["diagramLayout", "diagramQuickStyle", "diagramColors", "diagramDrawing"],
     ),
 ];
 
@@ -285,13 +287,11 @@ struct Reader<'p, R> {
     files: HashMap<(String, FileKind), Arc<File>>,
     /// What each VML drawing has, by the number of the shape.
     drawings: HashMap<String, Arc<HashMap<String, Drawn>>>,
-    /// What a part says, by its name, however many frames, relationships, and
-    /// slides name it: a hash of it all, a chart with the records it costs,
-    /// what a diagram's part names in turn (by the `r:` attribute that led to
-    /// it), and a theme override's settings.
-    contents: HashMap<String, u64>,
+    /// What a part says, by its name, however many frames and slides name it:
+    /// a chart and a `SmartArt` with the records they cost, and a theme
+    /// override's settings.
     charts: HashMap<String, (Arc<Chart>, usize)>,
-    diagrams: HashMap<(String, &'static str), Option<String>>,
+    diagrams: HashMap<String, (Diagram, usize)>,
     overrides: HashMap<String, Format>,
     /// Comment authors: `m:<guid>` for modern comments, `l:<id>` for legacy.
     authors: HashMap<String, String>,
@@ -524,18 +524,6 @@ impl<R: Read + Seek> Reader<'_, R> {
             }
         }
         Ok(())
-    }
-
-    /// A hash of all in an XML part that counts.
-    fn part_content(&mut self, part: &str) -> Result<u64, Error> {
-        if let Some(&hash) = self.contents.get(part) {
-            return Ok(hash);
-        }
-        let text = self.text(part)?;
-        let rels = self.pkg.relationships(part)?;
-        let hash = self.hash_text(&text, part, &rels)?;
-        self.contents.insert(part.to_owned(), hash);
-        Ok(hash)
     }
 
     fn hash_text(&mut self, text: &str, part: &str, rels: &Relationships) -> Result<u64, Error> {
@@ -1262,7 +1250,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                     shape.text_box = self.budget.share(body.text_box)?;
                     left.put(body.left);
                 }
-                "graphic" => self.graphic(xml, e, &mut shape, &mut about)?,
+                "graphic" => self.graphic(xml, e, &mut shape, &mut about, &mut look)?,
                 _ => {
                     let mut node = self.node(xml, e)?;
                     match node.name.as_str() {
@@ -1337,6 +1325,7 @@ impl<R: Read + Seek> Reader<'_, R> {
         e: Element,
         shape: &mut Shape,
         about: &mut Format,
+        look: &mut Format,
     ) -> Result<(), Error> {
         let mut left = self.start(xml.rels, e)?;
         while let Some(e) = xml.child()? {
@@ -1357,10 +1346,8 @@ impl<R: Read + Seek> Reader<'_, R> {
                         shape.chart = self.chart(xml.rels, &mut node)?;
                         data.put(node);
                     }
-                    "relIds" => {
-                        if let Some(diagram) = self.diagram(xml.rels, &mut node)? {
-                            about.insert("diagram".into(), diagram);
-                        }
+                    "relIds" if shape.text.is_none() => {
+                        self.diagram(&mut node, shape, about, look)?;
                         data.put(node);
                     }
                     // Unverified; TODO.md.
@@ -1401,63 +1388,39 @@ impl<R: Read + Seek> Reader<'_, R> {
         Ok(Some(chart))
     }
 
-    /// A `SmartArt` diagram by a hash over its parts: the data, layout, style,
-    /// and colours it names, and the drawing its data names.
-    fn diagram(&mut self, rels: &Relationships, node: &mut Node) -> Result<Option<String>, Error> {
-        let mut parts = Vec::new();
-        let mut name = String::from("diagram");
-        for id in ["dm", "lo", "qs", "cs"] {
-            let Some((_, Some(Target::Part(part)))) = node.target(id) else { continue };
-            match (id, self.named_by_diagram(&part, id)?) {
-                ("lo", Some(layout)) => name = layout,
-                ("dm", Some(drawing)) => {
-                    let drawing = rels.get(&drawing).filter(|r| !r.external);
-                    parts.extend(drawing.map(|rel| rel.target.clone()));
-                }
-                _ => {}
-            }
-            parts.push(part);
+    /// The `SmartArt` a frame names (`dgm:relIds`).
+    fn diagram(
+        &mut self,
+        node: &mut Node,
+        shape: &mut Shape,
+        about: &mut Format,
+        look: &mut Format,
+    ) -> Result<(), Error> {
+        // The data names the layout, the style, and the colours itself.
+        for definition in ["lo", "qs", "cs"] {
+            node.target(definition);
         }
-        if parts.is_empty() {
-            return Ok(None);
-        }
-        let mut hash = Hash::new();
-        for part in parts {
-            let _ = write!(hash, "{:016x}", self.part_content(&part)?);
-        }
-        Ok(Some(format!("{name}, {}", node::short(hash.finish()))))
-    }
-
-    /// What a part of a diagram names: a layout (`lo`) itself, and the data
-    /// (`dm`) the slide's relationship to the drawing.
-    fn named_by_diagram(&mut self, part: &str, id: &'static str) -> Result<Option<String>, Error> {
-        let key = (part.to_owned(), id);
-        if let Some(known) = self.diagrams.get(&key) {
-            return Ok(known.clone());
-        }
-        let none = Relationships::default();
-        let named = match id {
-            "lo" => {
-                let text = self.text(part)?;
-                let (_, root) = Source::open(&text, part, &none, &["layoutDef"])?;
-                // `urn:microsoft.com/office/officeart/2005/8/layout/process1`
-                root.attr("uniqueId").and_then(|id| id.rsplit('/').next()).map(str::to_owned)
-            }
-            "dm" => {
-                let text = self.text(part)?;
-                let mut xml = Source::unopened(&text, part, &none);
-                loop {
-                    match xml.next()? {
-                        Event::Start(e) if e.name == "dataModelExt" => break e.attr("relId").map(str::to_owned),
-                        Event::Eof => break None,
-                        _ => {}
-                    }
-                }
-            }
-            _ => None,
+        let Some((rid, target)) = node.target("dm") else { return Ok(()) };
+        let Some(Target::Part(part)) = target else {
+            about.insert("diagram".into(), target.map_or(rid, |t| t.to_string()));
+            return Ok(());
         };
-        self.diagrams.insert(key, named.clone());
-        Ok(named)
+        // As a chart, one that many frames show costs its records for each.
+        if let Some((_, cost)) = self.diagrams.get(&part) {
+            self.budget.take_n(*cost)?;
+        } else {
+            let left = self.budget.left;
+            let diagram = self.diagram_part(&part)?;
+            self.diagrams.insert(part.clone(), (diagram, left - self.budget.left));
+        }
+        let Diagram { text, about: more, look: its_look, fill, line } = &self.diagrams[&part].0;
+        shape.text = Some(text.clone());
+        shape.fill.clone_from(fill);
+        shape.line.clone_from(line);
+        let copy = |from: &Format, into: &mut Format| into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+        copy(more, about);
+        copy(its_look, look);
+        Ok(())
     }
 
     /// A picture's `blipFill`: its image, any crop, and what is done to it.

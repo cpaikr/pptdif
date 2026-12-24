@@ -1198,7 +1198,7 @@ fn listed(node: &Node) -> (String, Option<String>) {
 }
 
 /// A shape's own properties under the names a shape has them by.
-fn painted(mut own: Node, out: &mut Node) {
+pub(super) fn painted(mut own: Node, out: &mut Node) {
     for mut child in std::mem::take(&mut own.children) {
         match child.name.as_str() {
             "ln" => {

@@ -219,9 +219,12 @@ pub(super) fn below<'f>(format: &'f Format, path: &str) -> impl Iterator<Item = 
 }
 
 /// The outermost element around `key`, itself included, that `format` has
-/// nothing of.
+/// nothing of. What is said of a `SmartArt` and of a box in it is no element,
+/// so each of that is told by itself.
 fn lacking<'k>(key: &'k str, format: &Format) -> Option<&'k str> {
-    let ends = key.match_indices('.').map(|(at, _)| at).chain(std::iter::once(key.len()));
+    let is_element = |path: &str| !matches!(path.split('[').next(), Some("box" | "diagram"));
+    let around = key.match_indices('.').map(|(at, _)| at).filter(|&at| is_element(&key[..at]));
+    let ends = around.chain(std::iter::once(key.len()));
     ends.map(|end| &key[..end]).find(|path| below(format, path).next().is_none())
 }
 

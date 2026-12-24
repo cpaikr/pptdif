@@ -86,7 +86,7 @@ fn graphic_frames_take_their_kind_from_the_graphic_data() {
     assert_eq!(deck.slides[0].shapes[3].name, "Object 4");
     let warning = &not_shown(&deck).unwrap();
     assert_eq!(warning.code, "not_compared");
-    assert!(warning.message.contains("1 SmartArt diagram"), "{}", warning.message);
+    assert!(!warning.message.contains("SmartArt"), "`text` shows its text: {}", warning.message);
     assert!(warning.message.contains("1 embedded or linked object"), "{}", warning.message);
     assert!(warning.message.contains("1 other graphic frame"), "{}", warning.message);
 }

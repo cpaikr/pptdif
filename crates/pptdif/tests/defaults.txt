@@ -118,3 +118,13 @@ cx:layoutPr/visibility: connectorLines meanLine meanMarker nonoutliers outliers
 cx:legend: align=ctr overlay=0 pos=r
 cx:numFmt: sourceLinked
 cx:valueColorPositions: count=2
+dgm:animLvl: val=none
+dgm:animOne: val=one
+dgm:bulletEnabled dgm:orgChart: val=false
+dgm:chMax dgm:chPref: val=-1
+dgm:cxn: parTransId=0 presId= sibTransId=0 type=parOf
+dgm:dir: val=norm
+dgm:hierBranch: val=std
+dgm:prSet: coherent3DOff custFlipHor custFlipVert custT phldr
+dgm:pt: cxnId=0 type=node
+dgm:resizeHandles: val=rel

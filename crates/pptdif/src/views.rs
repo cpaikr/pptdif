@@ -62,7 +62,6 @@ pub fn not_shown(deck: &Presentation) -> Option<Warning> {
     let shapes = || deck.slides.iter().flat_map(Slide::all_shapes);
     let of_kind = |kind| shapes().filter(|s| s.kind == kind).count();
     let counted = [
-        (of_kind(ShapeKind::Diagram), "SmartArt diagram", "SmartArt diagrams"),
         (of_kind(ShapeKind::OleObject), "embedded or linked object", "embedded or linked objects"),
         (shapes().filter(|s| s.media).count(), "video or audio clip", "video or audio clips"),
         (of_kind(ShapeKind::Ink), "ink drawing", "ink drawings"),

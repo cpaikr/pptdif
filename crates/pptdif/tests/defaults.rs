@@ -6,7 +6,7 @@ mod common;
 
 use common::{assert_mirrors, compare, count, edited, read, said};
 use pptdif::model::Presentation;
-use pptdif_fixtures::{RawDeck, RawSlide, charts, everything, members, placeholder_def, stored, table};
+use pptdif_fixtures::{RawDeck, RawSlide, charts, everything, members, placeholder_def, smartart, stored, table};
 
 /// The defaults and the attributes that are true or false, taken from the
 /// schemas and written apart from what the reader goes by.
@@ -99,6 +99,7 @@ fn all_rewritten(deck: &[(String, Vec<u8>)], way: Way, takes: &mut dyn FnMut(&st
         "ppt/theme/theme",
         "ppt/charts/",
         "ppt/drawings/drawing",
+        "ppt/diagrams/data",
     ];
     let mut deck = deck.to_vec();
     for (name, content) in &mut deck {
@@ -117,6 +118,7 @@ fn a_default_written_out_or_left_out_is_no_difference() {
         ("powerpoint-styled.pptx", saved("powerpoint-styled.pptx").unwrap()),
         ("everything", everything().to_bytes()),
         ("charts", charts().to_bytes()),
+        ("smartart", smartart().to_bytes()),
     ];
     let mut tried = [0; 2];
     for (name, bytes) in decks {

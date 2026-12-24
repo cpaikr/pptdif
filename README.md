@@ -63,10 +63,11 @@ the CLI. See [PLAN.md](PLAN.md).
   by image content, charts (series and figures as last drawn, axes, labels,
   legend, looks, and whether the workbook behind them is the same), comments with their authors and
   replies, a slide's background, transition, and animations, and the deck's
-  size, sections, and custom shows. SmartArt, embedded objects, media, ink,
-  and macros are compared by their content and listed as different, not by
-  what differs in them. Whatever else differs is listed under the file
-  format's own name for it;
+  size, sections, and custom shows. A SmartArt compares as the text of its
+  boxes, its layout, style, and colours, and what was done to a box by hand.
+  Embedded objects, media, ink, and macros are compared by their content and
+  listed as different, not by what differs in them. Whatever else differs is
+  listed under the file format's own name for it;
   [comparing.md](skills/pptdif/references/comparing.md#what-doesnt-count)
   says what doesn't count. Formatting and
   geometry show the values in effect, inherited through the layout,

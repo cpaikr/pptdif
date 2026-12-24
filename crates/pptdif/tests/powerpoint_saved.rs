@@ -156,7 +156,7 @@ fn shapes_frames_and_groups() {
     assert!(deck.warnings.is_empty());
     let left_out = pptdif::views::not_shown(&deck).unwrap();
     assert_eq!(left_out.code, "not_compared");
-    let named = "not shown here: 1 SmartArt diagram, 1 slide's animations; ";
+    let named = "not shown here: 1 slide's animations; ";
     assert!(left_out.message.starts_with(named), "{}", left_out.message);
 }
 
