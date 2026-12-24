@@ -355,6 +355,197 @@ fn a_series_pairs_across_the_plots_of_a_combined_chart() {
     assert_eq!(said(&bars, &all_lines), [r#"chart kinds: ["barChart"] => ["lineChart"]"#]);
 }
 
+/// A chart of one plot, with the axes that PowerPoint gives it, and `scale`
+/// and `more` in the axis of the values.
+fn of_kind(kind: &str, settings: &str, scale: &str, more: &str) -> Presentation {
+    let along = match kind {
+        "scatterChart" => {
+            r#"<c:valAx><c:axId val="1"/><c:delete val="0"/><c:axPos val="b"/><c:crossBetween val="midCat"/></c:valAx>"#
+        }
+        "dates" => {
+            r#"<c:dateAx><c:axId val="1"/><c:delete val="0"/><c:axPos val="b"/><c:auto val="1"/><c:lblOffset val="100"/><c:baseTimeUnit val="months"/></c:dateAx>"#
+        }
+        _ => {
+            r#"<c:catAx><c:axId val="1"/><c:delete val="0"/><c:axPos val="b"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>"#
+        }
+    };
+    let axes = match kind {
+        "pieChart" => String::new(),
+        _ => format!(
+            r#"{along}<c:valAx><c:axId val="2"/><c:scaling>{scale}</c:scaling><c:delete val="0"/><c:axPos val="l"/>{more}<c:crossBetween val="between"/></c:valAx>"#
+        ),
+    };
+    let kind = if kind == "dates" { "barChart" } else { kind };
+    charted(&format!(
+        r#"<c:plotArea><c:{kind}>{settings}{}<c:axId val="1"/><c:axId val="2"/></c:{kind}>{axes}</c:plotArea>"#,
+        series("Timber", 0, "Q1 Q2", &[1.0, 2.0])
+    ))
+}
+
+const BARS: &str = r#"<c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:gapWidth val="80"/><c:overlap val="-20"/>"#;
+const LINES: &str = r#"<c:grouping val="standard"/><c:varyColors val="0"/><c:marker val="1"/>"#;
+
+/// A line has no gaps, and a pie has no axes: that is said with the kind.
+#[test]
+fn what_another_kind_of_chart_cannot_have_follows_from_the_kind() {
+    let bars = of_kind("barChart", BARS, "", "");
+    let kinds = |other: &str| format!(r#"chart kinds: ["barChart"] => ["{other}"]"#);
+    let solid = r#"<c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:gapWidth val="80"/><c:gapDepth val="50"/><c:shape val="box"/>"#;
+    let points = r#"<c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>"#;
+    for (kind, settings, more) in [
+        ("lineChart", LINES, None),
+        ("areaChart", r#"<c:grouping val="standard"/><c:varyColors val="0"/><c:dropLines/>"#, None),
+        ("bar3DChart", solid, None),
+        ("pieChart", r#"<c:varyColors val="0"/><c:firstSliceAng val="90"/>"#, None),
+        // Its other axis goes by values too.
+        ("scatterChart", points, None),
+        // Each can have this, so it isn't the kind that tells.
+        (
+            "lineChart",
+            r#"<c:grouping val="stacked"/><c:varyColors val="0"/>"#,
+            Some(r#"chart grouping: "clustered" => "stacked""#),
+        ),
+        (
+            "areaChart",
+            r#"<c:grouping val="standard"/><c:varyColors val="1"/>"#,
+            Some(r#"format varyColors: "0" => "1""#),
+        ),
+    ] {
+        let other = of_kind(kind, settings, "", "");
+        assert_mirrors(&bars, &other);
+        let expected: Vec<String> = std::iter::once(kinds(kind)).chain(more.map(str::to_owned)).collect();
+        assert_eq!(lines(&compare(&bars, &other)), expected);
+    }
+    // A pie shows no trend and no table of its figures, which a line can.
+    let with = |kind: &str, trend: &str, table: &str| {
+        let series = series("Timber", 0, "Q1 Q2", &[1.0, 2.0]).replace("<c:cat>", &format!("{trend}<c:cat>"));
+        charted(&format!("<c:plotArea><c:{kind}>{series}</c:{kind}>{table}</c:plotArea>"))
+    };
+    let trend = r#"<c:trendline><c:trendlineType val="linear"/></c:trendline><c:errBars><c:errValType val="stdErr"/></c:errBars>"#;
+    let base = with("barChart", trend, "<c:dTable/>");
+    assert_eq!(lines(&compare(&base, &with("pieChart", "", ""))), [kinds("pieChart")]);
+    assert_eq!(lines(&compare(&base, &with("lineChart", "", ""))).len(), 4);
+    // An axis of dates has other settings than one of categories.
+    let dates = of_kind("dates", BARS, "", "");
+    assert_mirrors(&bars, &dates);
+    assert_eq!(lines(&compare(&bars, &dates)), [r#"chart categoryAxis.type: "category" => "date""#,]);
+}
+
+/// Whoever turns bars into a line may fix the scale at the same time.
+#[test]
+fn what_changed_together_with_the_kind_is_said() {
+    let title = "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Tonnes</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+    let percent = r#"<c:numFmt formatCode="0%" sourceLinked="0"/>"#;
+    for (kind, settings) in [
+        ("lineChart", LINES),
+        ("scatterChart", r#"<c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>"#),
+        ("bar3DChart", BARS),
+        ("radarChart", r#"<c:radarStyle val="marker"/><c:varyColors val="0"/>"#),
+    ] {
+        for (scale, more, expected) in [
+            (r#"<c:max val="10"/>"#, "", r#"chart valueAxis.max: null => "10""#),
+            (r#"<c:min val="2"/>"#, "", r#"chart valueAxis.min: null => "2""#),
+            ("", title, r#"chart valueAxis.title: null => "Tonnes""#),
+            ("", percent, r#"chart valueAxis.numberFormat: null => "0%, sourceLinked=0""#),
+            ("", "<c:majorGridlines/>", r#"format valueAxis.majorGridlines: null => "1""#),
+        ] {
+            let kinds = format!(r#"chart kinds: ["barChart"] => ["{kind}"]"#);
+            let (base, other) = (of_kind("barChart", BARS, "", ""), of_kind(kind, settings, scale, more));
+            assert_mirrors(&base, &other);
+            assert_eq!(lines(&compare(&base, &other)), [kinds.as_str(), expected], "{kind}");
+            // And what was taken off with it.
+            let (base, other) = (of_kind("barChart", BARS, scale, more), of_kind(kind, settings, "", ""));
+            let (name, value) = expected.split_once(": null => ").unwrap();
+            let gone = format!("{name}: {value} => null");
+            assert_eq!(lines(&compare(&base, &other)), [kinds, gone], "{kind}");
+        }
+    }
+    // The newer kinds alike.
+    let newer = |kind: &str, scale: &str| {
+        let axes = format!(
+            r#"</cx:plotAreaRegion><cx:axis id="0"><cx:catScaling/></cx:axis><cx:axis id="1"><cx:valScaling{scale}/></cx:axis>"#
+        );
+        let chart = newer_chart("", &format!(r#"<cx:series layoutId="{kind}"/>"#));
+        read(&RawDeck::new().slide(newer_slide(&chart.replace("</cx:plotAreaRegion>", &axes))))
+    };
+    let (base, other) = (newer("waterfall", ""), newer("boxWhisker", r#" max="200""#));
+    assert_mirrors(&base, &other);
+    assert_eq!(
+        lines(&compare(&base, &other)),
+        [r#"chart kinds: ["waterfall"] => ["boxWhisker"]"#, r#"chart valueAxis.max: null => "200""#]
+    );
+}
+
+/// In a chart of several plots each compares with the one of its kind,
+/// wherever that is.
+#[test]
+fn the_plots_of_a_combined_chart_compare_by_their_kind() {
+    let with = |plots: &[(&str, &str)]| {
+        let plots: Vec<String> =
+            plots.iter().map(|(kind, settings)| format!("<c:{kind}>{settings}</c:{kind}>")).collect();
+        charted(&format!("<c:plotArea>{}</c:plotArea>", plots.concat()))
+    };
+    let said = |a: &[(&str, &str)], b: &[(&str, &str)]| {
+        let (a, b) = (with(a), with(b));
+        assert_mirrors(&a, &b);
+        lines(&compare(&a, &b))
+    };
+    let wide = BARS.replace(r#"gapWidth val="80""#, r#"gapWidth val="200""#);
+    let area = ("areaChart", r#"<c:grouping val="standard"/><c:varyColors val="1"/>"#);
+    let wider = r#"gapWidth: "80" => "200""#;
+    for (base, other) in [
+        (vec![("barChart", BARS)], vec![area, ("barChart", wide.as_str())]),
+        (vec![("barChart", BARS), ("lineChart", LINES)], vec![area, ("barChart", wide.as_str()), ("lineChart", LINES)]),
+    ] {
+        let said = said(&base, &other);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("chart kinds: ") && said[1].ends_with(wider), "{said:?}");
+    }
+    // The k-th of two of a kind with the k-th.
+    let two = [("barChart", BARS), ("barChart", BARS)];
+    assert_eq!(said(&two, &[("barChart", BARS), ("barChart", &wide)]), [format!("format plot[2].{wider}")]);
+}
+
+/// A title is told once, whatever else it says, and what differs in one that
+/// both have goes by its own name.
+#[test]
+fn a_title_is_said_once() {
+    let words = |words: &str, looks: &str, overlay: &str| {
+        format!(
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r>{looks}<a:t>{words}</a:t></a:r></a:p></c:rich></c:tx>{overlay}</c:title>"
+        )
+    };
+    let (large, over) = (r#"<a:rPr sz="1400"/>"#, r#"<c:overlay val="0"/>"#);
+    let plot = format!("<c:plotArea><c:barChart>{}</c:barChart></c:plotArea>", series("Timber", 0, "Q1", &[1.0]));
+    let said = |a: &str, b: &str| {
+        let (a, b) = (charted(&format!("{a}{plot}")), charted(&format!("{b}{plot}")));
+        assert_mirrors(&a, &b);
+        lines(&compare(&a, &b))
+    };
+    let (bare, full, automatic) =
+        (words("Sales", "", ""), words("Sales", large, over), format!("<c:title>{over}</c:title>"));
+    assert_eq!(said("", &bare), [r#"chart title: null => "Sales""#]);
+    assert_eq!(said("", &full), [r#"chart title: null => "Sales""#]);
+    assert_eq!(said("", &automatic), [r#"chart title: null => "automatic=1, overlay=0""#]);
+    assert_eq!(said(&full, &words("Costs", large, over)), [r#"chart title: "Sales" => "Costs""#]);
+    // The chart shows the name of its series from then on.
+    assert_eq!(
+        said(&words("Sales", "", over), &automatic),
+        [r#"chart title: "Sales" => null"#, r#"chart title.automatic: null => "1""#]
+    );
+    assert_eq!(
+        said(&bare, &full),
+        [r#"format title.overlay: null => "0""#, r#"format title.text: null => "size=14pt""#]
+    );
+    // A newer chart writes what goes without saying.
+    let (start, end) = ("<cx:title", "</cx:title>");
+    let deck = charts();
+    let xml = members(&deck.to_bytes()).into_iter().find(|(name, _)| name == WATERFALL).unwrap().1;
+    let xml = std::str::from_utf8(&xml).unwrap();
+    let own = &xml[xml.find(start).unwrap()..xml.find(end).unwrap() + end.len()];
+    assert_eq!(said_of(&[(WATERFALL, own, "")]), [r#"chart title: "From year to year" => null"#]);
+}
+
 /// `c:order` ranks the series, and the file may hold them in any order.
 #[test]
 fn the_order_of_series_is_their_rank() {
@@ -369,10 +560,66 @@ fn the_order_of_series_is_their_rank() {
     assert_mirrors(&base, &moved);
     assert_eq!(lines(&compare(&base, &moved)), ["chart [East] order: 3 => 1"]);
     let fewer = bars(&[("North", 0), ("South", 1)]);
-    assert_eq!(lines(&compare(&base, &fewer)), ["chart [East] OnlyBase"]);
+    assert_eq!(lines(&compare(&base, &fewer)), ["chart [East] values: [1.0] => null"]);
     let c = compare(&fewer, &base);
     let [added] = of(&c, Kind::Chart)[..] else { panic!("{:?}", changes(&c)) };
     assert_eq!((added.status, added.other.as_ref().unwrap().text.as_deref()), (Status::OnlyOther, Some("East")));
+}
+
+/// A series that comes or goes says what it adds to the chart.
+#[test]
+fn a_series_that_only_one_side_has_brings_its_figures() {
+    let axes = r#"<c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx><c:catAx><c:axId val="3"/></c:catAx><c:valAx><c:axId val="4"/></c:valAx>"#;
+    let with = |more: &[String], lines: &str| {
+        let line = match lines {
+            "" => String::new(),
+            lines => format!(r#"<c:lineChart>{lines}<c:axId val="3"/><c:axId val="4"/></c:lineChart>"#),
+        };
+        charted(&format!(
+            r#"<c:plotArea><c:barChart>{}{}<c:axId val="1"/><c:axId val="2"/></c:barChart>{line}{axes}</c:plotArea>"#,
+            series("Timber", 0, "Q1 Q2", &[1.0, 2.0]),
+            more.concat()
+        ))
+    };
+    let said = |a: &Presentation, b: &Presentation| {
+        assert_mirrors(a, b);
+        lines(&compare(a, b))
+    };
+    let base = with(&[], "");
+    // Its categories are those of the others, so they say nothing.
+    let steel = series("Steel", 1, "Q1 Q2", &[3.0, 4.0]);
+    assert_eq!(said(&base, &with(std::slice::from_ref(&steel), "")), ["chart [Steel] values: null => [3.0,4.0]"]);
+    let own = series("Steel", 1, "North South", &[3.0, 4.0]);
+    assert_eq!(
+        said(&base, &with(&[own], "")),
+        [r#"chart [Steel] categories: null => ["North","South"]"#, "chart [Steel] values: null => [3.0,4.0]"]
+    );
+    let on_second = said(&base, &with(&[], &steel));
+    assert_eq!(
+        on_second[on_second.len() - 3..],
+        [
+            r#"chart [Steel] kind: null => "lineChart""#,
+            "chart [Steel] secondaryAxis: null => true",
+            "chart [Steel] values: null => [3.0,4.0]",
+        ]
+    );
+    // The first series of a chart brings the categories of the chart.
+    let titled = |series: &str| {
+        let title =
+            "<c:title><c:tx><c:rich><a:p><a:r><a:t>Use of materials</a:t></a:r></a:p></c:rich></c:tx></c:title>";
+        charted(&format!("{title}<c:plotArea><c:barChart>{series}</c:barChart></c:plotArea>"))
+    };
+    let (none, some) = (titled(""), titled(&format!("{steel}{}", steel.replace("Steel", "Sand"))));
+    assert_eq!(
+        said(&none, &some),
+        [
+            r#"chart categories: null => ["Q1","Q2"]"#,
+            "chart [Steel] values: null => [3.0,4.0]",
+            "chart [Sand] values: null => [3.0,4.0]",
+        ]
+    );
+    let unnamed = titled("<c:ser><c:tx><c:v>Steel</c:v></c:tx><c:val><c:numRef/></c:val></c:ser>");
+    assert_eq!(said(&none, &unnamed), ["chart [Steel] OnlyOther"], "it has no categories to name");
 }
 
 /// PowerPoint keeps a series that is filtered out in an extension.
@@ -507,6 +754,37 @@ fn a_default_written_out_says_nothing() {
         said_of(&[(COMBINED, r#"<c:autoTitleDeleted val="0"/>"#, "")]),
         [r#"chart autoTitleDeleted: "0" => null"#]
     );
+}
+
+/// Programs write one number with more digits or fewer.
+#[test]
+fn a_number_written_with_other_digits_says_nothing() {
+    let points = |kind: &str, numbers: [&str; 2]| {
+        format!(
+            r#"<c:{kind}><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:pt idx="0"><c:v>{}</c:v></c:pt><c:pt idx="1"><c:v>{}</c:v></c:pt></c:numCache></c:numRef></c:{kind}>"#,
+            numbers[0], numbers[1]
+        )
+    };
+    let with = |first: &str, half: &str| {
+        let bars = format!(
+            r#"<c:errBars><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="{first}"/></c:errBars><c:errBars><c:errDir val="x"/>{}</c:errBars>"#,
+            points("plus", [first, half])
+        );
+        let (x, y, sizes) =
+            (points("xVal", [first, half]), points("yVal", [first, half]), points("bubbleSize", [first, half]));
+        charted(&format!("<c:plotArea><c:bubbleChart><c:ser>{bars}{x}{y}{sizes}</c:ser></c:bubbleChart></c:plotArea>"))
+    };
+    let base = with("2020", "0.1");
+    for (first, half) in [("2020.0", "0.10000000000000001"), ("2.02E3", "1E-1"), (" 2020 ", ".1")] {
+        assert_eq!(lines(&compare(&base, &with(first, half))), [""; 0], "{first}");
+    }
+    assert_eq!(*chart_of(&with("2.02E3", ".1")).series[0].categories, ["2020", "0.1"]);
+    // Few digits in the file are not to be hundreds here.
+    assert_eq!(*chart_of(&with("1E300", "1.0e-300")).series[0].categories, ["1e300", "1e-300"]);
+    assert_eq!(lines(&compare(&base, &with("2020", "0.2"))).len(), 4);
+    for (part, from, to) in [(OTHERS, ">42<", ">42.0<"), (OTHERS, r#"binSize val="2""#, r#"binSize val="2.0""#)] {
+        assert_eq!(said_of(&[(part, from, to)]), [""; 0], "{to}");
+    }
 }
 
 #[test]
@@ -663,37 +941,6 @@ fn values_that_are_no_numbers_are_kept() {
     assert_eq!(lines(&compare(&with("#N/A"), &with("#REF!"))), [r##"chart values: ["#N/A"] => ["#REF!"]"##]);
 }
 
-/// Programs write one number with more digits or fewer.
-#[test]
-fn a_number_written_with_other_digits_says_nothing() {
-    let points = |kind: &str, numbers: [&str; 2]| {
-        format!(
-            r#"<c:{kind}><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:pt idx="0"><c:v>{}</c:v></c:pt><c:pt idx="1"><c:v>{}</c:v></c:pt></c:numCache></c:numRef></c:{kind}>"#,
-            numbers[0], numbers[1]
-        )
-    };
-    let with = |first: &str, half: &str| {
-        let bars = format!(
-            r#"<c:errBars><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="{first}"/></c:errBars><c:errBars><c:errDir val="x"/>{}</c:errBars>"#,
-            points("plus", [first, half])
-        );
-        let (x, y, sizes) =
-            (points("xVal", [first, half]), points("yVal", [first, half]), points("bubbleSize", [first, half]));
-        charted(&format!("<c:plotArea><c:bubbleChart><c:ser>{bars}{x}{y}{sizes}</c:ser></c:bubbleChart></c:plotArea>"))
-    };
-    let base = with("2020", "0.1");
-    for (first, half) in [("2020.0", "0.10000000000000001"), ("2.02E3", "1E-1"), (" 2020 ", ".1")] {
-        assert_eq!(lines(&compare(&base, &with(first, half))), [""; 0], "{first}");
-    }
-    assert_eq!(*chart_of(&with("2.02E3", ".1")).series[0].categories, ["2020", "0.1"]);
-    // Few digits in the file are not to be hundreds here.
-    assert_eq!(*chart_of(&with("1E300", "1.0e-300")).series[0].categories, ["1e300", "1e-300"]);
-    assert_eq!(lines(&compare(&base, &with("2020", "0.2"))).len(), 4);
-    for (part, from, to) in [(OTHERS, ">42<", ">42.0<"), (OTHERS, r#"binSize val="2""#, r#"binSize val="2.0""#)] {
-        assert_eq!(said_of(&[(part, from, to)]), [""; 0], "{to}");
-    }
-}
-
 #[test]
 fn a_newer_chart_shows_in_the_text_view() {
     let deck = read(&charts());
@@ -714,10 +961,29 @@ fn a_newer_chart_shows_in_the_text_view() {
 #[test]
 fn a_chart_that_turned_into_a_newer_kind_pairs() {
     let part = chart_part(&["Opening", "Closing"], &[("Budget", &[120.0, 90.0])]);
-    let older = deck(vec![slide_of(&part)]);
-    let newer = r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chartData><cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="2"><cx:pt idx="0">Opening</cx:pt><cx:pt idx="1">Closing</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="2"><cx:pt idx="0">120</cx:pt><cx:pt idx="1">90</cx:pt></cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion><cx:series layoutId="funnel"><cx:tx><cx:txData><cx:v>Budget</cx:v></cx:txData></cx:tx><cx:dataId val="0"/></cx:series></cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#;
-    let slide = RawSlide::new(1, &newer_chart_frame(7, "Spend", "rIdC"));
-    let newer = deck(vec![slide.part("rIdC", "chartEx", "charts/chartEx1.xml", newer.as_bytes())]);
-    assert_mirrors(&older, &newer);
-    assert_eq!(said(&compare(&older, &newer)), [r#"chart kinds: ["barChart"] => ["funnel"]"#]);
+    let data = r#"<cx:data id="0"><cx:strDim type="cat"><cx:lvl ptCount="2"><cx:pt idx="0">Opening</cx:pt><cx:pt idx="1">Closing</cx:pt></cx:lvl></cx:strDim><cx:numDim type="val"><cx:lvl ptCount="2"><cx:pt idx="0">120</cx:pt><cx:pt idx="1">90</cx:pt></cx:lvl></cx:numDim></cx:data>"#;
+    let series = r#"<cx:series layoutId="waterfall"><cx:tx><cx:txData><cx:v>Budget</cx:v></cx:txData></cx:tx><cx:dataId val="0"/></cx:series>"#;
+    let newer = newer_chart(data, series);
+    let kinds = r#"chart kinds: ["barChart"] => ["waterfall"]"#;
+    let turned = |part: &str, newer: &str| {
+        let (older, newer) = (deck(vec![slide_of(part)]), deck(vec![newer_slide(newer)]));
+        assert_mirrors(&older, &newer);
+        said(&compare(&older, &newer))
+    };
+    assert_eq!(turned(&part, &newer), [kinds]);
+    // The two have other words for much that is the same, but not for this.
+    let older = format!(
+        r#"<c:chartSpace {NAMESPACE}><c:roundedCorners val="0"/><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:barChart>{BARS}{}<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:delete val="0"/><c:axPos val="b"/><c:majorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crosses val="autoZero"/><c:auto val="1"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:max val="200"/></c:scaling><c:delete val="1"/><c:axPos val="l"/><c:crossBetween val="between"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>"#,
+        self::series("Budget", 0, "Opening Closing", &[120.0, 90.0])
+    );
+    let axes = r#"</cx:plotAreaRegion><cx:axis id="0"><cx:catScaling gapWidth="0.5"/><cx:tickLabels/></cx:axis><cx:axis id="1"><cx:valScaling/><cx:tickLabels/></cx:axis>"#;
+    assert_eq!(
+        turned(&older, &newer.replace("</cx:plotAreaRegion>", axes)),
+        [
+            kinds,
+            r#"chart valueAxis.hidden: "1" => null"#,
+            r#"chart valueAxis.max: "200" => null"#,
+            r#"chart valueAxis.tickLabels: null => "1""#,
+        ]
+    );
 }

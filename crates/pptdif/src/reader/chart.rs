@@ -19,7 +19,7 @@ use super::{
     FILLS, Reader, adjustments, collect_text, line, link, paragraph_format, run_format, text_box, theme_overrides,
 };
 use crate::inherit::inherit;
-use crate::model::{Chart, Format, Line, Series};
+use crate::model::{Chart, Format, Line, Plot, Series};
 use crate::node::{self, Node, Reference, Source, Target, settled};
 use crate::{Error, ErrorCode};
 
@@ -34,9 +34,11 @@ const TEXT_COST: usize = 16;
 #[derive(Default)]
 struct Draft {
     kinds: Vec<String>,
+    /// What each plot says, by path, looks and all.
+    plots: Vec<Format>,
     title: Option<String>,
     series: Vec<Drawn>,
-    /// What the chart says besides, by path, looks and all.
+    /// What the chart says besides.
     said: Format,
     /// Its dates count from 1904.
     from_1904: bool,
@@ -149,15 +151,20 @@ impl<R: Read + Seek> Reader<'_, R> {
     }
 
     fn finish_chart(&mut self, draft: Draft) -> Result<Chart, Error> {
-        let Draft { kinds, title, series: mut drawn, said, .. } = draft;
+        let Draft { kinds, plots: said_of_plots, title, series: mut drawn, said, .. } = draft;
         drawn.sort_by_key(|d| d.order.unwrap_or(usize::MAX));
         let mut series = Vec::with_capacity(drawn.len());
         for Drawn { series: mut one, said, .. } in drawn {
             (one.about, one.look) = self.by_kind(said)?;
             series.push(one);
         }
+        let mut plots = Vec::with_capacity(said_of_plots.len());
+        for said in said_of_plots {
+            let (about, look) = self.by_kind(said)?;
+            plots.push(Plot { about, look });
+        }
         let (about, look) = self.by_kind(said)?;
-        Ok(Chart { kinds, title, series, about, look })
+        Ok(Chart { kinds, plots, title, series, about, look })
     }
 
     /// What says something and what is only looks, apart.
@@ -184,8 +191,11 @@ impl<R: Read + Seek> Reader<'_, R> {
                 if words.is_none() && !title.children.iter().any(|c| c.name == "blank") {
                     title.children.push(Node::said("automatic", "1"));
                 }
+                // Words alone are no more than what is taken out here.
+                if words.is_none() || !title.is_bare() {
+                    titles.push(title);
+                }
                 draft.title = draft.title.take().or(words);
-                titles.push(title);
             } else {
                 left.children.push(node);
             }
@@ -288,11 +298,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                 }
             }
         }
-        let n = draft.kinds.len();
-        draft.said.extend(said.into_iter().map(|(path, value)| {
-            let path = if n == 1 { path } else { format!("plot[{n}].{path}").into() };
-            (path, value)
-        }));
+        draft.plots.push(said);
         Ok(ids)
     }
 

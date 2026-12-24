@@ -45,8 +45,9 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     layouts, and each slide's shape tree, notes, and comments, into the
     model. [reader/chart.rs](crates/pptdif/src/reader/chart.rs) reads a chart
     of the older or the newer kind (`c:chartSpace`, `cx:chartSpace`): its
-    kinds, title, and series, and everything else by path, apart by whether it
-    changes what one reads off the chart or only its looks.
+    kinds, title, and series, and everything else by path, on the chart, the plot,
+    or the series, apart by whether it changes what one reads off the chart or only
+    its looks.
     [reader/diagram.rs](crates/pptdif/src/reader/diagram.rs) reads a SmartArt
     (`dgm:dataModel`): its boxes, in the order of its connections, as the
     paragraphs of the shape, and what is said of a box as formatting of them;
@@ -80,8 +81,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     paragraph changes, ids, and the `compare` listing, over
     [diff/objects.rs](crates/pptdif/src/diff/objects.rs) (geometry, looks,
     pictures, tables, z-order and groups, comments),
-    [diff/charts.rs](crates/pptdif/src/diff/charts.rs) (the series of two charts
-    paired, and what follows from another kind of chart left out),
+    [diff/charts.rs](crates/pptdif/src/diff/charts.rs) (the plots and series of two
+    charts paired, and what another kind of chart can't have left out),
     [diff/text.rs](crates/pptdif/src/diff/text.rs) (links on text, and the
     formatting of what two paragraphs both say and of words that gave way to
     others),

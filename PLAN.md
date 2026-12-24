@@ -270,7 +270,7 @@ exit codes are `dif-cli`'s.
   whether it is filtered out, and the cached categories and values with their
   number formats), whether the part is of the older kind or the newer
   (`cx:chartSpace`). A date among the categories is kept as a date. Everything
-  else is under its path, on the chart or on the series, in two sets: what
+  else is under its path, on the chart, the plot, or the series, in two sets: what
   changes what one reads off the chart, and what only changes its looks. An axis
   goes by what it is (`secondaryValueAxis`), a point by its place in the figures.
   The embedded workbook holds a size and a hash; the skill may hand it to

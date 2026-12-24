@@ -357,18 +357,28 @@ pub struct Series {
     pub look: Arc<Format>,
 }
 
+/// What one plot of a chart says besides its series: whether they are
+/// stacked, how wide the gaps between bars are.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Plot {
+    pub about: Arc<Format>,
+    pub look: Arc<Format>,
+}
+
 /// A chart as PowerPoint last drew it, not its workbook.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chart {
     /// The kinds of its plots, such as `barChart` or `lineChart`, or of the
     /// series of a newer chart, such as `waterfall`.
     pub kinds: Vec<String>,
+    /// Its plots, by the position of their kind. The newer charts have none.
+    pub plots: Vec<Plot>,
     /// Its paragraphs joined by a line break.
     pub title: Option<String>,
     /// In the order PowerPoint draws and lists them.
     pub series: Vec<Series>,
-    /// What else changes what one reads off it: its axes, stacking, legend,
-    /// and labels, the workbook behind it, and shapes drawn on it.
+    /// What else changes what one reads off it: its axes and legend, the
+    /// workbook behind it, and shapes drawn on it.
     pub about: Arc<Format>,
     /// What only changes how it looks.
     pub look: Arc<Format>,
