@@ -13,6 +13,20 @@ pub(crate) struct Placed {
     pub degrees: f64,
 }
 
+/// A point in EMU: lengths closer than this are the same to the eye.
+pub(crate) const NEAR: f64 = 12_700.0;
+
+impl Placed {
+    /// How much of the place of either is the other's too, 0 to 1. A line has
+    /// no height, so each side counts as somewhat longer than it is.
+    pub(crate) fn overlap(&self, other: &Self) -> f64 {
+        let shared = |a: f64, la: f64, b: f64, lb: f64| ((a + la).min(b + lb) - a.max(b) + NEAR).max(0.0);
+        let both = shared(self.x, self.cx, other.x, other.cx) * shared(self.y, self.cy, other.y, other.cy);
+        let area = |p: &Self| (p.cx + NEAR) * (p.cy + NEAR);
+        both / (area(self) + area(other) - both)
+    }
+}
+
 /// Maps a group's child coordinates onto the slide.
 #[derive(Clone, Copy)]
 struct Frame {

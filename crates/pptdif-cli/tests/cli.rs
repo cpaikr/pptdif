@@ -377,29 +377,22 @@ fn the_report_shows_what_slide_and_kind_select() {
 
 #[test]
 fn a_rewritten_slide_is_marked_for_review_in_all_formats() {
-    use pptdif_fixtures::{RawDeck, RawSlide, text_shape};
+    use pptdif_fixtures::{RawDeck, content_slide};
     let dir = Work::new();
-    let write = |name, text| {
-        dir.file(
-            name,
-            &RawDeck::new()
-                .slide(RawSlide::new(1, &text_shape(2, "End", None, text)))
-                .slide(RawSlide::new(
-                    1,
-                    &text_shape(3, "Note", None, &format!("Travel reimbursement guidelines {name}")),
-                ))
-                .to_bytes(),
-        )
+    // Translated, between two slides that say which it is.
+    let write = |name, chapter: &[&str]| {
+        let slides = [content_slide("Water", &["Part 6"]), content_slide("Harbour", &["Timber railings"])];
+        let chapters = chapter.iter().zip(["Part 7", "Email"]).map(|(title, text)| content_slide(title, &[text]));
+        dir.file(name, &slides.into_iter().chain(chapters).fold(RawDeck::new(), RawDeck::slide).to_bytes())
     };
-    let a = write("a.pptx", "Annual science festival 2011");
-    let b = write("b.pptx", "Annual science festival 2012");
+    let a = write("a.pptx", &["Drought"]);
+    let b = write("b.pptx", &["가뭄", "Contact"]);
     let report = dir.0.join("pairs.html");
     let result = envelope(&pptdif(["compare", s(&a), s(&b), "--limit", "1"]));
     assert_eq!(result["result"]["slides"][0]["inferred"], true);
-    assert_eq!(result["result"]["slides"][1]["inferred"], true);
+    assert_eq!(result["result"]["slides"][1]["inferred"], Value::Null);
     let text = pptdif(["compare", s(&a), s(&b), "--format", "text", "--limit", "1"]);
-    assert_eq!(text.stdout.matches("inferred").count(), 2);
-    assert!(!text.stdout.contains("\tsame\t"));
+    assert_eq!(text.stdout.matches("inferred").count(), 1);
     let html = pptdif(["compare", s(&a), s(&b), "--format", "html", "--no-images", "-o", s(&report)]);
     assert_eq!(html.code, 0);
     assert!(std::fs::read_to_string(report).unwrap().contains("[추정 매칭]"));
@@ -591,6 +584,25 @@ fn an_output_with_no_place_to_go_fails_first() {
     left.retain(|name| name != "closed");
     left.sort();
     assert_eq!(left, ["junk.pptx", "old.html"]);
+}
+
+/// Beyond so much text, the pass that finds slides written anew is left out,
+/// and says so where it had something to look for.
+#[test]
+fn a_deck_with_too_much_text_to_look_for_rewrites_says_so() {
+    let work = Work::new();
+    let deck = |name: &str, titles: [&str; 2], letter: &str| {
+        let slide = |title: &str| pptdif_fixtures::content_slide(title, &[&letter.repeat(2_200_000)]);
+        let raw = titles.into_iter().map(slide).fold(pptdif_fixtures::RawDeck::new(), pptdif_fixtures::RawDeck::slide);
+        work.file(name, &raw.to_bytes())
+    };
+    let (old, new) = (deck("old.pptx", ["Plan", "Costs"], "a"), deck("new.pptx", ["Weather", "Sites"], "b"));
+    let codes = |a: &Path, b: &Path| -> Vec<Value> {
+        let env = envelope(&pptdif(["compare", s(a), s(b), "--limit", "1"]));
+        env["warnings"].as_array().unwrap().iter().map(|w| w["code"].clone()).collect()
+    };
+    assert_eq!(codes(&old, &new), ["rewrites_unchecked"]);
+    assert_eq!(codes(&old, &old), [""; 0]);
 }
 
 /// A deck with a drawing that cannot be read, which is a warning.

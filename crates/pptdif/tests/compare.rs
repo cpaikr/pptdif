@@ -411,7 +411,8 @@ fn all_lists_unchanged_slides_whatever_the_kinds() {
 fn paraphrases_survive_reordering_and_swapping_the_decks() {
     let text = |line| RawSlide::new(1, &text_shape(8, "textbox", None, line));
     let old = text("Northern observatory: field engineers recorded 542 meteor trails in August.");
-    let new = text("In August the northern observatory field engineers recorded 728 meteor trails.");
+    let new =
+        text("Meteor trails, 728 of them, were what the field engineers of our northern station saw this summer.");
     let mut a = five();
     let mut b = five();
     a.insert(1, old);
@@ -447,7 +448,10 @@ fn a_rebuilt_table_can_pair_despite_new_titles_and_new_numbers() {
     };
     let (a, b) = (
         deck(vec![make("Bird census", "2012", "824")]),
-        deck(vec![make("Observed populations", "2014", "170"), content_slide("Oceans", &["Salinity"])]),
+        deck(vec![
+            make("Observed populations of the region by habitat and season", "2014", "170"),
+            content_slide("Oceans", &["Salinity"]),
+        ]),
     );
     let result = compare(&a, &b);
     assert_eq!(result.slides.len(), 2);

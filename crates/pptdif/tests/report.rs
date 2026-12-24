@@ -58,12 +58,13 @@ fn notices_are_for_the_reader() {
     };
     assert_eq!(notices(&c, &a), [""; 0]);
     a.unread = vec!["ppt/media/<1>.mp4".to_owned(), "ppt/media/media2.mp4".to_owned()];
-    (c.fell_back, c.tables_by_text) = (true, true);
+    (c.fell_back, c.tables_by_text, c.rewrites_unchecked) = (true, true, true);
     let said = notices(&c, &a);
     let unread =
         "이전 파일(a.pptx)에 읽지 못해 비교하지 못한 내용이 있습니다: ppt/media/&lt;1&gt;.mp4, ppt/media/media2.mp4";
     assert_eq!(said[0], unread);
     assert!(said[1].contains("가까운 위치끼리") && said[2].contains("아주 큰 표는"), "{said:?}");
+    assert!(said[3].contains("통째로 다시 쓴 슬라이드"), "{said:?}");
 }
 
 /// Slides that PowerPoint gave no image of are drawn as shapes and text, and
@@ -228,10 +229,10 @@ fn a_difference_can_be_copied_on_its_own() {
     let a = deck(vec![
         content_slide("Plan", &["Site opens in March"]),
         content_slide("Railings", &[&body("timber")]),
-        content_slide("Dropped", &["Only the earlier deck has this"]),
+        content_slide("Dropped", &["The crane was sold"]),
     ]);
     let b = deck(vec![
-        content_slide("Summary", &["Only the later deck has this"]),
+        content_slide("Summary", &["All permits are here"]),
         content_slide("Plan", &["Site opens in March"]),
         content_slide("Railings", &[&body("steel")]),
     ]);

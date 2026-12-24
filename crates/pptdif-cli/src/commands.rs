@@ -129,6 +129,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                         objects: shown.objects,
                         fell_back: comparison.fell_back,
                         tables_by_text: comparison.tables_by_text,
+                        rewrites_unchecked: comparison.rewrites_unchecked,
                     };
                     // PowerPoint draws the changed slides unless --no-images
                     // asks for the schematic.

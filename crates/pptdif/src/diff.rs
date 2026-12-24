@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
-use dif_core::align::{self, Item, MIN_SIMILARITY, Options, fnv, longest_increasing};
+use dif_core::align::{self, Item, MIN_SIMILARITY, Options, fnv};
 use dif_core::textdiff::{Marker, Marks, Part};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
@@ -36,9 +36,11 @@ mod grid;
 mod objects;
 mod rewrite;
 mod shapes;
+mod slides;
 mod text;
 mod values;
 
+use slides::{is_running_placeholder, match_slides, slide_item, title_of};
 use text::{ParagraphPair, Shared};
 use values::Names;
 
@@ -348,6 +350,9 @@ pub struct Comparison {
     pub fell_back: bool,
     /// A table was too large to compare by cell: only its text was.
     pub tables_by_text: bool,
+    /// The deck holds too much text for the pass that finds slides written
+    /// anew, so one may show as removed and added.
+    pub rewrites_unchecked: bool,
 }
 
 /// A change to the deck rather than a slide.
@@ -373,16 +378,6 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 
 fn hash(text: &str) -> u64 {
     fnv(&[text.as_bytes()])
-}
-
-/// A slide's title: its title or centered-title placeholder's text.
-fn title_of(slide: &Slide) -> Option<String> {
-    slide
-        .all_shapes()
-        .find(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "title" || p.kind == "ctrTitle"))
-        .and_then(|s| s.text.as_ref())
-        .map(|ps| ps.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n"))
-        .filter(|t| !t.trim().is_empty())
 }
 
 /// Labels drop whitespace and case, so a title re-spaced or re-cased still
@@ -447,30 +442,6 @@ fn content_tokens(shape: &Shape) -> Vec<u64> {
     tokens
 }
 
-// Keep header and footer placeholders in the actual diff, but never let a common
-// footer be the only evidence for an in-place edit.
-fn is_running_placeholder(shape: &Shape) -> bool {
-    matches!(shape.placeholder.as_ref().map(|p| p.kind.as_str()), Some("sldNum" | "dt" | "ftr" | "hdr"))
-}
-
-fn slide_item(slide: &Slide) -> Item {
-    let mut tokens: Vec<u64> =
-        leaves(&slide.shapes).into_iter().filter(|s| !is_running_placeholder(s)).flat_map(content_tokens).collect();
-    tokens.sort_unstable();
-    Item { key: title_of(slide).map(|t| normalize(&t)), tokens, shape: slide.layout.as_deref().map_or(0, hash) }
-}
-
-fn items_hash(items: &[Item]) -> u64 {
-    let mut parts: Vec<Vec<u8>> = Vec::new();
-    for item in items {
-        parts.push(item.key.clone().unwrap_or_default().into_bytes());
-        parts.push(item.tokens.iter().flat_map(|t| t.to_le_bytes()).collect());
-        parts.push(item.shape.to_le_bytes().to_vec());
-    }
-    let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
-    fnv(&refs)
-}
-
 /// What every pairing in one comparison shares: whether any of them ran
 /// out of work and settled for less, and the budget for text marks.
 #[allow(clippy::struct_excessive_bools)] // Independent per-comparison and per-shape flags.
@@ -483,6 +454,7 @@ struct Work<'a> {
     table_pairs: Vec<TablePair>,
     fell_back: bool,
     tables_by_text: bool,
+    rewrites_unchecked: bool,
     marker: Marker,
     /// The slide pair being compared sits on layouts of different names,
     /// so what its shapes inherit differs and is reported on the slide.
@@ -496,87 +468,6 @@ struct Work<'a> {
 /// each item is scored only against items near its own position, and the
 /// comparison says it fell back.
 const MAX_PAIRING_WORK: usize = 4_000_000;
-
-// ---------------------------------------------------------------------------
-// Slide pairing
-
-/// Paired slides `(base, other)`, in base order, and which of them moved.
-struct SlideMatch {
-    alternatives: Vec<(usize, usize)>,
-    inferred: HashSet<(usize, usize)>,
-    pairs: Vec<(usize, usize)>,
-    moved: HashSet<(usize, usize)>,
-    fell_back: bool,
-}
-
-fn match_slides(
-    decks: (&Presentation, &Presentation),
-    base: &[Item],
-    other: &[Item],
-    mode: AlignMode,
-    work: &mut Work<'_>,
-) -> SlideMatch {
-    if mode == AlignMode::Position {
-        let a = align::Alignment::positional(base.len(), other.len());
-        return SlideMatch {
-            alternatives: Vec::new(),
-            inferred: HashSet::new(),
-            pairs: a.pairs,
-            moved: HashSet::new(),
-            fell_back: false,
-        };
-    }
-    // A fixed orientation, so that swapping the decks mirrors the pairing.
-    let flip = items_hash(base) > items_hash(other);
-    let (a, b) = if flip { (other, base) } else { (base, other) };
-    let alignment = align::align(a, b, Options { positional_equal_gaps: false });
-    let mut pairs: Vec<(usize, usize)> = alignment.pairs.iter().chain(&alignment.moves).copied().collect();
-
-    // Slides left on both sides pair by similarity, best first, wherever
-    // they sit: a slide moved and edited is still one slide.
-    let used_a: HashSet<usize> = pairs.iter().map(|p| p.0).collect();
-    let used_b: HashSet<usize> = pairs.iter().map(|p| p.1).collect();
-    let free_a: Vec<usize> = (0..a.len()).filter(|i| !used_a.contains(i)).collect();
-    let free_b: Vec<usize> = (0..b.len()).filter(|j| !used_b.contains(j)).collect();
-    pairs.extend(best_first(&free_a, &free_b, |i, j| align::similarity(&a[i], &b[j]), work));
-
-    // Slides with no title and no content (blank, or holding only what is
-    // not compared) say nothing to pair on but their layout: those left on
-    // both sides pair in order, layout for layout.
-    let used_a: HashSet<usize> = pairs.iter().map(|p| p.0).collect();
-    let used_b: HashSet<usize> = pairs.iter().map(|p| p.1).collect();
-    let empty = |it: &Item| it.key.is_none() && it.tokens.is_empty();
-    let blank_b: Vec<usize> = (0..b.len()).filter(|j| !used_b.contains(j) && empty(&b[*j])).collect();
-    let mut next = 0;
-    for i in (0..a.len()).filter(|i| !used_a.contains(i) && empty(&a[*i])) {
-        if let Some(k) = blank_b[next..].iter().position(|&j| b[j].shape == a[i].shape) {
-            pairs.push((i, blank_b[next + k]));
-            next += k + 1;
-        }
-    }
-
-    let (first, second) = if flip { (decks.1, decks.0) } else { decks };
-    let mut alternatives = Vec::new();
-    let mut inferred = rewrite::infer(first, second, &pairs, &mut alternatives, work);
-    pairs.extend(&inferred);
-
-    // Pairs outside the longest run in order moved. Which of two crossing
-    // pairs that is depends on the orientation, so it is settled before the
-    // pairs are turned round.
-    pairs.sort_unstable();
-    let order: Vec<usize> = pairs.iter().map(|p| p.1).collect();
-    let in_order: HashSet<usize> = longest_increasing(&order).into_iter().collect();
-    let mut moved: HashSet<(usize, usize)> =
-        pairs.iter().enumerate().filter(|(k, _)| !in_order.contains(k)).map(|(_, p)| *p).collect();
-    if flip {
-        for p in pairs.iter_mut().chain(&mut inferred).chain(&mut alternatives) {
-            *p = (p.1, p.0);
-        }
-        moved = moved.into_iter().map(|(i, j)| (j, i)).collect();
-        pairs.sort_unstable();
-    }
-    SlideMatch { alternatives, inferred: inferred.into_iter().collect(), pairs, moved, fell_back: alignment.fell_back }
-}
 
 /// Pairs items greedily by similarity (at least [`MIN_SIMILARITY`]), the
 /// most similar first, ties by index. Within [`MAX_PAIRING_WORK`] every
@@ -1213,6 +1104,7 @@ pub fn compare(
         table_pairs: Vec::new(),
         fell_back: false,
         tables_by_text: false,
+        rewrites_unchecked: false,
         marker: Marker::default(),
         inherited: false,
         template: false,
@@ -1300,6 +1192,7 @@ pub fn compare(
         objects,
         fell_back: matched.fell_back || work.fell_back,
         tables_by_text: work.tables_by_text,
+        rewrites_unchecked: work.rewrites_unchecked,
     }
 }
 

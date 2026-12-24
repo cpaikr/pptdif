@@ -8,9 +8,10 @@ use crate::model::{Paragraph, Presentation, RunKind, Slide};
 
 use super::{Work, fnv, hash, normalize};
 
-// Cap normalized input bytes and the total cost of sorted intersections.
-const MAX_BYTES: usize = 1_000_000;
-const MAX_STEPS: usize = 60_000_000;
+// Cap normalized input bytes and the total cost of meeting over fragments.
+// Two decks of 500 dense slides, all written anew, stay well below both.
+const MAX_BYTES: usize = 8_000_000;
+const MAX_STEPS: usize = 400_000_000;
 
 #[derive(Default)]
 struct Profile {
@@ -178,30 +179,44 @@ fn distinct_cells(a: &Profile, b: &Profile) -> bool {
     })
 }
 
-struct Vector {
-    terms: Vec<(u64, f64)>,
-    length: f64,
+/// The slides of one deck by the fragments they hold.
+struct Index<'p> {
+    /// The squared length of each slide's vector, which weighs its fragments.
+    lengths: Vec<f64>,
+    holding: HashMap<u64, Vec<usize>>,
+    tokens: Vec<&'p [u64]>,
 }
 
-impl Vector {
-    fn new(tokens: &[u64], weights: &HashMap<u64, f64>) -> Self {
-        let terms: Vec<_> = tokens.iter().map(|t| (*t, weights[t])).collect();
-        let length = terms.iter().map(|t| t.1).sum::<f64>().sqrt();
-        Self { terms, length }
-    }
-
-    fn similarity(&self, other: &Self, minimum: usize) -> f64 {
-        let mut right = other.terms.iter().peekable();
-        let mut shared = 0;
-        let mut dot = 0.0;
-        for &(key, w) in &self.terms {
-            while right.next_if(|r| r.0 < key).is_some() {}
-            if right.next_if(|r| r.0 == key).is_some() {
-                dot += w;
-                shared += 1;
+impl<'p> Index<'p> {
+    fn new(tokens: Vec<&'p [u64]>, weights: &HashMap<u64, f64>) -> Self {
+        let mut holding: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, tokens) in tokens.iter().enumerate() {
+            for &token in *tokens {
+                holding.entry(token).or_default().push(i);
             }
         }
-        if shared < minimum { 0.0 } else { dot / (self.length * other.length) }
+        let length = |tokens: &&[u64]| tokens.iter().map(|t| weights[t]).sum::<f64>().sqrt();
+        Self { lengths: tokens.iter().map(length).collect(), holding, tokens }
+    }
+
+    /// How often slide `i` of `other` meets a slide of this deck.
+    fn meetings(&self, other: &Self, i: usize) -> usize {
+        other.tokens[i].iter().filter_map(|t| self.holding.get(t)).map(Vec::len).sum()
+    }
+
+    /// How alike slide `i` of `other` is to each slide of this deck that has
+    /// `least` fragments in common with it, as a cosine.
+    fn alike(&self, other: &Self, i: usize, weights: &HashMap<u64, f64>, least: usize) -> Vec<(usize, f64)> {
+        let mut scores = vec![(0_usize, 0.0_f64); self.tokens.len()];
+        for token in other.tokens[i] {
+            let weight = weights[token];
+            for &j in self.holding.get(token).into_iter().flatten() {
+                scores[j].0 += 1;
+                scores[j].1 += weight;
+            }
+        }
+        let shared = scores.into_iter().enumerate().filter(|(_, (count, _))| *count >= least);
+        shared.map(|(j, (_, dot))| (j, dot / (other.lengths[i] * self.lengths[j]))).collect()
     }
 }
 
@@ -233,7 +248,8 @@ fn evidence(
     anchors: &HashSet<(usize, usize)>,
     table: bool,
     alternatives: &mut Vec<(usize, usize)>,
-) -> Vec<(usize, usize)> {
+    steps: &mut usize,
+) -> Option<Vec<(usize, usize)>> {
     let select: fn(&Profile) -> &[u64] = if table { |p| &p.table } else { |p| &p.prose };
     let mut weights = HashMap::<u64, f64>::new();
     for p in left.iter().chain(right) {
@@ -247,40 +263,54 @@ fn evidence(
     for freq in weights.values_mut() {
         *freq = ((count + 1.0) / (*freq + 1.0)).ln().max(1.0 / count.sqrt()).powi(2);
     }
-    let vectors = |ps: &[Profile]| ps.iter().map(|p| Vector::new(select(p), &weights)).collect::<Vec<_>>();
-    let (base, other) = (vectors(left), vectors(right));
-    let mut rows: Vec<_> = base.iter().map(|_| Rank::default()).collect();
-    let mut cols: Vec<_> = other.iter().map(|_| Rank::default()).collect();
-    // Compare even against anchors. An already paired page can be a
-    // better explanation for a duplicate than another unpaired page.
-    for (i, x) in base.iter().enumerate() {
-        for (j, y) in other.iter().enumerate() {
-            let mut score = x.similarity(y, if table { 4 } else { 7 });
-            if score == 0.0 {
-                continue;
+    let [base, other] = [left, right].map(|ps| Index::new(ps.iter().map(select).collect(), &weights));
+    let mut rows: Vec<_> = left.iter().map(|_| Rank::default()).collect();
+    let mut cols: Vec<_> = right.iter().map(|_| Rank::default()).collect();
+    let (used_a, used_b): (HashSet<usize>, HashSet<usize>) = anchors.iter().copied().unzip();
+    let free = |len: usize, used: &HashSet<usize>| (0..len).filter(|i| !used.contains(i)).collect::<Vec<_>>();
+    let (free_a, free_b) = (free(left.len(), &used_a), free(right.len(), &used_b));
+    let cost = free_a.iter().map(|&i| other.meetings(&base, i) + right.len()).sum::<usize>()
+        + free_b.iter().map(|&j| base.meetings(&other, j) + left.len()).sum::<usize>();
+    *steps = steps.checked_sub(cost)?;
+    let mut see = |i: usize, j: usize, mut score: f64| {
+        if anchors.contains(&(i + 1, j + 1)) || (i > 0 && j > 0 && anchors.contains(&(i - 1, j - 1))) {
+            score += 0.03;
+        }
+        if left[i].section.is_some() && left[i].section == right[j].section {
+            score += 0.015;
+        }
+        if score >= (if table { 0.14 } else { 0.12 })
+            && left[i].has_table
+            && right[j].has_table
+            && alternatives.len() < 4096
+            && distinct_cells(&left[i], &right[j])
+            && distinct_cells(&right[j], &left[i])
+        {
+            alternatives.push((i, j));
+        }
+        rows[i].see(j, score);
+        cols[j].see(i, score);
+    };
+    // Compare a slide without a partner even with those that have one. An
+    // already paired page can be a better explanation for a duplicate than
+    // another unpaired page.
+    let least = if table { 4 } else { 7 };
+    for &i in &free_a {
+        for (j, score) in other.alike(&base, i, &weights, least) {
+            see(i, j, score);
+        }
+    }
+    for &j in &free_b {
+        for (i, score) in base.alike(&other, j, &weights, least) {
+            if used_a.contains(&i) {
+                see(i, j, score);
             }
-            if anchors.contains(&(i + 1, j + 1)) || (i > 0 && j > 0 && anchors.contains(&(i - 1, j - 1))) {
-                score += 0.03;
-            }
-            if left[i].section.is_some() && left[i].section == right[j].section {
-                score += 0.015;
-            }
-            if score >= (if table { 0.14 } else { 0.12 })
-                && left[i].has_table
-                && right[j].has_table
-                && alternatives.len() < 4096
-                && distinct_cells(&left[i], &right[j])
-                && distinct_cells(&right[j], &left[i])
-            {
-                alternatives.push((i, j));
-            }
-            rows[i].see(j, score);
-            cols[j].see(i, score);
         }
     }
     // Small decks offer fewer competitors to expose boilerplate.
     let floor = (1.0 / count.sqrt()).clamp(if table { 0.20 } else { 0.16 }, 0.48);
-    rows.iter()
+    let found = rows
+        .iter()
         .enumerate()
         .filter_map(|(i, row)| {
             let j = row.winner(floor)?;
@@ -299,7 +329,8 @@ fn evidence(
             }
             Some((i, j))
         })
-        .collect()
+        .collect();
+    Some(found)
 }
 
 pub(super) fn infer(
@@ -313,27 +344,23 @@ pub(super) fn infer(
     if n == 0 || m == 0 || (pairs.len() == n && n == m) {
         return Vec::new();
     }
-    if n.saturating_mul(m) > super::MAX_PAIRING_WORK {
-        work.fell_back = true;
-        return Vec::new();
-    }
-    let mut budget = MAX_BYTES;
-    let Some((left, right)) = profiles(a, &mut budget).zip(profiles(b, &mut budget)) else {
-        work.fell_back = true;
+    let (mut bytes, mut steps) = (MAX_BYTES, MAX_STEPS);
+    // With a partner for each slide of one deck, only hints are left to find.
+    let may_find = pairs.len() < n.min(m);
+    let Some((left, right)) = profiles(a, &mut bytes).zip(profiles(b, &mut bytes)) else {
+        work.rewrites_unchecked = may_find;
         return Vec::new();
     };
-    // Sum of both vector lengths bounds one sorted intersection.
-    let cost = |ps: &[Profile]| ps.iter().map(|p| p.prose.len() + p.table.len() + 1).sum::<usize>();
-    if cost(&left).saturating_mul(m).saturating_add(cost(&right).saturating_mul(n)) > MAX_STEPS {
-        work.fell_back = true;
-        return Vec::new();
-    }
     let mut used_a: HashSet<_> = pairs.iter().map(|p| p.0).collect();
     let mut used_b: HashSet<_> = pairs.iter().map(|p| p.1).collect();
     let mut anchors: HashSet<_> = pairs.iter().copied().collect();
     let mut result = Vec::new();
     for table in [false, true] {
-        for (i, j) in evidence(&left, &right, &anchors, table, alternatives) {
+        let Some(found) = evidence(&left, &right, &anchors, table, alternatives, &mut steps) else {
+            work.rewrites_unchecked = may_find;
+            break;
+        };
+        for (i, j) in found {
             if !used_a.contains(&i) && !used_b.contains(&j) {
                 used_a.insert(i);
                 used_b.insert(j);
@@ -384,13 +411,14 @@ fn contextual(
     let (used_a, used_b): (HashSet<_>, HashSet<_>) = anchors.iter().copied().unzip();
     let mut budget = MAX_STEPS;
     for (i, x) in left.iter().enumerate().filter(|(_, x)| x.has_table) {
-        for (j, y) in right.iter().enumerate().filter(|(_, y)| y.has_table) {
+        let may = |j: &usize| !used_a.contains(&i) || !used_b.contains(j);
+        for (j, y) in right.iter().enumerate().filter(|(j, y)| y.has_table && may(j)) {
             let same = la[i].is_some() && la[i] == lb[j];
             let mut score = 0.0_f64;
             for a in &x.grids {
                 for b in &y.grids {
                     let Some(rest) = budget.checked_sub(a.cost(b)) else {
-                        work.fell_back = true;
+                        work.rewrites_unchecked = true;
                         return;
                     };
                     budget = rest;

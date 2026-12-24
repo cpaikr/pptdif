@@ -18,16 +18,13 @@ use dif_core::align::{self, Item, MIN_SIMILARITY, fnv, longest_increasing};
 use super::{Paired, Pairs, Work, best_first, grid, normalize, objects, ordered_pairs, words};
 use crate::model::{Shape, ShapeKind};
 use crate::node::Hash;
-use crate::place::Placed;
-
-/// Lengths closer than this (a point, in EMU) put two shapes in one place.
-const NEAR: f64 = 12_700.0;
+use crate::place::{NEAR, Placed};
 
 /// The share of the smaller and the larger of two rectangles that they have in
 /// common for one to stand where the other did, and for the two to be one
 /// shape that was moved a little or resized.
 const SAME_PLACE: f64 = 0.9;
-const OVERLAPS: f64 = 0.5;
+pub(super) const OVERLAPS: f64 = 0.5;
 
 /// A text of so many words may stand on several cards of a slide.
 const FEW_WORDS: usize = 8;
@@ -265,14 +262,9 @@ impl Sign<'_> {
         [p.cx - q.cx, p.cy - q.cy].iter().all(|d| d.abs() < NEAR)
     }
 
-    /// How much of the place of either is the other's too, 0 to 1. A line has
-    /// no height, so each side counts as somewhat longer than it is.
+    /// How much of the place of either is the other's too, 0 to 1.
     fn overlap(&self, other: &Self) -> f64 {
-        let (Some(p), Some(q)) = (self.place, other.place) else { return 0.0 };
-        let shared = |a: f64, la: f64, b: f64, lb: f64| ((a + la).min(b + lb) - a.max(b) + NEAR).max(0.0);
-        let both = shared(p.x, p.cx, q.x, q.cx) * shared(p.y, p.cy, q.y, q.cy);
-        let area = |p: Placed| (p.cx + NEAR) * (p.cy + NEAR);
-        both / (area(p) + area(q) - both)
+        self.place.zip(other.place).map_or(0.0, |(p, q)| p.overlap(&q))
     }
 
     /// PowerPoint gave each its own id when it was made, and nothing else says
@@ -404,9 +396,9 @@ impl<'s> Matching<'s> {
         out
     }
 
-    /// The unpaired shapes that are the only one of their kind and content in
-    /// their place, once all went as far as `shift`, outside the gaps where the
-    /// ids are doubted.
+    /// The unpaired shapes that hold something and are the only one of their
+    /// kind and content in their place, once all went as far as `shift`, outside
+    /// the gaps where the ids are doubted.
     fn in_place(&self, between: &Between, shift: (f64, f64)) -> Pairs {
         // To the point, and not split between two where many shapes begin.
         let cell = |v: f64| ((v + NEAR * 0.24) / NEAR).floor() as i64;
@@ -416,7 +408,7 @@ impl<'s> Matching<'s> {
             let (dx, dy) = if side == 0 { shift } else { (0.0, 0.0) };
             let at = [place.x + dx, place.y + dy, place.cx, place.cy].map(cell);
             let turned = s.shape.effective_geometry.map(|g| (g.rotation, g.flip_h, g.flip_v));
-            Some((s.shape.kind as u8, s.shape.outline.as_deref(), s.holds, at, turned))
+            Some((s.shape.kind as u8, s.shape.outline.as_deref(), s.holds?, at, turned))
         })
     }
 

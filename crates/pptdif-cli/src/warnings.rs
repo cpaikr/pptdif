@@ -60,19 +60,27 @@ pub fn of_comparison(comparison: &Comparison, decks: [&Presentation; 2], names: 
         let message = unread(deck).map(|message| format!("{name}: {message}"));
         out.extend(message.map(|m| Warning { deck: Some(side), ..Warning::new("not_compared", m) }));
     }
-    for (happened, message) in [
+    for (happened, code, message) in [
         (
             comparison.fell_back,
+            "alignment_fallback",
             "slides, shapes, paragraphs, or table rows were too many to pair fully and were paired near their \
              positions; the best pairing may have been missed",
         ),
         (
             comparison.tables_by_text,
+            "alignment_fallback",
             "a table of more than a million cells was compared as a whole, not by cell: which of its cells differ is \
              not listed",
         ),
+        (
+            comparison.rewrites_unchecked,
+            "rewrites_unchecked",
+            "the decks hold too much text to look for slides that were rewritten as a whole: such a slide is listed as \
+             removed and added",
+        ),
     ] {
-        out.extend(happened.then(|| Warning::new("alignment_fallback", message)));
+        out.extend(happened.then(|| Warning::new(code, message)));
     }
     out
 }

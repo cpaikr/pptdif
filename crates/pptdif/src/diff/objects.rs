@@ -152,23 +152,22 @@ pub(super) fn shape_changes(
     changes
 }
 
-/// A name without the number a program counted it by: `TextBox 8` is any
-/// text box, and `Google Shape;112;p15` any shape.
-fn uncounted(name: &str) -> &str {
-    let kind = name.trim_end_matches(|c: char| c.is_ascii_digit());
-    if name.starts_with(GOOGLE) { GOOGLE } else { kind }
-}
-
 /// What Google Slides calls every shape, before counting it.
 const GOOGLE: &str = "Google Shape;";
 
-/// The program that wrote the deck named the shape by its id, or by the
-/// number before, as PowerPoint and python-pptx do. A shape pasted, or written
-/// once more, gets another name of the kind, and nobody renamed it.
-fn counted(shape: &Shape) -> bool {
-    let number = &shape.name[uncounted(&shape.name).len()..];
-    let count = number.parse::<u32>().ok().zip(shape.id).is_some_and(|(n, id)| id.wrapping_sub(n) <= 1);
-    count || shape.name.starts_with(GOOGLE)
+/// Both names are one the program gave, counting: `TextBox 3` for id 4 and
+/// `TextBox 8` for id 9, or any two of Google Slides. A shape pasted, or
+/// written once more, gets another such name, and nobody renamed it.
+fn counted_apart(a: &Shape, b: &Shape) -> bool {
+    let split = |s: &Shape| -> Option<(String, i64)> {
+        let kind = s.name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let number: i64 = s.name[kind.len()..].parse().ok()?;
+        Some((kind.to_owned(), i64::from(s.id?) - number))
+    };
+    // PowerPoint counts by the number before the id. Whatever else a program
+    // counts by, it is off by as much every time.
+    let counted = split(a).zip(split(b)).is_some_and(|(x, y)| x == y);
+    counted || a.name.starts_with(GOOGLE) && b.name.starts_with(GOOGLE)
 }
 
 /// What a shape is: its kind, name, and placeholder, whether it shows, and
@@ -181,7 +180,7 @@ fn identity_properties(sa: &Shape, sb: &Shape, work: &Work<'_>) -> Vec<Property>
     if sa.hidden != sb.hidden {
         props.push(Property::new("hidden", sa.hidden, sb.hidden));
     }
-    if sa.name != sb.name && !(counted(sa) && counted(sb) && uncounted(&sa.name) == uncounted(&sb.name)) {
+    if sa.name != sb.name && !counted_apart(sa, sb) {
         props.push(Property::new("name", sa.name.as_str(), sb.name.as_str()));
     }
     // A slide on another layout has that layout's placeholders.

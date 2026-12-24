@@ -1265,6 +1265,12 @@ fn notices(comparison: &Comparison, base: &Presentation, other: &Presentation) -
             "아주 큰 표는 셀 단위가 아니라 통째로 비교했습니다. 어느 셀이 달라졌는지는 나타내지 않습니다.".to_owned(),
         );
     }
+    if comparison.rewrites_unchecked {
+        out.push(
+            "글이 너무 많아 통째로 다시 쓴 슬라이드는 찾지 못했습니다. 그런 슬라이드는 삭제와 추가로 나타납니다."
+                .to_owned(),
+        );
+    }
     out
 }
 

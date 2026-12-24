@@ -4,10 +4,12 @@
 
 mod common;
 
-use common::{assert_mirrors, assert_same, changes, compare, deck, of, said};
+use common::{assert_mirrors, assert_same, changes, compare, deck, edited, of, said};
 use pptdif::diff::{Change, Comparison, Kind, ShapeRef, Status};
 use pptdif::model::Presentation;
-use pptdif_fixtures::{RawSlide, chart_frame, chart_part, group, picture_of, placed_box, table, text_shape};
+use pptdif_fixtures::{
+    RawDeck, RawSlide, chart_frame, chart_part, content_slide, group, picture_of, placed_box, table, text_shape,
+};
 
 const INCH: i64 = 914_400;
 
@@ -181,9 +183,9 @@ fn pictures_tables_and_charts_pair_by_what_they_hold() {
             chart_frame(ids[3], &format!("Trend {}", ids[3]), "rIdC"),
         ];
         RawSlide::new(1, &shapes.concat())
-            .part("rIdA", IMAGE, "ppt/media/a.png", b"one")
-            .part("rIdB", IMAGE, "ppt/media/b.png", b"two")
-            .part("rIdC", CHART, "ppt/charts/c.xml", chart_part(&["Q1"], &[("Sales", &[1.0])]).as_bytes())
+            .part("rIdA", IMAGE, "media/a.png", b"one")
+            .part("rIdB", IMAGE, "media/b.png", b"two")
+            .part("rIdC", CHART, "charts/c.xml", chart_part(&["Q1"], &[("Sales", &[1.0])]).as_bytes())
     };
     let c = compare(&deck(vec![slide([2, 3, 4, 5])]), &deck(vec![slide([3, 9, 5, 8])]));
     assert!(changes(&c).is_empty(), "{:?}", about(&c));
@@ -299,6 +301,124 @@ fn a_group_around_a_group_is_the_only_new_one() {
     let c = compare(&one(&inner(5)), &one(&group(4, "Outer", &inner(6))));
     let groups = |x: &str, y: &str| format!("shape group: \"{x}\" => \"{y}\"");
     assert_eq!(said(&c), vec![groups("Inner", "Outer / Inner"); 2]);
+}
+
+// ---------------------------------------------------------------------------
+// Slides
+
+/// The decks with an id of PowerPoint's for each slide that is given one.
+fn with_ids(slides: Vec<RawSlide>, ids: &[&str]) -> Presentation {
+    let raw = slides.into_iter().fold(RawDeck::new(), RawDeck::slide);
+    let edits: Vec<(String, String)> = (1..)
+        .zip(ids)
+        .map(|(n, id)| {
+            let own = format!(
+                r#"</p:spTree><p:extLst><p:ext uri="{{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}}"><p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="{id}"/></p:ext></p:extLst></p:cSld>"#
+            );
+            (format!("ppt/slides/slide{n}.xml"), own)
+        })
+        .collect();
+    let edits: Vec<_> = edits.iter().map(|(part, own)| (part.as_str(), "</p:spTree></p:cSld>", own.as_str())).collect();
+    pptdif::read_bytes(edited(&raw, &edits)).unwrap()
+}
+
+/// Each slide of the first deck with the one it is in the other, and how they
+/// were found; then what only the other has.
+fn slide_pairs(c: &Comparison) -> Vec<(Option<usize>, Option<usize>)> {
+    assert!(c.slides.iter().all(|s| !s.inferred), "{:?}", c.slides);
+    c.slides.iter().map(|s| (s.base.as_ref().map(|r| r.index), s.other.as_ref().map(|r| r.index))).collect()
+}
+
+const TWO_SLIDES: [(Option<usize>, Option<usize>); 2] = [(Some(1), None), (None, Some(1))];
+const ONE_SLIDE: [(Option<usize>, Option<usize>); 1] = [(Some(1), Some(1))];
+
+#[test]
+fn a_creation_id_pairs_slides_that_were_written_again() {
+    let old = || content_slide("Costs", &["Timber is ordered in spring", "Steel follows in autumn"]);
+    let new =
+        || content_slide("Spending by quarter", &["The crane is hired", "Steel is on its way", "Nobody is paid yet"]);
+    let compare = |x: &[&str], y: &[&str]| slide_pairs(&compare(&with_ids(vec![old()], x), &with_ids(vec![new()], y)));
+    assert_eq!(compare(&["1"], &["1"]), ONE_SLIDE);
+    assert_eq!(compare(&[], &[]), TWO_SLIDES);
+    assert_eq!(compare(&["1"], &["2"]), TWO_SLIDES);
+    // An id that two slides of a deck share says nothing, and neither does one
+    // of a slide that was taken for something else.
+    let twice = with_ids(vec![new(), content_slide("Weather", &["It rained"])], &["1", "1"]);
+    let c = common::compare(&with_ids(vec![old()], &["1"]), &twice);
+    assert_eq!(slide_pairs(&c), [(Some(1), None), (None, Some(1)), (None, Some(2))]);
+    let c = common::compare(
+        &with_ids(vec![old()], &["1"]),
+        &with_ids(vec![content_slide("Weather", &["It rained"])], &["1"]),
+    );
+    assert_eq!(slide_pairs(&c), TWO_SLIDES);
+}
+
+/// Every paragraph was edited, so none is the same.
+#[test]
+fn slides_pair_by_their_words() {
+    let a = content_slide("Pier", &["Order the timber railings for the pier", "Book the crane for two days"]);
+    let b = content_slide("Harbour", &["Order the steel railings for the pier", "Book the crane for three days"]);
+    let c = compare(&deck(vec![a]), &deck(vec![b]));
+    assert_eq!(slide_pairs(&c), ONE_SLIDE);
+}
+
+#[test]
+fn a_word_of_their_own_pairs_slides_of_a_short_title() {
+    let titles =
+        |of: &str| ["concat()", "toLower()", "resourceId()"].map(|name| content_slide(&format!("{of}: {name}"), &[]));
+    let mut other = titles("Function").to_vec();
+    other.reverse();
+    let c = compare(&deck(titles("Feature").to_vec()), &deck(other));
+    assert_eq!(slide_pairs(&c), [(Some(1), Some(3)), (Some(2), Some(2)), (Some(3), Some(1))]);
+}
+
+/// The two share the number, the layout, and the picture that all headings have.
+#[test]
+fn headings_that_share_a_number_are_two_slides() {
+    const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+    let heading = |number: &str, text: &str| {
+        let shapes = [
+            placed_box(2, "Number", number, (0, 0, INCH, INCH), ""),
+            placed_box(3, "Name", text, (INCH, 0, INCH, INCH), ""),
+            picture_of(4, "Rule", "rIdP"),
+        ];
+        RawSlide::new(1, &shapes.concat()).part("rIdP", IMAGE, "media/rule.png", b"rule")
+    };
+    let intro = || heading("01", "Introduction");
+    let c = compare(&deck(vec![intro(), heading("03", "Demo")]), &deck(vec![intro(), heading("03", "Results")]));
+    assert_eq!(slide_pairs(&c), [(Some(1), Some(1)), (Some(2), None), (None, Some(2))]);
+    // A slide in another language keeps all its figures.
+    let figures = |title: &str| content_slide(title, &["12,400", "9,100"]);
+    let c = compare(&deck(vec![figures("Umsatz")]), &deck(vec![figures("Revenue")]));
+    assert_eq!(slide_pairs(&c), ONE_SLIDE);
+}
+
+#[test]
+fn slides_without_words_pair_by_their_neighbours_and_shapes() {
+    const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+    let photo = |bytes: &[u8], x: i64, caption: &str| {
+        let shape = plain(4, "Photo", (x * INCH, 0, 4 * INCH, 3 * INCH), "FFFFFF");
+        let picture = picture_of(5, "Picture", "rIdP").replace(
+            "<p:spPr/>",
+            &format!(r#"<p:spPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="{INCH}" cy="{INCH}"/></a:xfrm></p:spPr>"#),
+        );
+        assert!(picture.contains("a:off"), "{picture}");
+        let caption = placed_box(9, "Caption", caption, (0, 5 * INCH, INCH, INCH), "");
+        RawSlide::new(1, &(shape + &picture + &caption)).part("rIdP", IMAGE, &format!("media/{x}.png"), bytes)
+    };
+    let text = |title| content_slide(title, &["Order the timber"]);
+    let a = deck(vec![text("Cover"), photo(b"one", 0, ""), text("End")]);
+    let c = compare(&a, &deck(vec![text("Cover"), photo(b"two", 0, ""), text("End")]));
+    assert_eq!(slide_pairs(&c), [(Some(1), Some(1)), (Some(2), Some(2)), (Some(3), Some(3))]);
+    // One more of them, and nothing says which is which.
+    let more = deck(vec![text("Cover"), photo(b"two", 0, ""), photo(b"three", 1, ""), text("End")]);
+    assert_eq!(slide_pairs(&compare(&a, &more)).len(), 5);
+    // Each says something, and not the same.
+    let c = compare(
+        &deck(vec![text("Cover"), photo(b"one", 0, "Harbour"), text("End")]),
+        &deck(vec![text("Cover"), photo(b"two", 0, "Railings"), text("End")]),
+    );
+    assert_eq!(slide_pairs(&c).len(), 4);
 }
 
 // ---------------------------------------------------------------------------
