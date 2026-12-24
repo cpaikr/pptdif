@@ -17,10 +17,9 @@ use std::sync::Arc;
 
 use crate::Error;
 use crate::model::{
-    Format, LevelStyle, Levels, Line, MasterDef, NO_FILL, Paragraph, Presentation, Shape, ShapeKind, ShapeStyle,
-    Template, Theme,
+    Format, LevelStyle, Levels, Line, MasterDef, NO_FILL, Paragraph, Presentation, Shape, ShapeKind, Template, Theme,
 };
-use crate::node::Reference;
+use crate::node::{Reference, settled};
 use crate::reader::{Budget, FILLS};
 
 /// The master's text style a placeholder of `kind` draws on.
@@ -470,9 +469,10 @@ fn take_paint(shape: &mut Shape, from: &Shape) {
 }
 
 /// Works out the fill and the line that `shape` is painted with from the ones
-/// in effect: what its style takes from the theme is filled in, and what is
-/// written though it would be so anyway is left out. A line of a theme that
-/// isn't at hand stays as it is written.
+/// in effect: what its style takes from the theme is filled in, in the style's
+/// colour, and what is written though it would be so anyway is left out. Where
+/// the theme's line isn't at hand, what the style says of it stands in its
+/// place, and all that is written stays.
 ///
 /// What a placeholder of a layout or master says is worth saying even where
 /// it isn't drawn (`lends`): one on a slide takes what it leaves out from
@@ -481,16 +481,29 @@ fn settle_paint(shape: &mut Shape, theme: Option<&Theme>, lends: bool) {
     let mut line = shape.effective_line.clone().unwrap_or_default();
     let mut fill = shape.effective_fill.clone();
     let style = shape.style.as_ref();
-    let from_theme = |s: &ShapeStyle| theme?.lines.get(s.line_index?.checked_sub(1)?);
-    let named = style.filter(|s| s.line.is_some()).map(from_theme);
-    if let Some(Some(named)) = named {
-        line.inherit(named);
+    let mut at_hand = true;
+    if let Some((style, reference)) = style.and_then(|s| Some((s, s.line.as_deref()?))) {
+        // `lnRef(idx=1){schemeClr(val=accent1){}}`, or its hash.
+        let (about, colour) = reference.split_once('{').unwrap_or((reference, reference));
+        let colour = colour.strip_suffix('}').unwrap_or(colour);
+        let index = style.line_index.and_then(|i| i.checked_sub(1));
+        if let Some(named) = index.and_then(|i| theme?.lines.get(i)) {
+            let own_fill = line.has_fill();
+            line.inherit(named);
+            if let Some(fill) = line.parts.get_mut(&0).filter(|_| !own_fill) {
+                *fill = in_colour(fill, colour);
+            }
+        } else {
+            at_hand = false;
+            line.attributes.insert("(style)".to_owned(), about.to_owned());
+            line.parts.entry(0).or_insert_with(|| colour.to_owned());
+        }
     }
     let hidden = line.is_none();
-    if !matches!(named, Some(None)) {
+    if at_hand {
         line.leave_out_defaults();
     }
-    if !lends && (hidden || (!matches!(named, Some(None)) && !line.has_fill())) {
+    if !lends && (hidden || !line.has_fill()) {
         line = Line::default();
     }
     // A style's own fill shows unless the shape turns it off.
@@ -498,6 +511,21 @@ fn settle_paint(shape: &mut Shape, theme: Option<&Theme>, lends: bool) {
         fill = fill.filter(|fill| fill != NO_FILL);
     }
     shape.painted = (fill, line);
+}
+
+/// A fill of the theme in the colour of a style, which goes where the fill says
+/// `phClr`. Whether a fill kept as its hash says so can't be told, so there the
+/// colour stands beside it.
+fn in_colour(fill: &str, colour: &str) -> String {
+    const PLACE: &str = "schemeClr(val=phClr){";
+    if fill.contains('{') && !fill.contains(PLACE) {
+        return fill.to_owned();
+    }
+    match colour.strip_suffix('}') {
+        // What the theme does to the colour comes after what the style does.
+        Some(open) if fill.contains(PLACE) => settled(fill.replace(PLACE, open)),
+        _ => format!("{fill}{colour}"),
+    }
 }
 
 /// Takes an empty list of effects from `shape` where there are none to turn

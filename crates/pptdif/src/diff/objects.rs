@@ -174,6 +174,19 @@ fn identity_properties(sa: &Shape, sb: &Shape, work: &Work<'_>) -> Vec<Property>
     props
 }
 
+/// Whether two shapes' lines are drawn differently in something that `counts`,
+/// which hears of each shape whether the line in effect says it, or leaves it to
+/// the shape's style. No line at all leaves nothing to it.
+fn lines_differ(a: &Shape, b: &Shape, counts: fn(bool, bool) -> bool) -> bool {
+    let (p, q) = (&a.painted.1, &b.painted.1);
+    let says = |s: &Shape, it: &dyn Fn(&Line) -> bool| s.effective_line.as_ref().is_some_and(|l| l.is_none() || it(l));
+    let matters = |it: &dyn Fn(&Line) -> bool| counts(says(a, it), says(b, it));
+    let mut attributes = p.attributes.keys().chain(q.attributes.keys());
+    let mut parts = p.parts.keys().chain(q.parts.keys());
+    attributes.any(|k| p.attributes.get(k) != q.attributes.get(k) && matters(&|l| l.attributes.contains_key(k)))
+        || parts.any(|k| p.parts.get(k) != q.parts.get(k) && matters(&|l| l.parts.contains_key(k)))
+}
+
 /// What a shape looks like apart from its text's formatting.
 fn look_properties(sa: &Shape, sb: &Shape, inherited: bool, work: &Work<'_>) -> Vec<Property> {
     let mut props = Vec::new();
@@ -185,15 +198,14 @@ fn look_properties(sa: &Shape, sb: &Shape, inherited: bool, work: &Work<'_>) -> 
     // would inherit.
     let inherited_paint = inherited || sa.style.is_some() != sb.style.is_some();
     let (fa, fb) = (&sa.effective_fill, &sb.effective_fill);
-    let (painted_a, painted_b) = (&sa.painted, &sb.painted);
-    if (sa.fill != sb.fill || inherited_paint) && fa != fb && painted_a.0 != painted_b.0 {
+    if (sa.fill != sb.fill || inherited_paint) && fa != fb && sa.painted.0 != sb.painted.0 {
         props.push(Property::new("fill", fa.as_deref(), fb.as_deref()));
     }
     let (la, lb) = (&sa.effective_line, &sb.effective_line);
     let invisible = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_none) && !work.template;
     if (sa.line != sb.line || inherited_paint)
         && la != lb
-        && painted_a.1 != painted_b.1
+        && lines_differ(sa, sb, |a, b| a || b)
         && !(invisible(la) && invisible(lb))
     {
         props.push(Property::new("line", line_json(la.as_ref()), line_json(lb.as_ref())));
@@ -639,13 +651,10 @@ fn style_properties(a: &Shape, b: &Shape) -> Vec<Property> {
     let none = ShapeStyle::default();
     let (x, y) = (a.style.as_ref().unwrap_or(&none), b.style.as_ref().unwrap_or(&none));
     let both = |test: &dyn Fn(&Shape) -> bool| test(a) && test(b);
-    let own_line = |s: &Shape| {
-        s.line.as_ref().is_some_and(|l| l.is_none() || (l.attributes.contains_key("w") && l.parts.contains_key(&0)))
-    };
     let textless = |s: &Shape| s.text.iter().flatten().all(|p| p.runs.is_empty());
     let mut props = Vec::new();
     for (name, p, q, hidden) in [
-        ("lineStyle", &x.line, &y.line, both(&own_line)),
+        ("lineStyle", &x.line, &y.line, !lines_differ(a, b, |a, b| !(a && b))),
         ("fillStyle", &x.fill, &y.fill, both(&|s| s.fill.is_some() || s.kind == ShapeKind::Connector)),
         ("effectStyle", &x.effect, &y.effect, both(&|s| EFFECTS.iter().any(|e| below(&s.look, e).next().is_some()))),
         ("fontStyle", &x.font, &y.font, both(&textless)),

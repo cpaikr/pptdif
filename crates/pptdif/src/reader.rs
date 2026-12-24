@@ -1984,7 +1984,7 @@ fn shape_style(node: &mut Node) -> ShapeStyle {
             line_index = own.attrs.iter().find(|a| a.name == "idx").and_then(|a| a.value.parse().ok());
         }
         let nothing = own.attrs.iter().any(|a| a.name == "idx" && a.value == "0");
-        (!nothing).then(|| own.describe())
+        (!nothing).then(|| settled(own.describe()))
     };
     let (line, fill, effect, font) = (slot("lnRef"), slot("fillRef"), slot("effectRef"), slot("fontRef"));
     ShapeStyle { line_index: line_index.filter(|_| line.is_some()), line, fill, effect, font }

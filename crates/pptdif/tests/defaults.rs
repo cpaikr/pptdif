@@ -264,6 +264,57 @@ fn a_line_takes_from_the_theme_what_its_shape_leaves_out() {
     assert_eq!(listed(&[(THEME, "phClr", "tx1")], "<!--plain-->", nothing), [""; 0]);
 }
 
+/// What a shape's style gives its line shows wherever the shape doesn't write
+/// it itself, and says nothing where the two are drawn the same.
+#[test]
+fn another_line_of_the_theme_is_said_where_it_is_drawn_differently() {
+    let styled = |line: usize, colour: &str| {
+        format!(r#"<a:lnRef idx="{line}"><a:schemeClr val="{colour}"/></a:lnRef><a:fillRef"#)
+    };
+    let another = |own: &str, line: usize, colour: &str| {
+        let edits = [(SLIDE, "<!--styled-->", own)];
+        listed(&edits, &styled(1, "accent1"), &styled(line, colour))
+    };
+    let own = |attributes: &str| format!("<a:ln{attributes}>{RED}</a:ln>");
+    let says = |line: usize, colour: &str| {
+        let shown = |line: usize, colour: &str| format!("lnRef(idx={line}){{schemeClr(val={colour}){{}}}}");
+        [format!("format lineStyle: {:?} => {:?}", shown(1, "accent1"), shown(line, colour))]
+    };
+    // Its own width and colour hide those of the style, not its dashes.
+    assert_eq!(another(&own(r#" w="12700""#), 2, "accent1"), says(2, "accent1"));
+    assert_eq!(another(&own(r#" w="12700""#), 1, "accent2"), [""; 0]);
+    assert_eq!(another(&own(""), 1, "accent2"), [""; 0]);
+    assert_eq!(another(&own(""), 2, "accent1"), says(2, "accent1"));
+    // A line that has no colour of its own takes the style's.
+    assert_eq!(another(r#"<a:ln w="12700"/>"#, 1, "accent2"), says(1, "accent2"));
+    // Neither draws a line, or the two lines are the same.
+    assert_eq!(another("<a:ln><a:noFill/></a:ln>", 2, "accent2"), [""; 0]);
+    let alike = [(THEME, r#"<a:prstDash val="dash"/>"#, ""), (THEME, r#"w="12700""#, r#"w="6350""#)];
+    assert_eq!(listed(&alike, &styled(1, "accent1"), &styled(2, "accent1")), [""; 0]);
+    // What the style draws written out on the shape is the same line.
+    let written = r#"<a:ln><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln>"#;
+    assert_eq!(listed(&[], "<!--styled-->", written), [""; 0]);
+    // Nor is a width that the theme gives anyway a change beside another colour.
+    let boxed = |own: &str, colour: &str| format!("{own}</p:spPr><p:style>{}", styled(1, colour));
+    let width = listed(&[], &boxed("<!--styled-->", "accent1"), &boxed(r#"<a:ln w="6350"/>"#, "accent2"));
+    assert_eq!(width, says(1, "accent2"));
+    // Of a line that the theme lacks nobody can tell how it is drawn.
+    let unknown = [(SLIDE, "<!--styled-->", &*own(r#" w="12700""#))];
+    assert_eq!(listed(&unknown, &styled(1, "accent1"), &styled(7, "accent1")), says(7, "accent1"));
+    // A long gradient is kept as its hash, which can't tell whose colour it has.
+    let stops = r#"<a:gs pos="0"><a:schemeClr val="phClr"/></a:gs>"#.repeat(40);
+    let gradient = format!("<a:gradFill><a:gsLst>{stops}</a:gsLst></a:gradFill>");
+    let long = [(THEME, r#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#, &*gradient)];
+    assert_eq!(listed(&long, &styled(1, "accent1"), &styled(1, "accent2")), says(1, "accent2"));
+    // A dashed line that comes with the style goes with it.
+    let dashed = [unknown[0], (SLIDE, r#"<a:lnRef idx="1">"#, r#"<a:lnRef idx="2">"#)];
+    let reference = r#"<a:lnRef idx="2"><a:schemeClr val="accent1"/></a:lnRef>"#;
+    assert_eq!(
+        listed(&dashed, reference, ""),
+        [r#"format lineStyle: "lnRef(idx=2){schemeClr(val=accent1){}}" => null"#]
+    );
+}
+
 #[test]
 fn nothing_said_on_a_slide_or_a_layout_is_said_where_there_is_something() {
     let nothing = "<a:noFill/><a:ln><a:noFill/></a:ln><a:effectLst/>";

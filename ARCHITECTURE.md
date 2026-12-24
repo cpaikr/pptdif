@@ -178,7 +178,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   it out (`node::DEFAULTS`). One that a layout, a list style, or the theme may
   give gets its default last, after inheritance (inherit.rs), so that it counts
   where it overrides something. Lines compare as they are drawn, with what the
-  theme's line gives, and one without a fill is no line. Defaults that neither
+  theme's line gives in the colour of the shape's style, and one without a fill
+  is no line. Defaults that neither
   the deck nor the standard gives, such as an outline's own adjustments, are
   listed.
 - **A part that is named and missing is an error** where the reader would
