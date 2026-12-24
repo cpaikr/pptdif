@@ -295,8 +295,8 @@ pub struct Comparison {
     pub slides: Vec<SlidePair>,
     /// Changes to the deck itself: sections, layouts, masters, themes.
     pub objects: Vec<ObjectChange>,
-    /// A slide, shape, or paragraph pairing exceeded its work bounds
-    /// somewhere and may have missed the best pairing.
+    /// A slide, shape, paragraph, or table row pairing exceeded its work
+    /// bounds somewhere and may have missed the best pairing.
     pub fell_back: bool,
     /// A table was too large to compare by cell: only its text was.
     pub tables_by_text: bool,
@@ -711,6 +711,7 @@ fn diff_paragraphs(a: &[Paragraph], b: &[Paragraph], work: &mut Work) -> Vec<(St
     let ia: Vec<Item> = ka.iter().map(|&i| item(&a[i])).collect();
     let ib: Vec<Item> = kb.iter().map(|&j| item(&b[j])).collect();
     let alignment = align::align(&ia, &ib, Options { positional_equal_gaps: true });
+    work.fell_back |= alignment.fell_back;
     let mut out = Vec::new();
     let (mut used_a, mut used_b) = (HashSet::new(), HashSet::new());
     for &(i, j) in &alignment.pairs {

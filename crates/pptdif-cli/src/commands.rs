@@ -111,8 +111,8 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             for (happened, message) in [
                 (
                     comparison.fell_back,
-                    "slides, shapes, or paragraphs were too many to pair fully and were paired near their \
-                     positions; the best pairing may have been missed",
+                    "slides, shapes, paragraphs, or table rows were too many to pair fully and were paired near \
+                     their positions; the best pairing may have been missed",
                 ),
                 (
                     comparison.tables_by_text,

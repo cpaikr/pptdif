@@ -425,6 +425,20 @@ fn a_paragraph_that_moved_and_changed_compares_no_formatting() {
     assert_eq!(found, [(Kind::Text, Status::Moved)]);
 }
 
+/// Pairs made by position alone, which the reader must be told of.
+#[test]
+fn too_many_paragraphs_or_rows_to_compare_are_said_to_fall_back() {
+    let text = |text, n| deck(vec![content_slide("Log", &vec![text; n])]);
+    assert!(compare(&text("one two", 1_000), &text("three four", 5_000)).fell_back);
+    let table = |text, n| {
+        let title = text_shape(2, "Title 1", Some(("title", 0)), "Log");
+        let row = [text];
+        deck(vec![RawSlide::new(1, &[title, pptdif_fixtures::table(3, "Rows", &vec![&row[..]; n])].concat())])
+    };
+    assert!(compare(&table("one two", 1_000), &table("three four", 5_000)).fell_back);
+    assert!(!compare(&text("one two", 10), &text("three four", 50)).fell_back);
+}
+
 #[test]
 fn all_lists_unchanged_slides_whatever_the_kinds() {
     let mut slides = five();

@@ -368,6 +368,7 @@ fn table_changes(
         return changes;
     }
     let (cols, rows) = if work.strict_table { axes::align(ta, tb) } else { edit_axes(ta, tb) };
+    work.fell_back |= cols.fell_back || rows.fell_back;
     let col_map: HashMap<usize, usize> = cols.pairs.iter().chain(&cols.moves).copied().collect();
     let at = |slide, r: &ShapeRef, row: Option<usize>, column: Option<usize>, text: String| Side {
         row: row.map(|x| x + 1),
