@@ -385,3 +385,39 @@ fn a_rewritten_slide_is_marked_for_review_in_all_formats() {
     assert_eq!(html.code, 0);
     assert!(std::fs::read_to_string(report).unwrap().contains("[추정 매칭]"));
 }
+
+/// The deck itself is a kind of its own, in the counts and in `--kind`.
+#[test]
+fn what_changed_in_the_deck_itself_is_a_kind() {
+    let work = Work::new();
+    let of_size = |cx: u32| {
+        let size = format!(r#"<p:sldSz cx="{cx}" cy="6858000"/>"#);
+        pptdif_fixtures::basic().presentation_xml(&size).to_bytes()
+    };
+    let (base, other) = (work.file("a.pptx", &of_size(9_144_000)), work.file("b.pptx", &of_size(12_192_000)));
+    let env = envelope(&pptdif(["compare", s(&base), s(&other), "--kind", "deck"]));
+    assert_eq!(env["result"]["summary"]["changes"]["deck"], 1);
+    assert_eq!((&env["result"]["listed"], &env["warnings"]), (&Value::from(1), &serde_json::json!([])));
+    let object = &env["result"]["objects"][0];
+    assert_eq!((&object["kind"], &object["properties"][0]["name"]), (&"deck".into(), &"slideSize".into()));
+
+    let others = envelope(&pptdif(["compare", s(&base), s(&other), "--kind", "theme"]));
+    assert_eq!(others["result"]["listed"], 0);
+}
+
+/// `inspect` and `text` name what they don't show. `compare` lists it, so it
+/// has nothing to warn of.
+#[test]
+fn what_is_not_shown_is_named_where_it_is_not_compared() {
+    let work = Work::new();
+    let all = work.file("all.pptx", &pptdif_fixtures::everything().to_bytes());
+    for command in ["inspect", "text"] {
+        let env = envelope(&pptdif([command, s(&all)]));
+        assert_eq!(env["warnings"].as_array().unwrap().len(), 1, "{}", env["warnings"]);
+        assert_eq!(env["warnings"][0]["code"], "not_compared");
+        let message = env["warnings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("not shown here: ") && message.contains("embedded or linked object"), "{message}");
+    }
+    let env = envelope(&pptdif(["compare", s(&all), s(&all)]));
+    assert_eq!((&env["warnings"], &env["result"]["listed"]), (&serde_json::json!([]), &0.into()));
+}

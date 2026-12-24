@@ -288,24 +288,27 @@ pub(super) fn align(a: &Table, b: &Table) -> (Alignment, Alignment) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Cell, Format, Paragraph, Run, RunKind};
+    use std::sync::Arc;
+
+    use crate::model::{Cell, Paragraph, Run, RunKind};
 
     fn grid<const M: usize>(rows: &[[&str; M]]) -> Table {
         let cell = |text: &str| Cell {
             text: vec![Paragraph {
                 level: 0,
-                format: Format::new(),
-                effective: Format::new(),
+                format: Arc::default(),
+                effective: Arc::default(),
                 runs: vec![Run {
                     kind: RunKind::Text,
                     text: text.to_owned(),
-                    format: Format::new(),
-                    effective: Format::new(),
+                    format: Arc::default(),
+                    effective: Arc::default(),
                 }],
             }],
             merged: false,
             span: (1, 1),
             fill: None,
+            look: Arc::default(),
         };
         Table { rows: rows.iter().map(|r| r.iter().map(|s| cell(s)).collect()).collect(), ..Table::default() }
     }

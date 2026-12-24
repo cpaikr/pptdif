@@ -20,12 +20,19 @@ fn file_label(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// The warnings of a view: what the reader could not read, and what the view
+/// leaves out.
+fn view_warnings(deck: Presentation) -> Vec<Warning> {
+    let left_out = views::not_shown(&deck);
+    deck.warnings.into_iter().chain(left_out).collect()
+}
+
 pub fn run(command: Command) -> Result<Output, Failure> {
     match command {
         Command::Inspect { deck, format } => {
             let presentation = pptdif::read_path(&deck)?;
             let inspection = views::inspect(&file_label(&deck), &presentation);
-            let warnings = presentation.warnings;
+            let warnings = view_warnings(presentation);
             Ok(match format {
                 Format::Json => Output::json(inspection, warnings),
                 Format::Text => Output::Text(inspect_text(&inspection, &warnings)),
@@ -35,7 +42,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             let presentation = pptdif::read_path(&deck)?;
             check_slide(slide, &[&presentation])?;
             let listing = views::text(&file_label(&deck), &presentation, slide);
-            let warnings = presentation.warnings;
+            let warnings = view_warnings(presentation);
             Ok(match format {
                 Format::Json => Output::json(listing, warnings),
                 Format::Text => Output::Text(text_text(&listing, &warnings)),
@@ -109,8 +116,8 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                 ),
                 (
                     comparison.tables_by_text,
-                    "a table of more than a million cells was compared by its text as a whole, not by cell: its \
-                     merges, fills, and cell formatting were not compared",
+                    "a table of more than a million cells was compared as a whole, not by cell: which of its cells \
+                     differ is not listed",
                 ),
             ] {
                 if happened {
@@ -220,6 +227,7 @@ fn check_output(path: &Path, inputs: &[&std::path::PathBuf], force: bool) -> Res
 
 const fn kind_of(kind: Kind) -> diff::Kind {
     match kind {
+        Kind::Deck => diff::Kind::Deck,
         Kind::Slide => diff::Kind::Slide,
         Kind::Shape => diff::Kind::Shape,
         Kind::Text => diff::Kind::Text,

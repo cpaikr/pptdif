@@ -13,8 +13,11 @@
 //! `scripts/format_parity.py`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use crate::model::{Format, Levels, MasterDef, Paragraph, Presentation, Shape, ShapeKind, Theme};
+use crate::Error;
+use crate::model::{Format, Levels, MasterDef, Paragraph, Presentation, Shape, ShapeKind, Template, Theme};
+use crate::reader::Budget;
 
 /// The master's text style a placeholder of `kind` draws on.
 fn master_style<'a>(master: &'a MasterDef, kind: Option<&str>) -> &'a Levels {
@@ -79,8 +82,45 @@ struct Inherited<'a> {
 /// Fills `into` with what `from` has that `into` lacks.
 pub(crate) fn inherit(into: &mut Format, from: &Format) {
     for (k, v) in from {
-        into.entry(k).or_insert_with(|| v.clone());
+        if !into.contains_key(k) {
+            into.insert(k.clone(), v.clone());
+        }
     }
+}
+
+/// What `a:bodyPr` says when neither the shape nor its placeholders do
+/// (ECMA-376, `CT_TextBodyProperties`).
+const TEXT_BOX_DEFAULTS: [(&str, &str); 19] = [
+    ("anchor", "t"),
+    ("anchorCtr", "0"),
+    ("autofit", "none"),
+    ("bIns", "45720"),
+    ("compatLnSpc", "0"),
+    ("forceAA", "0"),
+    ("fromWordArt", "0"),
+    ("horzOverflow", "overflow"),
+    ("lIns", "91440"),
+    ("numCol", "1"),
+    ("rIns", "91440"),
+    ("rot", "0"),
+    ("rtlCol", "0"),
+    ("spcCol", "0"),
+    ("spcFirstLastPara", "0"),
+    ("tIns", "45720"),
+    ("vert", "horz"),
+    ("vertOverflow", "overflow"),
+    ("wrap", "square"),
+];
+
+/// The text box in effect for `shape`, which takes what it doesn't write
+/// from `sources` in turn, then from the schema.
+fn effective_text_box(shape: &Shape, sources: &[Option<&Shape>], budget: &mut Budget) -> Result<Arc<Format>, Error> {
+    let mut text_box = Format::clone(&shape.text_box);
+    for source in sources.iter().flatten() {
+        inherit(&mut text_box, &source.text_box);
+    }
+    inherit(&mut text_box, &TEXT_BOX_DEFAULTS.iter().map(|&(k, v)| (k.into(), v.to_owned())).collect());
+    budget.share(text_box)
 }
 
 /// Theme font tokens named: `+mj-lt` is the major Latin typeface, `+mn-ea`
@@ -98,36 +138,57 @@ fn name_fonts(format: &mut Format, theme: Option<&Theme>) {
             _ => continue,
         };
         match face {
-            Some(face) => format.insert(key, face),
+            Some(face) => format.insert(key.into(), face),
             None => format.remove(key),
         };
     }
 }
 
-fn resolve_paragraphs(paragraphs: &mut [Paragraph], sources: &[&Levels], theme: Option<&Theme>) {
+fn resolve_paragraphs(
+    paragraphs: &mut [Paragraph],
+    sources: &[&Levels],
+    theme: Option<&Theme>,
+    budget: &mut Budget,
+) -> Result<(), Error> {
+    // Runs that write the same inherit the same at one level.
+    let mut known: HashMap<(*const Format, usize), Arc<Format>> = HashMap::new();
     for p in paragraphs {
         let level = usize::from(p.level).min(8);
-        p.effective = p.format.clone();
+        let mut effective = Format::clone(&p.format);
         for levels in sources {
             if let Some(l) = levels.get(level) {
-                inherit(&mut p.effective, &l.paragraph);
+                inherit(&mut effective, &l.paragraph);
             }
         }
+        p.effective = budget.share(effective)?;
         for run in &mut p.runs {
-            run.effective = run.format.clone();
+            let key = (Arc::as_ptr(&run.format), level);
+            if let Some(effective) = known.get(&key) {
+                run.effective = Arc::clone(effective);
+                continue;
+            }
+            let mut effective = Format::clone(&run.format);
             for levels in sources {
                 if let Some(l) = levels.get(level) {
-                    inherit(&mut run.effective, &l.run);
+                    inherit(&mut effective, &l.run);
                 }
             }
-            name_fonts(&mut run.effective, theme);
+            name_fonts(&mut effective, theme);
+            run.effective = budget.share(effective)?;
+            known.insert(key, Arc::clone(&run.effective));
         }
     }
+    Ok(())
 }
 
-fn resolve_shape(shape: &mut Shape, from: Option<&Inherited<'_>>, default: &Levels) {
+fn resolve_shape(
+    shape: &mut Shape,
+    from: Option<&Inherited<'_>>,
+    default: &Levels,
+    budget: &mut Budget,
+) -> Result<(), Error> {
     for child in &mut shape.children {
-        resolve_shape(child, from, default);
+        resolve_shape(child, from, default, budget)?;
     }
     let from_layout = from.and_then(|f| f.layout.matching(shape));
     // A placeholder that names no type (`<p:ph idx="11"/>` reads as `obj`)
@@ -161,6 +222,8 @@ fn resolve_shape(shape: &mut Shape, from: Option<&Inherited<'_>>, default: &Leve
         }
     }
 
+    shape.effective_text_box = effective_text_box(shape, &[from_layout, from_master], budget)?;
+
     let mut sources: Vec<&Levels> = Vec::new();
     if let Some(own) = &shape.list_style {
         sources.push(own);
@@ -175,19 +238,45 @@ fn resolve_shape(shape: &mut Shape, from: Option<&Inherited<'_>>, default: &Leve
     sources.push(default);
     let theme = master.and_then(|(m, _)| m.theme.as_ref());
     if let Some(text) = &mut shape.text {
-        resolve_paragraphs(text, &sources, theme);
+        resolve_paragraphs(text, &sources, theme, budget)?;
     }
     // Table cells take their formatting from the table style, which is
     // compared by name but not resolved per cell: their effective formatting is what they write.
     if let Some(table) = &mut shape.table {
         for cell in table.rows.iter_mut().flatten() {
-            resolve_paragraphs(&mut cell.text, &[], theme);
+            resolve_paragraphs(&mut cell.text, &[], theme, budget)?;
         }
     }
+    Ok(())
 }
 
-/// Fills in every slide shape's effective geometry and text formatting.
-pub(crate) fn resolve(presentation: &mut Presentation) {
+/// A layout's or master's shape in effect is what it writes itself: slides
+/// inherit from it by what is written, so that is what compares. Only its
+/// text box falls back on the master's.
+fn resolve_template_shape(
+    shape: &mut Shape,
+    master: Option<&Placeholders<'_>>,
+    theme: Option<&Theme>,
+    budget: &mut Budget,
+) -> Result<(), Error> {
+    for child in &mut shape.children {
+        resolve_template_shape(child, master, theme, budget)?;
+    }
+    shape.effective_geometry = shape.geometry;
+    shape.effective_fill.clone_from(&shape.fill);
+    shape.effective_line.clone_from(&shape.line);
+    let from_master = shape.placeholder.as_ref().and_then(|p| master?.of_kind(&p.kind));
+    shape.effective_text_box = effective_text_box(shape, &[from_master], budget)?;
+    let cells = shape.table.iter_mut().flat_map(|t| t.rows.iter_mut().flatten()).map(|c| &mut c.text);
+    for text in shape.text.iter_mut().chain(cells) {
+        resolve_paragraphs(text, &[], theme, budget)?;
+    }
+    Ok(())
+}
+
+/// Fills in every slide shape's effective geometry, text box, and text
+/// formatting, and the same for layouts and masters.
+pub(crate) fn resolve(presentation: &mut Presentation, budget: &mut Budget) -> Result<(), Error> {
     let Presentation { slides, template, .. } = presentation;
     let indexed: HashMap<&str, Inherited<'_>> = template
         .layouts
@@ -200,10 +289,24 @@ pub(crate) fn resolve(presentation: &mut Presentation) {
     for slide in slides {
         let from = slide.layout_part.as_deref().and_then(|p| indexed.get(p));
         for shape in &mut slide.shapes {
-            resolve_shape(shape, from, &template.default_style);
+            resolve_shape(shape, from, &template.default_style, budget)?;
         }
         if let Some(notes) = &mut slide.notes {
-            resolve_paragraphs(notes, &[], None);
+            resolve_paragraphs(notes, &[], None, budget)?;
         }
     }
+    let Template { masters, layouts, .. } = template;
+    for layout in layouts {
+        let master = layout.master.and_then(|m| masters.get(m));
+        let placeholders = master.map(|m| Placeholders::of(&m.shapes));
+        for shape in &mut layout.shapes {
+            resolve_template_shape(shape, placeholders.as_ref(), master.and_then(|m| m.theme.as_ref()), budget)?;
+        }
+    }
+    for master in masters {
+        for shape in &mut master.shapes {
+            resolve_template_shape(shape, None, master.theme.as_ref(), budget)?;
+        }
+    }
+    Ok(())
 }

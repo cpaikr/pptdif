@@ -138,6 +138,7 @@ const fn status_label(status: Status) -> &'static str {
 
 const fn kind_label(kind: Kind) -> &'static str {
     match kind {
+        Kind::Deck => "프레젠테이션",
         Kind::Slide => "슬라이드",
         Kind::Shape => "도형",
         Kind::Text => "텍스트",
@@ -482,7 +483,13 @@ fn table_grid(
         track(layout.map_or(&table.widths, |l| &l.widths), columns),
         track(layout.map_or(&table.heights, |l| &l.heights), table.rows.len())
     );
-    let missing = crate::model::Cell { text: Vec::new(), merged: true, span: (1, 1), fill: None };
+    let missing = crate::model::Cell {
+        text: Vec::new(),
+        merged: true,
+        span: (1, 1),
+        fill: None,
+        look: std::sync::Arc::default(),
+    };
     for (r, row) in table.rows.iter().enumerate() {
         // A short row's missing cells are drawn only to hold a difference,
         // so only those positions are visited beyond the stored cells.
@@ -975,7 +982,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
         out.push_str(if collapsed { "</div></details></section>" } else { "</div></section>" });
     }
     if !comparison.objects.is_empty() {
-        out.push_str(r#"<section class="pair changed" id="objects"><h2>프레젠테이션 전체 <span class="status">구역, 레이아웃, 마스터, 테마</span></h2><ul class="off deck">"#);
+        out.push_str(r#"<section class="pair changed" id="objects"><h2>프레젠테이션 전체 <span class="status">속성, 구역, 레이아웃, 마스터, 테마</span></h2><ul class="off deck">"#);
         let first = all.len() - comparison.objects.len();
         for (i, o) in comparison.objects.iter().enumerate() {
             let name = o.other.as_ref().or(o.base.as_ref()).map(shown).unwrap_or_default();
@@ -1033,8 +1040,7 @@ fn notice(code: &str, message: &str) -> Option<String> {
         "rendered_by_powerpoint" => return None,
         "images_unavailable" => "PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.".to_owned(),
         "alignment_fallback" if message.starts_with("a table") => {
-            "아주 큰 표는 셀 단위가 아니라 전체 글자로 비교했습니다. 병합, 채우기, 셀 서식은 비교하지 않았습니다."
-                .to_owned()
+            "아주 큰 표는 셀 단위가 아니라 통째로 비교했습니다. 어느 셀이 달라졌는지는 나타내지 않습니다.".to_owned()
         }
         "alignment_fallback" => {
             "항목이 너무 많아 일부는 가까운 위치끼리 짝지어 비교했습니다. 더 알맞은 짝이 있을 수 있습니다.".to_owned()
@@ -1045,29 +1051,11 @@ fn notice(code: &str, message: &str) -> Option<String> {
     Some(text)
 }
 
-/// The reader's `not_compared` message, `FILE: pptdif does not compare N
-/// things, ...`, in Korean; a thing this does not know stays as it came.
+/// The reader's `not_compared` message, `FILE: pptdif does not compare what
+/// it cannot read: PART, PART`, in Korean.
 fn not_compared(message: &str) -> String {
-    let (file, list) = message.rsplit_once("pptdif does not compare ").unwrap_or(("", message));
-    let things: Vec<String> = list
-        .split(", ")
-        .map(|thing| {
-            let (n, what) = thing.split_once(' ').filter(|(n, _)| n.parse::<usize>().is_ok()).unwrap_or(("", thing));
-            let (name, unit) = match what {
-                "SmartArt diagram" | "SmartArt diagrams" => ("SmartArt", "개"),
-                "embedded or linked object" | "embedded or linked objects" => ("포함되거나 연결된 개체", "개"),
-                "video or audio clip" | "video or audio clips" => ("동영상이나 소리", "개"),
-                "ink drawing" | "ink drawings" => ("잉크 그림", "개"),
-                "other graphic frame" | "other graphic frames" => ("그 밖의 그래픽", "개"),
-                "slide's animations" | "slides' animations" => ("애니메이션이 있는 슬라이드", "장"),
-                "custom shows" => ("재구성한 쇼", ""),
-                "VBA macros" => ("VBA 매크로", ""),
-                _ => return thing.to_owned(),
-            };
-            if n.is_empty() { name.to_owned() } else { format!("{name} {n}{unit}") }
-        })
-        .collect();
-    format!("{file}비교하지 않은 내용이 있습니다 ({}).", things.join(", "))
+    let (file, parts) = message.split_once("pptdif does not compare what it cannot read: ").unwrap_or(("", message));
+    format!("{file}읽지 못해 비교하지 못한 내용이 있습니다 ({parts}).")
 }
 
 /// What the report shows, over the slide list. It opens on the changed

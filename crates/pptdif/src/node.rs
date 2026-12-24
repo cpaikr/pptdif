@@ -1,0 +1,715 @@
+//! The XML of a part as the reader takes it, and the one rule for what it
+//! has no field for.
+//!
+//! [`Source`] sees through the wrappers that only say who may read
+//! something: markup compatibility blocks and extension lists. [`Node`] is
+//! one element read whole. The reader takes from it what the model has a
+//! field for, and [`rest`] files everything left by path and value, so
+//! that a difference anywhere is a difference in the model. What doesn't
+//! count is in [`UNCOUNTED`] and nowhere else.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::ops::Bound;
+use std::sync::{Arc, LazyLock};
+
+use dif_core::align::fnv;
+use dif_core::package::Relationships;
+use dif_core::xml::{Element, Event, Parser};
+
+use crate::Error;
+use crate::model::{Format, Key};
+
+/// What two decks may differ in without the comparison saying so, by
+/// reason. An entry is an element (`creationId`), an element inside another
+/// (`fld/pPr`), an attribute (`@lang`), or an attribute of one element
+/// (`cNvPr@id`). `comparing.md` tells users the same in their words, and
+/// `tests/unsaid.rs` holds a list of its own against this one.
+///
+/// Four things need no entry, since they never get this far: later choices
+/// and the fallback of a markup compatibility block, which repeat its first
+/// choice for other readers; an extension's `uri`, which names what the
+/// extension holds; what the list of comment authors has besides names
+/// (initials, colours, accounts); and the table style that new tables get.
+pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
+    (
+        "ids, and what PowerPoint notes for itself",
+        &[
+            "cNvPr@id",
+            "creationId",
+            "modId",
+            "rowId",
+            "colId",
+            "uniqueId",
+            "fld@id",
+            "cTn@id",
+            "sldId@id",
+            "sldMasterId@id",
+            "sldLayoutId@id",
+            "section@id",
+            "custShow@id",
+            "@bookmarkIdSeed",
+            "@Ignorable",
+            "oleObj@spid",
+            "control@spid",
+            "commentRel",
+            "compatExt",
+            "dataModelExt",
+            "themeFamily",
+            "sldLayout@matchingName",
+        ],
+    ),
+    (
+        "how PowerPoint saves the file",
+        &[
+            "@removePersonalInfoOnSave",
+            "@saveSubsetFonts",
+            "@embedTrueTypeFonts",
+            "@autoCompressPictures",
+            "@compatMode",
+            "@serverZoom",
+            "blip@cstate",
+            "useLocalDpi",
+        ],
+    ),
+    (
+        "language and proofing marks",
+        &["@lang", "@altLang", "@dirty", "@err", "@smtClean", "@smtId", "@noProof", "@kumimoji", "lang"],
+    ),
+    ("the formatting of the paragraph mark, which nobody sees", &["endParaRPr"]),
+    ("the formatting of a comment, which PowerPoint offers none for", &["cm/txBody", "reply/txBody"]),
+    // A pin to a shape, text, or a table's cells is unverified; TODO.md.
+    (
+        "when a comment was written, and what it is pinned to: ids, and places in a text that move with each edit",
+        &[
+            "cm@id",
+            "cm@created",
+            "cm@dt",
+            "reply@id",
+            "reply@created",
+            "cm/pos",
+            "sldMkLst",
+            "deMkLst",
+            "txMkLst",
+            "tcMkLst",
+            "trMkLst",
+            "gridColMkLst",
+            "threadingInfo",
+        ],
+    ),
+    ("the group around all shapes of a slide, which nobody can name", &["spTree/nvGrpSpPr"]),
+    ("effects of a background, which has none: PowerPoint writes the list empty", &["bgPr/effectLst"]),
+    ("the preview of an embedded object, but for its image", &["oleObj/pic", "oleObj@imgW", "oleObj@imgH"]),
+    (
+        "the workbook behind a chart, whose figures the chart holds, and how it prints",
+        &["externalData", "printSettings"],
+    ),
+    ("a field's copy of paragraph properties, which its paragraph has itself", &["fld/pPr"]),
+    ("what PowerPoint computes", &["normAutofit@fontScale", "normAutofit@lnSpcReduction"]),
+    (
+        "what matters only while editing: locks, guides, tags of add-ins",
+        &[
+            "spLocks",
+            "picLocks",
+            "grpSpLocks",
+            "graphicFrameLocks",
+            "cxnSpLocks",
+            "cpLocks",
+            "cNvSpPr@txBox",
+            "cNvPicPr@preferRelativeResize",
+            "guideLst",
+            "sldGuideLst",
+            "custDataLst",
+            "ph@sz",
+            "sldLayout@type",
+            "@preserve",
+            "@userDrawn",
+        ],
+    ),
+    (
+        "what a shape would have if a fill, line, or effect it lacks were turned on",
+        &["hiddenFill", "hiddenLine", "hiddenEffects", "hiddenScene3d", "hiddenSp3d"],
+    ),
+    ("how something prints in black and white", &["@bwMode"]),
+    ("how a font is described, for a computer without it", &["@panose", "@pitchFamily", "@charset"]),
+    ("the names of schemes, whose contents compare", &["clrScheme@name", "fontScheme@name", "fmtScheme@name"]),
+    ("what is for shapes and slides not made yet", &["objectDefaults", "extraClrSchemeLst"]),
+    ("the notes pages' and handouts' looks", &["notesSz", "notesMasterIdLst", "handoutMasterIdLst"]),
+    ("the name of a slide size, which compares itself", &["sldSz@type"]),
+    (
+        "the data of an embedded font, cut down to the letters in use",
+        &["regular@id", "bold@id", "italic@id", "boldItalic@id"],
+    ),
+];
+
+/// The entries by what they name, elements and attributes apart, each with
+/// the elements it is limited to (`""` for none).
+struct Lookup {
+    elements: HashMap<&'static str, Vec<&'static str>>,
+    attributes: HashMap<&'static str, Vec<&'static str>>,
+}
+
+static LOOKUP: LazyLock<Lookup> = LazyLock::new(|| {
+    let mut lookup = Lookup { elements: HashMap::new(), attributes: HashMap::new() };
+    for entry in UNCOUNTED.iter().flat_map(|(_, entries)| *entries) {
+        if let Some((element, attribute)) = entry.split_once('@') {
+            lookup.attributes.entry(attribute).or_default().push(element);
+        } else {
+            let (parent, element) = entry.split_once('/').unwrap_or(("", entry));
+            lookup.elements.entry(element).or_default().push(parent);
+        }
+    }
+    lookup
+});
+
+fn listed(table: &HashMap<&'static str, Vec<&'static str>>, name: &str, owner: &str) -> bool {
+    table.get(name).is_some_and(|owners| owners.iter().any(|o| o.is_empty() || *o == owner))
+}
+
+/// The element `name` inside `parent` counts.
+pub(crate) fn counts(parent: &str, name: &str) -> bool {
+    !listed(&LOOKUP.elements, name, parent)
+}
+
+/// The attribute `name` of `element` counts.
+pub(crate) fn attribute_counts(element: &str, name: &str) -> bool {
+    !listed(&LOOKUP.attributes, name, element)
+}
+
+/// A running FNV-1a hash of text as it is written.
+pub(crate) struct Hash(u64);
+
+impl Hash {
+    pub(crate) const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    pub(crate) const fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+impl std::fmt::Write for Hash {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for byte in text.bytes() {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+        Ok(())
+    }
+}
+
+/// An open wrapper that [`Source`] doesn't show.
+enum Wrapper {
+    /// `mc:AlternateContent`, and whether a choice was taken (blocks in shape
+    /// trees are unverified; TODO.md).
+    Alternatives(bool),
+    /// An `extLst`, whose `ext` elements are wrappers too.
+    Extensions,
+    /// A choice taken, or one extension.
+    Content,
+}
+
+/// The parser of one part, with markup compatibility blocks and extension
+/// lists seen through: what the first choice and what an extension hold
+/// read as children of the element around them. PowerPoint understands the
+/// first choice, and later ones and the fallback repeat it for other
+/// readers (observed only in `.thmx` files; TODO.md).
+pub(crate) struct Source<'a> {
+    parser: Parser<'a>,
+    pub(crate) part: &'a str,
+    pub(crate) rels: &'a Relationships,
+    depth: usize,
+    /// Open wrappers, each with the depth it opened at.
+    wrappers: Vec<(usize, Wrapper)>,
+}
+
+impl<'a> Source<'a> {
+    /// The part's text, its root (one of `names`) opened.
+    pub(crate) fn open(
+        text: &'a str,
+        part: &'a str,
+        rels: &'a Relationships,
+        names: &[&str],
+    ) -> Result<(Self, Element), Error> {
+        let mut source = Self::unopened(text, part, rels);
+        let root = source.parser.root(names)?;
+        source.depth = 1;
+        Ok((source, root))
+    }
+
+    /// The part's text from its start, whatever its root is.
+    pub(crate) fn unopened(text: &'a str, part: &'a str, rels: &'a Relationships) -> Self {
+        Self { parser: Parser::new(text, part), part, rels, depth: 0, wrappers: Vec::new() }
+    }
+
+    pub(crate) fn next(&mut self) -> Result<Event, Error> {
+        loop {
+            match self.parser.next()? {
+                Event::Start(e) => {
+                    let around = self.wrappers.last_mut().filter(|(depth, _)| *depth == self.depth).map(|(_, w)| w);
+                    let wrapper = match (e.name.as_str(), around) {
+                        ("AlternateContent", _) => Some(Wrapper::Alternatives(false)),
+                        ("Choice" | "Fallback", Some(Wrapper::Alternatives(taken))) => {
+                            if std::mem::replace(taken, true) {
+                                self.parser.skip_element()?;
+                                continue;
+                            }
+                            Some(Wrapper::Content)
+                        }
+                        ("extLst", _) => Some(Wrapper::Extensions),
+                        ("ext", Some(Wrapper::Extensions)) => Some(Wrapper::Content),
+                        _ => None,
+                    };
+                    self.depth += 1;
+                    match wrapper {
+                        Some(wrapper) => self.wrappers.push((self.depth, wrapper)),
+                        None => return Ok(Event::Start(e)),
+                    }
+                }
+                Event::End(name) => {
+                    let wrapped = self.wrappers.last().is_some_and(|(depth, _)| *depth == self.depth);
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.depth == 0 {
+                        // The root's end: whatever else is there is damage,
+                        // which the parser says.
+                        while !matches!(self.parser.next()?, Event::Eof) {}
+                    }
+                    if !wrapped {
+                        return Ok(Event::End(name));
+                    }
+                    self.wrappers.pop();
+                }
+                event => return Ok(event),
+            }
+        }
+    }
+
+    /// The next child of the element that is open, or `None` at its end.
+    /// The caller reads a child to its end before it asks again.
+    pub(crate) fn child(&mut self) -> Result<Option<Element>, Error> {
+        loop {
+            match self.next()? {
+                Event::Start(e) => return Ok(Some(e)),
+                Event::End(_) | Event::Eof => return Ok(None),
+                Event::Text(_) => {}
+            }
+        }
+    }
+
+    /// The text of the element just started, through its end.
+    pub(crate) fn text(&mut self) -> Result<String, Error> {
+        self.depth -= 1;
+        self.parser.text_until_end(&[])
+    }
+}
+
+/// A file in the deck that is compared by its content: a picture, an
+/// embedded object, a video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct File {
+    pub(crate) part: String,
+    pub(crate) content: FileContent,
+    /// Named as an image, whose description is its hash alone.
+    pub(crate) image: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileContent {
+    Read {
+        size: u64,
+        hash: u64,
+    },
+    /// The deck names it and doesn't hold it.
+    Missing,
+    /// It could not be read, which a warning says.
+    Unread,
+}
+
+/// `12,288 bytes, 5f3a90c1`: what tells two files of one name apart.
+pub(crate) fn size_and_hash(size: u64, hash: u64) -> String {
+    let digits = size.to_string();
+    let mut grouped = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(c);
+    }
+    format!("{grouped} bytes, {:08x}", hash >> 32)
+}
+
+impl std::fmt::Display for File {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.part.rsplit('/').next().unwrap_or(&self.part);
+        match self.content {
+            FileContent::Read { hash, .. } if self.image => write!(f, "image:{hash:016x}"),
+            // The name is the file's own, which saving renumbers: only what
+            // kind of file it is tells a person something.
+            FileContent::Read { size, hash } => {
+                write!(f, "{}, {}", name.rsplit('.').next().unwrap_or(name), size_and_hash(size, hash))
+            }
+            FileContent::Missing if self.image => write!(f, "{} (missing)", self.part),
+            FileContent::Unread if self.image => write!(f, "{} (not read)", self.part),
+            FileContent::Missing => write!(f, "{name}, missing"),
+            FileContent::Unread => write!(f, "{name}, not read"),
+        }
+    }
+}
+
+/// What a relationship id stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// Something outside the deck.
+    Address(String),
+    /// A slide of this deck, by its place in the show from 1.
+    Slide(usize),
+    File(Arc<File>),
+    /// A part the reader opens for itself (a chart).
+    Part(String),
+}
+
+impl std::fmt::Display for Target {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Address(address) => f.write_str(address),
+            Self::Slide(n) => f.write_str(&Reference::Slide(*n).written()),
+            Self::File(file) => file.fmt(f),
+            Self::Part(part) => f.write_str(part),
+        }
+    }
+}
+
+/// A slide or a shape that a value names by a number of the file's own. It
+/// stands in the value between NUL characters, which XML text cannot hold,
+/// and compares by what it names: slide 7 of one deck and slide 9 of the
+/// other are the same where the two are a pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reference {
+    /// By its place in the show from 1.
+    Slide(usize),
+    /// By its `cNvPr` id.
+    Shape(u32),
+}
+
+impl Reference {
+    pub(crate) fn written(self) -> String {
+        match self {
+            Self::Slide(n) => format!("\0slide:{n}\0"),
+            Self::Shape(id) => format!("\0shape:{id}\0"),
+        }
+    }
+
+    /// `value` with every reference in it replaced by what `name` says.
+    pub(crate) fn resolve(value: &str, name: impl Fn(Self) -> String) -> String {
+        let read = |piece: &str| match piece.split_once(':')? {
+            ("slide", n) => n.parse().ok().map(Self::Slide),
+            ("shape", id) => id.parse().ok().map(Self::Shape),
+            _ => None,
+        };
+        let pieces = value.split('\0').map(|piece| read(piece).map_or_else(|| piece.to_owned(), &name));
+        if value.contains('\0') { pieces.collect() } else { value.to_owned() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Attribute {
+    pub(crate) name: String,
+    pub(crate) value: String,
+    pub(crate) prefixed: bool,
+    /// What the value stands for, where it is the id of a relationship.
+    pub(crate) target: Option<Target>,
+}
+
+impl Attribute {
+    fn shown(self) -> String {
+        self.target.map_or(self.value, |t| t.to_string())
+    }
+}
+
+/// An element read whole. Whoever reads it takes from it what the model has
+/// a field for and hands what is left to [`rest`], so nothing is dropped on
+/// the way.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Node {
+    pub(crate) name: String,
+    pub(crate) attrs: Vec<Attribute>,
+    pub(crate) children: Vec<Node>,
+    pub(crate) text: String,
+}
+
+impl Node {
+    /// Takes an attribute without a namespace.
+    pub(crate) fn attr(&mut self, name: &str) -> Option<String> {
+        let at = self.attrs.iter().position(|a| a.name == name && !a.prefixed)?;
+        Some(self.attrs.remove(at).value)
+    }
+
+    /// Takes an attribute that reads as a number; any other is left for
+    /// [`rest`].
+    pub(crate) fn number<T: std::str::FromStr>(&mut self, name: &str) -> Option<T> {
+        let at = self.attrs.iter().position(|a| a.name == name && !a.prefixed)?;
+        let number = self.attrs[at].value.parse().ok()?;
+        self.attrs.remove(at);
+        Some(number)
+    }
+
+    /// Takes an attribute that says yes or no; any other is left for
+    /// [`rest`].
+    pub(crate) fn flag(&mut self, name: &str) -> Option<bool> {
+        let at = self.attrs.iter().position(|a| a.name == name && !a.prefixed)?;
+        let flag = match self.attrs[at].value.as_str() {
+            "1" | "true" => true,
+            "0" | "false" => false,
+            _ => return None,
+        };
+        self.attrs.remove(at);
+        Some(flag)
+    }
+
+    /// Takes a relationship id, as what it stands for (`None` in it where
+    /// the part has no such relationship).
+    pub(crate) fn target(&mut self, name: &str) -> Option<(String, Option<Target>)> {
+        let at = self.attrs.iter().position(|a| a.name == name && a.prefixed)?;
+        let attr = self.attrs.remove(at);
+        Some((attr.value, attr.target))
+    }
+
+    /// Takes the first child of this name.
+    pub(crate) fn child(&mut self, name: &str) -> Option<Self> {
+        let at = self.children.iter().position(|c| c.name == name)?;
+        Some(self.children.remove(at))
+    }
+
+    /// Takes the first child whose name is one of these.
+    pub(crate) fn one_of(&mut self, names: &[&str]) -> Option<Self> {
+        let at = self.children.iter().position(|c| names.contains(&c.name.as_str()))?;
+        Some(self.children.remove(at))
+    }
+
+    /// Puts back a child that something was taken from, unless nothing that
+    /// counts is left in it.
+    pub(crate) fn put(&mut self, child: Self) {
+        if !child.is_bare() {
+            self.children.push(child);
+        }
+    }
+
+    /// Holds nothing that counts.
+    pub(crate) fn is_bare(&self) -> bool {
+        self.text.trim().is_empty()
+            && !self.attrs.iter().any(|a| attribute_counts(&self.name, &a.name))
+            && !self.children.iter().any(|c| counts(&self.name, &c.name))
+    }
+
+    /// This element or one inside it has one of these names.
+    pub(crate) fn has(&self, names: &[&str]) -> bool {
+        names.contains(&self.name.as_str()) || self.children.iter().any(|c| c.has(names))
+    }
+
+    /// The element in one line, whatever the order of its attributes:
+    /// `solidFill{schemeClr(val=accent2){lumMod(val=75000){}}}`.
+    pub(crate) fn describe(&self) -> String {
+        let mut out = String::new();
+        self.describe_into(&mut out);
+        out
+    }
+
+    /// What is inside, described like [`Self::describe`].
+    pub(crate) fn describe_inside(&self) -> String {
+        let mut out = String::new();
+        self.describe_children(&mut out);
+        out
+    }
+
+    fn describe_into(&self, out: &mut String) {
+        out.push_str(&self.name);
+        let mut attrs = self.describe_attrs();
+        attrs.sort_unstable();
+        if !attrs.is_empty() {
+            let _ = write!(out, "({})", attrs.join(","));
+        }
+        out.push('{');
+        self.describe_children(out);
+        out.push('}');
+    }
+
+    fn describe_children(&self, out: &mut String) {
+        let text = self.text.trim();
+        if !text.is_empty() {
+            let _ = write!(out, "{text:?}");
+        }
+        for child in self.children.iter().filter(|c| counts(&self.name, &c.name)) {
+            child.describe_into(out);
+        }
+    }
+
+    pub(crate) fn describe_attrs(&self) -> Vec<String> {
+        let counting = self.attrs.iter().filter(|a| attribute_counts(&self.name, &a.name));
+        counting.map(|a| describe_attribute(&a.name, &a.value, a.target.as_ref())).collect()
+    }
+}
+
+/// `name=value`, the value quoted where it could be taken for more.
+pub(crate) fn describe_attribute(name: &str, value: &str, target: Option<&Target>) -> String {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '#' | '%');
+    match target {
+        Some(target) => {
+            let shown = target.to_string();
+            if shown.contains([',', '(', ')', '{', '}', '"']) {
+                format!("{name}={shown:?}")
+            } else {
+                format!("{name}={shown}")
+            }
+        }
+        None if !value.is_empty() && value.chars().all(plain) => format!("{name}={value}"),
+        None => format!("{name}={value:?}"),
+    }
+}
+
+/// The longest path a value is filed under. An element deeper down is
+/// described instead, so a path cannot grow with a hostile file's nesting.
+const MAX_PATH: usize = 200;
+
+/// A name nothing is filed under yet: `path`, then `path[2]`, `path[3]`, from
+/// the position `from` on. Names are given in order, so the first free one is
+/// found by halving: a file that repeats one a million times takes no longer
+/// for each.
+fn free(into: &Format, path: String, from: usize) -> Key {
+    let taken = |key: &str| {
+        let inside = format!("{key}.");
+        let after = (Bound::Included(inside.as_str()), Bound::Unbounded);
+        into.contains_key(key) || into.range::<str, _>(after).next().is_some_and(|(k, _)| k.starts_with(&inside))
+    };
+    if from <= 1 && !taken(&path) {
+        return path.into();
+    }
+    let numbered = |n: usize| format!("{path}[{n}]");
+    let start = from.max(2);
+    if !taken(&numbered(start)) {
+        return numbered(start).into();
+    }
+    let mut step = 1;
+    while taken(&numbered(start + step)) {
+        step *= 2;
+    }
+    let (mut last_taken, mut first_free) = (start + step / 2, start + step);
+    while first_free - last_taken > 1 {
+        let middle = usize::midpoint(last_taken, first_free);
+        if taken(&numbered(middle)) { last_taken = middle } else { first_free = middle }
+    }
+    numbered(first_free).into()
+}
+
+/// Files one value under `path`, or under `path[2]` where that is taken.
+pub(crate) fn file(into: &mut Format, path: String, value: String) {
+    into.insert(free(into, path, 1), value);
+}
+
+fn join(path: &str, name: &str) -> String {
+    if path.is_empty() { name.to_owned() } else { format!("{path}.{name}") }
+}
+
+/// The names in the file that readers of a comparison meet often, by what
+/// they mean.
+fn plain(name: &str) -> &str {
+    match name {
+        "descr" => "altText",
+        "title" => "altTitle",
+        "kern" => "kerning",
+        "effectLst" => "effects",
+        name => name,
+    }
+}
+
+/// Files what is left of `node` once its fields were taken: each attribute,
+/// text, and child that counts, by its path below `path`. The one place
+/// where something may be left out is [`UNCOUNTED`].
+pub(crate) fn rest(into: &mut Format, path: &str, node: Node) {
+    let Node { name: parent, attrs, children, text } = node;
+    for attr in attrs {
+        if attribute_counts(&parent, &attr.name) {
+            // Many an element is only its `val`.
+            let key =
+                if attr.name == "val" && !path.is_empty() { path.to_owned() } else { join(path, plain(&attr.name)) };
+            file(into, key, attr.shown());
+        }
+    }
+    let text = text.trim();
+    if !text.is_empty() {
+        let key = if path.is_empty() { "text" } else { path };
+        file(into, key.to_owned(), text.to_owned());
+    }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    for child in children {
+        if !counts(&parent, &child.name) {
+            continue;
+        }
+        if HOLDERS.contains(&child.name.as_str()) {
+            rest(into, path, child);
+            continue;
+        }
+        // A colour is one value, whichever way it is given.
+        let color = COLORS.contains(&child.name.as_str());
+        let key = join(path, if color { "color" } else { plain(&child.name) });
+        let n = seen.entry(key.clone()).or_default();
+        *n += 1;
+        let key = free(into, key, *n);
+        if color {
+            into.insert(key, settled(child.describe()));
+        } else {
+            whole(into, &key, child);
+        }
+    }
+}
+
+const COLORS: &[&str] = &["srgbClr", "schemeClr", "sysClr", "prstClr", "hslClr", "scrgbClr"];
+
+/// Elements of a timeline that only hold others: a path goes without them.
+const HOLDERS: &[&str] = &["tnLst", "cTn", "childTnLst", "cBhvr", "tgtEl", "attrNameLst"];
+
+/// Files an element under a path of its own: what it holds, or that it is
+/// there (an empty list that is written, such as one of effects, turns off
+/// what would be inherited).
+fn whole(into: &mut Format, path: &str, node: Node) {
+    if node.is_bare() {
+        let there = if node.name.ends_with("Lst") { "none" } else { "1" };
+        into.insert(path.to_owned().into(), there.to_owned());
+    } else if path.len() > MAX_PATH {
+        into.insert(path.to_owned().into(), settled(node.describe()));
+    } else {
+        rest(into, path, node);
+    }
+}
+
+/// The longest description kept whole. Placeholders copy what they
+/// inherit, so a longer one is kept as its hash.
+const MAX_DESCRIPTION: usize = 1024;
+
+/// A description, or its hash where it is long.
+pub(crate) fn settled(description: String) -> String {
+    if description.len() <= MAX_DESCRIPTION {
+        return description;
+    }
+    let name: String = description.chars().take_while(char::is_ascii_alphanumeric).take(32).collect();
+    format!("{name}:{:016x}", fnv(&[description.as_bytes()]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Values of one name are filed under it and its positions, however many
+    /// there are: a hostile file may repeat a name a million times.
+    #[test]
+    fn a_repeated_name_gets_its_positions() {
+        let mut filed = Format::new();
+        for n in 1..=10_000 {
+            file(&mut filed, "odd".to_owned(), n.to_string());
+        }
+        assert_eq!(filed.len(), 10_000);
+        for n in [2, 3, 4, 5, 9_999, 10_000] {
+            assert_eq!(filed[format!("odd[{n}]").as_str()], n.to_string());
+        }
+        assert_eq!(filed["odd"], "1");
+    }
+}

@@ -3,14 +3,10 @@
 //! (PowerPoint for Microsoft 365, 2026-11-26 and 2026-12-14); this file is the record of
 //! what was seen.
 
-use std::path::Path;
+mod common;
 
+use common::saved;
 use pptdif::model::{DeckFormat, ShapeKind, TABLE_OPTIONS};
-
-fn saved(name: &str) -> pptdif::model::Presentation {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/powerpoint").join(name);
-    pptdif::read_path(&path).unwrap()
-}
 
 fn deck() -> pptdif::model::Presentation {
     saved("powerpoint-saved.pptx")
@@ -47,7 +43,10 @@ fn notes_comments_and_animations() {
     // `p188:cm` per comment.
     assert_eq!(deck.slides.iter().map(|s| s.comments.len()).collect::<Vec<_>>(), [0, 0, 0, 1, 0]);
     // PowerPoint writes `<p:timing>` only on the slide with an animation.
-    assert_eq!(deck.slides.iter().map(|s| s.animated).collect::<Vec<_>>(), [false, true, false, false, false]);
+    assert_eq!(
+        deck.slides.iter().map(|s| s.page.is_animated()).collect::<Vec<_>>(),
+        [false, true, false, false, false]
+    );
 }
 
 #[test]
@@ -73,8 +72,8 @@ fn pictures_tables_charts_and_comments() {
     let deck = deck();
     let picture = &deck.slides[1].shapes[2];
     let image = picture.image.as_ref().unwrap();
-    assert_eq!(image.part.as_deref(), Some("ppt/media/image1.png"));
-    assert!(image.hash.is_some());
+    assert_eq!(image.part, "ppt/media/image1.png");
+    assert!(image.content.is_some());
     // AddPicture(left 600 pt, top 300 pt, 80 x 80 pt) is written in EMU.
     let g = picture.geometry.unwrap();
     assert_eq!((g.x, g.y, g.cx, g.cy), (7_620_000, 3_810_000, 1_016_000, 1_016_000));
@@ -154,8 +153,11 @@ fn shapes_frames_and_groups() {
     assert_eq!(kinds(3), [ShapeKind::Shape, ShapeKind::Diagram]);
     let title = deck.slides[0].shapes[0].placeholder.as_ref().unwrap();
     assert_eq!(title.kind, "ctrTitle");
-    assert_eq!(deck.warnings.len(), 1);
-    assert_eq!(deck.warnings[0].message, "pptdif does not compare 1 SmartArt diagram, 1 slide's animations");
+    assert!(deck.warnings.is_empty());
+    let left_out = pptdif::views::not_shown(&deck).unwrap();
+    assert_eq!(left_out.code, "not_compared");
+    let named = "not shown here: 1 SmartArt diagram, 1 slide's animations; ";
+    assert!(left_out.message.starts_with(named), "{}", left_out.message);
 }
 
 #[test]

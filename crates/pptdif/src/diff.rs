@@ -25,51 +25,64 @@ use dif_core::textdiff::{Marker, Marks, Part};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use crate::model::{Paragraph, Presentation, Shape, ShapeKind, Slide, Table};
+use crate::model::{Key, Paragraph, Presentation, Shape, ShapeKind, Slide, Table};
+use crate::node::Hash;
 
 mod deck;
 mod grid;
 mod objects;
 mod rewrite;
 mod text;
+mod values;
+
+use text::{ParagraphPair, Shared};
+use values::Names;
 
 /// One vocabulary for `--kind` and the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
-    /// A slide added, removed, or moved, or its visibility or layout.
+    /// What belongs to the deck as a whole: its slide size, its custom
+    /// shows, its macros.
+    Deck,
+    /// A slide added, removed, or moved, or what it says besides its
+    /// shapes: its visibility, layout, background, transition, animations.
     Slide,
-    /// A shape added or removed, or its kind or name.
+    /// A shape added or removed, or its kind, name, links, or what it
+    /// embeds.
     Shape,
-    /// A paragraph of a shape's text.
+    /// A paragraph of a shape's text, or a link on it.
     Text,
     /// A paragraph of the speaker notes.
     Notes,
-    /// A shape's position, size, rotation, or flip, beyond the tolerance.
+    /// A shape's position, size, rotation, or flip, or a table's column
+    /// widths and row heights, beyond the tolerance.
     Geometry,
     /// Formatting as written: a run's or paragraph's, or a shape's outline,
-    /// fill, and line.
+    /// fill, line, effects, and text box.
     Format,
     /// A table's rows, columns, or cells.
     Table,
-    /// A picture's image or crop.
+    /// A picture's image, crop, or recolouring.
     Picture,
-    /// A chart's kinds, title, or series data.
+    /// A chart's kinds, title, or series data, or anything else about it.
     Chart,
     /// A slide's comments and their replies.
     Comment,
     /// The deck's sections.
     Section,
-    /// A slide layout's placeholders (deck-level).
+    /// A slide layout's shapes and what else it says (deck-level).
     Layout,
-    /// A slide master's placeholders and text styles (deck-level).
+    /// A slide master's shapes, text styles, and what else it says
+    /// (deck-level).
     Master,
-    /// A master's theme: its fonts and colours (deck-level).
+    /// A master's theme: its fonts, colours, and styles (deck-level).
     Theme,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 15] = [
+        Kind::Deck,
         Kind::Slide,
         Kind::Shape,
         Kind::Text,
@@ -88,6 +101,7 @@ impl Kind {
 
     pub const fn as_str(self) -> &'static str {
         match self {
+            Kind::Deck => "deck",
             Kind::Slide => "slide",
             Kind::Shape => "shape",
             Kind::Text => "text",
@@ -162,11 +176,29 @@ pub struct Side {
     pub text: Option<String>,
 }
 
+impl Side {
+    fn slide(slide: usize) -> Self {
+        Self { slide, shape: None, paragraph: None, row: None, column: None, text: None }
+    }
+
+    fn shape(slide: usize, shape: &ShapeRef) -> Self {
+        Self { shape: Some(shape.clone()), ..Self::slide(slide) }
+    }
+}
+
+/// One thing that differs. The two sides never read the same.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Property {
-    pub name: &'static str,
+    /// A word for what readers meet often, else the path in the file.
+    pub name: Key,
     pub base: Value,
     pub other: Value,
+}
+
+impl Property {
+    fn new(name: impl Into<Key>, base: impl Into<Value>, other: impl Into<Value>) -> Self {
+        Self { name: name.into(), base: base.into(), other: other.into() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -209,8 +241,15 @@ impl Change {
         for p in &mut self.properties {
             std::mem::swap(&mut p.base, &mut p.other);
         }
+        self.marks = self.marks.map(text::mirrored);
         self
     }
+}
+
+fn changed(kind: Kind, a: Side, b: Side, properties: Vec<Property>) -> Change {
+    let mut c = Change::new(kind, Status::Changed, Some(a), Some(b));
+    c.properties = properties;
+    c
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -295,7 +334,8 @@ pub struct Comparison {
     pub base: DeckRef,
     pub other: DeckRef,
     pub slides: Vec<SlidePair>,
-    /// Changes to the deck itself: sections, layouts, masters, themes.
+    /// Changes to the deck itself, its sections, layouts, masters, and
+    /// themes.
     pub objects: Vec<ObjectChange>,
     /// A slide, shape, paragraph, or table row pairing exceeded its work
     /// bounds somewhere and may have missed the best pairing.
@@ -345,34 +385,34 @@ fn normalize(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
 }
 
-/// A slide's groups, nested ones included, depth first.
-fn groups(slide: &Slide) -> Vec<&Shape> {
-    slide.all_shapes().filter(|s| s.kind == ShapeKind::Group).collect()
+/// The groups among `shapes`, nested ones included, depth first.
+fn groups(shapes: &[Shape]) -> Vec<&Shape> {
+    shapes.iter().flat_map(Shape::walk).filter(|s| s.kind == ShapeKind::Group).collect()
 }
 
 /// The shapes compared one by one: every shape except groups, whose
 /// members stand for them.
-fn leaves(slide: &Slide) -> Vec<&Shape> {
-    slide.all_shapes().filter(|s| s.kind != ShapeKind::Group).collect()
+fn leaves(shapes: &[Shape]) -> Vec<&Shape> {
+    shapes.iter().flat_map(Shape::walk).filter(|s| s.kind != ShapeKind::Group).collect()
 }
 
-/// For each of [`leaves`], the groups holding it, outermost first: their
-/// names joined (`None` at the slide's top level), and their ids.
-fn group_paths(slide: &Slide) -> Vec<(Option<String>, Vec<Option<u32>>)> {
-    fn walk<'a>(shapes: &'a [Shape], path: &mut Vec<&'a Shape>, out: &mut Vec<(Option<String>, Vec<Option<u32>>)>) {
+/// For each of [`leaves`], the groups holding it, outermost first, as
+/// indices into [`groups`].
+fn group_paths(shapes: &[Shape]) -> Vec<Vec<usize>> {
+    fn walk(shapes: &[Shape], path: &mut Vec<usize>, groups: &mut usize, out: &mut Vec<Vec<usize>>) {
         for shape in shapes {
             if shape.kind == ShapeKind::Group {
-                path.push(shape);
-                walk(&shape.children, path, out);
+                path.push(*groups);
+                *groups += 1;
+                walk(&shape.children, path, groups, out);
                 path.pop();
             } else {
-                let names: Vec<&str> = path.iter().map(|g| g.name.as_str()).collect();
-                out.push(((!names.is_empty()).then(|| names.join(" / ")), path.iter().map(|g| g.id).collect()));
+                out.push(path.clone());
             }
         }
     }
     let mut out = Vec::new();
-    walk(&slide.shapes, &mut Vec::new(), &mut out);
+    walk(shapes, &mut Vec::new(), &mut 0, &mut out);
     out
 }
 
@@ -390,7 +430,7 @@ fn content_tokens(shape: &Shape) -> Vec<u64> {
     for cell in shape.table.iter().flat_map(|t| t.rows.iter().flatten()) {
         cell.text.iter().for_each(&mut paragraph);
     }
-    if let Some(h) = shape.image.as_ref().and_then(|i| i.hash) {
+    if let Some((_, h)) = shape.image.as_ref().and_then(|i| i.content) {
         tokens.push(fnv(&[b"image", &h.to_le_bytes()]));
     }
     if let Some(chart) = shape.chart.as_ref().and_then(|c| c.data.as_ref()) {
@@ -409,7 +449,7 @@ fn is_running_placeholder(shape: &Shape) -> bool {
 
 fn slide_item(slide: &Slide) -> Item {
     let mut tokens: Vec<u64> =
-        leaves(slide).into_iter().filter(|s| !is_running_placeholder(s)).flat_map(content_tokens).collect();
+        leaves(&slide.shapes).into_iter().filter(|s| !is_running_placeholder(s)).flat_map(content_tokens).collect();
     tokens.sort_unstable();
     Item { key: title_of(slide).map(|t| normalize(&t)), tokens, shape: slide.layout.as_deref().map_or(0, hash) }
 }
@@ -428,7 +468,8 @@ fn items_hash(items: &[Item]) -> u64 {
 /// What every pairing in one comparison shares: whether any of them ran
 /// out of work and settled for less, and the budget for text marks.
 #[allow(clippy::struct_excessive_bools)] // Independent per-comparison and per-shape flags.
-struct Work {
+struct Work<'a> {
+    names: Names<'a>,
     strict_table: bool,
     inferred_slide: bool,
     compared_cells: usize,
@@ -440,6 +481,9 @@ struct Work {
     /// The slide pair being compared sits on layouts of different names,
     /// so what its shapes inherit differs and is reported on the slide.
     inherited: bool,
+    /// Shapes of a layout or master are being compared, which others take
+    /// after: what they write counts even where it doesn't show.
+    template: bool,
 }
 
 /// The most item pairs an order-free pairing scores in full. Beyond it,
@@ -464,7 +508,7 @@ fn match_slides(
     base: &[Item],
     other: &[Item],
     mode: AlignMode,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> SlideMatch {
     if mode == AlignMode::Position {
         let a = align::Alignment::positional(base.len(), other.len());
@@ -532,7 +576,7 @@ fn match_slides(
 /// most similar first, ties by index. Within [`MAX_PAIRING_WORK`] every
 /// pair is scored; beyond it each item only against those near its own
 /// position in the list, and `work` records the fallback.
-fn best_first(a: &[usize], b: &[usize], sim: impl Fn(usize, usize) -> f64, work: &mut Work) -> Vec<(usize, usize)> {
+fn best_first(a: &[usize], b: &[usize], sim: impl Fn(usize, usize) -> f64, work: &mut Work<'_>) -> Vec<(usize, usize)> {
     let band = if a.len().saturating_mul(b.len()) > MAX_PAIRING_WORK {
         work.fell_back = true;
         MAX_PAIRING_WORK / a.len().max(b.len()).max(1) / 2
@@ -600,7 +644,7 @@ fn shape_item(shape: &Shape) -> Item {
 /// where the key is unique on both sides: placeholder type and index; id
 /// and name; name; then content similarity among shapes of one kind; then,
 /// for tables, their row and column labels.
-fn pair_shapes(a: &[&Shape], b: &[&Shape], work: &mut Work) -> Vec<(usize, usize)> {
+fn pair_shapes(a: &[&Shape], b: &[&Shape], work: &mut Work<'_>) -> Vec<(usize, usize)> {
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     let (mut used_a, mut used_b) = (HashSet::new(), HashSet::new());
     let by_key = |key: &dyn Fn(&Shape) -> Option<String>,
@@ -697,7 +741,11 @@ fn pair_shapes(a: &[&Shape], b: &[&Shape], work: &mut Work) -> Vec<(usize, usize
 /// `Same` for a pair whose text did not change.
 /// Empty paragraphs are left out: a blank line added or removed is not
 /// reported.
-fn diff_paragraphs(a: &[Paragraph], b: &[Paragraph], work: &mut Work) -> Vec<(Status, Option<usize>, Option<usize>)> {
+fn diff_paragraphs(
+    a: &[Paragraph],
+    b: &[Paragraph],
+    work: &mut Work<'_>,
+) -> Vec<(Status, Option<usize>, Option<usize>)> {
     let keep = |ps: &[Paragraph]| -> Vec<usize> {
         ps.iter().enumerate().filter(|(_, p)| !p.compared().trim().is_empty()).map(|(i, _)| i).collect()
     };
@@ -754,7 +802,7 @@ fn ordered_pairs(
     free_b: &[usize],
     pairs: &[(usize, usize)],
     score: impl Fn(usize, usize) -> f64,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Vec<(usize, usize)> {
     // An item's gap is how many aligned pairs come before it.
     let gap_a = |i: usize| pairs.iter().filter(|p| p.0 < i).count();
@@ -824,28 +872,53 @@ fn containment(a: &Item, b: &Item) -> f64 {
     shared as f64 / small as f64
 }
 
+/// What two lists of paragraphs differ in as changes of `kind`: their
+/// words, with marks where enough of them are the same, and the links on
+/// them. With them the pairs whose formatting compares.
 fn paragraph_changes(
     kind: Kind,
     a: (&[Paragraph], usize, Option<&ShapeRef>),
     b: (&[Paragraph], usize, Option<&ShapeRef>),
-    work: &mut Work,
-) -> Vec<Change> {
+    work: &mut Work<'_>,
+) -> (Vec<Change>, Vec<ParagraphPair>) {
     let side = |(ps, slide, shape): (&[Paragraph], usize, Option<&ShapeRef>), i: usize| Side {
-        slide,
         shape: shape.cloned(),
         paragraph: Some(i + 1),
         text: Some(ps[i].text()),
-        row: None,
-        column: None,
+        ..Side::slide(slide)
     };
-    let mut changes = Vec::new();
+    let (mut changes, mut pairs) = (Vec::new(), Vec::new());
     for (status, i, j) in diff_paragraphs(a.0, b.0, work) {
-        if status == Status::Same {
-            continue;
+        let mut change = Change::new(kind, status, i.map(|i| side(a, i)), j.map(|j| side(b, j)));
+        if let (Some(i), Some(j)) = (i, j) {
+            let (pa, pb) = (&a.0[i], &b.0[j]);
+            // A paragraph that moved may be spaced differently as well.
+            let words = pa.compared() != pb.compared();
+            let mut marks = || work.marker.marks(&pa.text(), &pb.text());
+            let shared = if words {
+                change.marks = marks();
+                Shared::of(change.marks.as_ref())
+            } else {
+                Shared::All
+            };
+            change.properties = text::link_properties(pa, pb, &shared, &work.names);
+            if words && pa.text() == pb.text() {
+                // A number that is typed on one side, or a date in another form.
+                change.properties.push(Property::new("fields", text::with_fields(pa), text::with_fields(pb)));
+            }
+            if status == Status::Same && !change.properties.is_empty() {
+                change.status = Status::Changed;
+            }
+            if !words && change.status != Status::Same {
+                change.marks = marks();
+            }
+            pairs.push(ParagraphPair { base: i, other: j, shared });
         }
-        changes.push(Change::new(kind, status, i.map(|i| side(a, i)), j.map(|j| side(b, j))));
+        if change.status != Status::Same {
+            changes.push(change);
+        }
     }
-    changes
+    (changes, pairs)
 }
 
 // ---------------------------------------------------------------------------
@@ -859,8 +932,41 @@ fn shape_text(shape: &Shape) -> Option<String> {
 /// Everything a slide comparison reads, in order, as a hash: two slides
 /// with equal fingerprints compare as equal whichever is the base.
 fn fingerprint(slide: &Slide) -> u64 {
-    let described = format!("{:?}{:?}{:?}{:?}", slide.hidden, slide.layout, slide.shapes, slide.notes);
-    hash(&described)
+    let Slide { part: _, layout_part: _, id: _, hidden, layout, shapes, notes, comments, page } = slide;
+    let mut hash = Hash::new();
+    let _ = write!(hash, "{hidden:?}{layout:?}{shapes:?}{notes:?}{comments:?}{page:?}");
+    hash.finish()
+}
+
+/// Two slides, layouts, or masters with their shapes paired.
+struct Paired<'s> {
+    leaves: [Vec<&'s Shape>; 2],
+    pairs: Vec<(usize, usize)>,
+    groups: [Vec<&'s Shape>; 2],
+    group_pairs: Vec<(usize, usize)>,
+    /// The groups each leaf is in, as [`group_paths`] gives them.
+    paths: [Vec<Vec<usize>>; 2],
+}
+
+impl<'s> Paired<'s> {
+    fn new(a: &'s [Shape], b: &'s [Shape]) -> Self {
+        Self {
+            leaves: [leaves(a), leaves(b)],
+            pairs: Vec::new(),
+            groups: [groups(a), groups(b)],
+            group_pairs: Vec::new(),
+            paths: [group_paths(a), group_paths(b)],
+        }
+    }
+
+    /// Lets values name these shapes from here on.
+    fn name_shapes(&self, names: &mut Names<'_>) {
+        let [a, b] = [0, 1].map(|side| [self.leaves[side].as_slice(), self.groups[side].as_slice()].concat());
+        let (la, lb) = (self.leaves[0].len(), self.leaves[1].len());
+        let groups = self.group_pairs.iter().map(|&(i, j)| (la + i, lb + j));
+        let pairs: Vec<(usize, usize)> = self.pairs.iter().copied().chain(groups).collect();
+        names.set_shapes(&a, &b, &pairs);
+    }
 }
 
 fn compare_slide(
@@ -870,27 +976,19 @@ fn compare_slide(
     bi: usize,
     tolerance: i64,
     layouts: (Option<&String>, Option<&String>),
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Vec<Change> {
     // A fixed orientation, as for the slides.
-    let mut changes = if fingerprint(a) > fingerprint(b) {
-        let changes = compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work);
-        for pair in &mut work.table_pairs {
-            std::mem::swap(&mut pair.base, &mut pair.other);
-        }
-        changes.into_iter().map(Change::mirrored).collect()
-    } else {
-        compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work)
-    };
-    // Marks read the base's text first, so they wait until it is known which
-    // that is. They are the same parts whichever file is the base.
-    for c in changes.iter_mut().filter(|c| matches!(c.kind, Kind::Text | Kind::Notes)) {
-        let text = |side: &Option<Side>| side.as_ref().and_then(|s| s.text.clone());
-        if let (Some(base), Some(other)) = (text(&c.base), text(&c.other)) {
-            c.marks = work.marker.marks(&base, &other);
-        }
+    if a == b || fingerprint(a) <= fingerprint(b) {
+        return compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work);
     }
-    changes
+    work.names.flip();
+    let changes = compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work);
+    work.names.flip();
+    for pair in &mut work.table_pairs {
+        std::mem::swap(&mut pair.base, &mut pair.other);
+    }
+    changes.into_iter().map(Change::mirrored).collect()
 }
 
 fn compare_slide_oriented(
@@ -900,53 +998,48 @@ fn compare_slide_oriented(
     bi: usize,
     tolerance: i64,
     (ka, kb): (Option<&String>, Option<&String>),
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Vec<Change> {
     let mut changes = Vec::new();
-    let slide_side = |slide: usize| Side { slide, shape: None, paragraph: None, text: None, row: None, column: None };
-
-    let mut props = Vec::new();
-    if a.hidden != b.hidden {
-        props.push(Property { name: "hidden", base: Value::Bool(a.hidden), other: Value::Bool(b.hidden) });
-    }
-    if a.layout != b.layout {
-        let v = |l: &Option<std::sync::Arc<str>>| l.as_deref().map_or(Value::Null, Value::from);
-        props.push(Property { name: "layout", base: v(&a.layout), other: v(&b.layout) });
-    } else if ka != kb {
-        // Two layouts of one name: told apart by master and occurrence.
-        let v = |k: Option<&String>| k.map_or(Value::Null, |k| Value::from(k.as_str()));
-        props.push(Property { name: "layout", base: v(ka), other: v(kb) });
-    }
-    if !props.is_empty() {
-        let mut c = Change::new(Kind::Slide, Status::Changed, Some(slide_side(ai)), Some(slide_side(bi)));
-        c.properties = props;
-        changes.push(c);
-    }
-
-    let (la, lb) = (leaves(a), leaves(b));
+    let mut paired = Paired::new(&a.shapes, &b.shapes);
+    let [la, lb] = &paired.leaves;
     // A slide on another layout (by name, or one of two of a name)
     // inherits from something else: what it inherits is reported.
     work.inherited = a.layout != b.layout || ka != kb;
-    let mut pairs = pair_shapes(&la, &lb, work);
-    let inferred = grid::recover(&la, &lb, &pairs, work);
+    let mut pairs = pair_shapes(la, lb, work);
+    let inferred = grid::recover(la, lb, &pairs, work);
     pairs.extend(&inferred);
     pairs.sort_unstable();
-    // Groups compare their own geometry: a group moved as a unit moves its
-    // members without changing their coordinates inside it.
-    let (ga, gb) = (groups(a), groups(b));
-    for (i, j) in pair_shapes(&ga, &gb, work) {
-        let (ra, rb) = (shape_ref(ga[i], 0), shape_ref(gb[j], 0));
-        changes.extend(objects::group_changes(ga[i], (ai, &ra), gb[j], (bi, &rb), tolerance));
+    paired.group_pairs = pair_shapes(&paired.groups[0], &paired.groups[1], work);
+    paired.pairs = pairs;
+    paired.name_shapes(&mut work.names);
+
+    let mut props = Vec::new();
+    if a.hidden != b.hidden {
+        props.push(Property::new("hidden", a.hidden, b.hidden));
+    }
+    if a.layout != b.layout {
+        props.push(Property::new("layout", a.layout.as_deref(), b.layout.as_deref()));
+    } else if ka != kb {
+        // Two layouts of one name: told apart by master and occurrence.
+        props.push(Property::new("layout", ka.cloned(), kb.cloned()));
+    }
+    props.extend(work.names.page_differences(&a.page, &b.page));
+    if !props.is_empty() {
+        changes.push(changed(Kind::Slide, Side::slide(ai), Side::slide(bi), props));
+    }
+
+    let [la, lb] = &paired.leaves;
+    for &(i, j) in &paired.group_pairs {
+        let (ga, gb) = (paired.groups[0][i], paired.groups[1][j]);
+        let (ra, rb) = (shape_ref(ga, 0), shape_ref(gb, 0));
+        changes.extend(objects::shape_changes(ga, (ai, &ra), gb, (bi, &rb), Vec::new(), tolerance, work));
     }
     let (pa, pb): (HashSet<usize>, HashSet<usize>) =
-        (pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect());
+        (paired.pairs.iter().map(|p| p.0).collect(), paired.pairs.iter().map(|p| p.1).collect());
     let shape_side = |slide: usize, shape: &Shape, k: usize| Side {
-        slide,
-        shape: Some(shape_ref(shape, k + 1)),
-        paragraph: None,
         text: shape_text(shape),
-        row: None,
-        column: None,
+        ..Side::shape(slide, &shape_ref(shape, k + 1))
     };
     for (i, s) in la.iter().enumerate().filter(|(i, _)| !pa.contains(i)) {
         changes.push(Change::new(Kind::Shape, Status::OnlyBase, Some(shape_side(ai, s, i)), None));
@@ -954,46 +1047,16 @@ fn compare_slide_oriented(
     for (j, s) in lb.iter().enumerate().filter(|(j, _)| !pb.contains(j)) {
         changes.push(Change::new(Kind::Shape, Status::OnlyOther, None, Some(shape_side(bi, s, j))));
     }
-    for &(i, j) in &pairs {
+    // Z-order and group moves join the pair's shape change, one per shape.
+    let mut arranged = objects::arrangement_properties(&paired);
+    for &(i, j) in &paired.pairs {
         let (sa, sb) = (la[i], lb[j]);
         let (ra, rb) = (shape_ref(sa, i + 1), shape_ref(sb, j + 1));
-        let mut props = Vec::new();
-        if sa.kind != sb.kind {
-            props.push(Property {
-                name: "kind",
-                base: serde_json::to_value(sa.kind).unwrap_or(Value::Null),
-                other: serde_json::to_value(sb.kind).unwrap_or(Value::Null),
-            });
-        }
-        if sa.hidden != sb.hidden {
-            props.push(Property { name: "hidden", base: Value::Bool(sa.hidden), other: Value::Bool(sb.hidden) });
-        }
-        if sa.name != sb.name {
-            props.push(Property {
-                name: "name",
-                base: Value::from(sa.name.as_str()),
-                other: Value::from(sb.name.as_str()),
-            });
-        }
-        if !props.is_empty() {
-            let side = |slide, r: &ShapeRef| Side {
-                slide,
-                shape: Some(r.clone()),
-                paragraph: None,
-                text: None,
-                row: None,
-                column: None,
-            };
-            let mut c = Change::new(Kind::Shape, Status::Changed, Some(side(ai, &ra)), Some(side(bi, &rb)));
-            c.properties = props;
-            changes.push(c);
-        }
-        let (ta, tb) = (sa.text.as_deref().unwrap_or_default(), sb.text.as_deref().unwrap_or_default());
-        changes.extend(paragraph_changes(Kind::Text, (ta, ai, Some(&ra)), (tb, bi, Some(&rb)), work));
         work.strict_table = work.inferred_slide || inferred.contains(&(i, j));
         work.compared_cells = 0;
         work.interior_cells = 0;
-        let found = objects::shape_changes(sa, (ai, &ra), sb, (bi, &rb), tolerance, work);
+        let arranged = arranged.remove(&(i, j)).unwrap_or_default();
+        let found = objects::shape_changes(sa, (ai, &ra), sb, (bi, &rb), arranged, tolerance, work);
         if let (Some(ta), Some(tb)) = (&sa.table, &sb.table) {
             // A single row or column has no data cells to correspond.
             let has_data = |t: &Table| t.rows.len() > 1 && t.rows.iter().any(|r| r.len() > 1);
@@ -1013,36 +1076,9 @@ fn compare_slide_oriented(
         }
         changes.extend(found);
     }
-    // Z-order and group moves join the pair's shape change, one per shape.
-    for ((i, j), props) in objects::arrangement_properties(&group_paths(a), &group_paths(b), &pairs) {
-        let (ra, rb) = (shape_ref(la[i], i + 1), shape_ref(lb[j], j + 1));
-        let existing = changes.iter_mut().find(|c| {
-            c.kind == Kind::Shape
-                && c.status == Status::Changed
-                && c.base.as_ref().and_then(|s| s.shape.as_ref()).is_some_and(|s| s.position == ra.position)
-                && c.other.as_ref().and_then(|s| s.shape.as_ref()).is_some_and(|s| s.position == rb.position)
-        });
-        if let Some(c) = existing {
-            c.properties.extend(props);
-        } else {
-            {
-                let side = |slide, r: &ShapeRef| Side {
-                    slide,
-                    shape: Some(r.clone()),
-                    paragraph: None,
-                    text: None,
-                    row: None,
-                    column: None,
-                };
-                let mut c = Change::new(Kind::Shape, Status::Changed, Some(side(ai, &ra)), Some(side(bi, &rb)));
-                c.properties = props;
-                changes.push(c);
-            }
-        }
-    }
 
     let (na, nb) = (a.notes.as_deref().unwrap_or_default(), b.notes.as_deref().unwrap_or_default());
-    changes.extend(paragraph_changes(Kind::Notes, (na, ai, None), (nb, bi, None), work));
+    changes.extend(paragraph_changes(Kind::Notes, (na, ai, None), (nb, bi, None), work).0);
     changes.extend(objects::comment_changes(&a.comments, ai, &b.comments, bi, work));
     changes
 }
@@ -1109,6 +1145,7 @@ pub fn compare(
     let ia: Vec<Item> = base.slides.iter().map(slide_item).collect();
     let ib: Vec<Item> = other.slides.iter().map(slide_item).collect();
     let mut work = Work {
+        names: Names::new(base, other, &[]),
         strict_table: false,
         inferred_slide: false,
         compared_cells: 0,
@@ -1118,16 +1155,18 @@ pub fn compare(
         tables_by_text: false,
         marker: Marker::default(),
         inherited: false,
+        template: false,
     };
     let (layout_a, layout_b) = (deck::layout_keys(base), deck::layout_keys(other));
     let matched = match_slides((base, other), &ia, &ib, options.align, &mut work);
+    work.names = Names::new(base, other, &matched.pairs);
     let by_base: HashMap<usize, usize> = matched.pairs.iter().copied().collect();
     let paired_other: HashSet<usize> = matched.pairs.iter().map(|p| p.1).collect();
 
     let mut slides = Vec::new();
     for (i, a) in base.slides.iter().enumerate() {
         let n = slides.len() + 1;
-        let (status, other_ref, moved, changes) = if let Some(&j) = by_base.get(&i) {
+        let (status, other_ref, moved, mut changes) = if let Some(&j) = by_base.get(&i) {
             {
                 let b = &other.slides[j];
                 let moved = matched.moved.contains(&(i, j));
@@ -1145,16 +1184,13 @@ pub fn compare(
             }
         } else {
             {
-                let side =
-                    Side { slide: i + 1, shape: None, paragraph: None, text: title_of(a), row: None, column: None };
+                let side = Side { text: title_of(a), ..Side::slide(i + 1) };
                 (Status::OnlyBase, None, false, vec![Change::new(Kind::Slide, Status::OnlyBase, Some(side), None)])
             }
         };
-        let mut changes = changes;
         if moved {
-            let side = |slide| Side { slide, shape: None, paragraph: None, text: None, row: None, column: None };
-            let j = by_base[&i];
-            changes.insert(0, Change::new(Kind::Slide, Status::Moved, Some(side(i + 1)), Some(side(j + 1))));
+            let (from, to) = (Side::slide(i + 1), Side::slide(by_base[&i] + 1));
+            changes.insert(0, Change::new(Kind::Slide, Status::Moved, Some(from), Some(to)));
         }
         slides.push(SlidePair {
             id: format!("p{n}"),
@@ -1170,7 +1206,7 @@ pub fn compare(
     }
     for (j, b) in other.slides.iter().enumerate().filter(|(j, _)| !paired_other.contains(j)) {
         let n = slides.len() + 1;
-        let side = Side { slide: j + 1, shape: None, paragraph: None, text: title_of(b), row: None, column: None };
+        let side = Side { text: title_of(b), ..Side::slide(j + 1) };
         slides.push(SlidePair {
             id: format!("p{n}"),
             status: Status::OnlyOther,
@@ -1196,8 +1232,7 @@ pub fn compare(
         pair.related.sort_unstable();
         assign_ids(pair);
     }
-    let mut objects = deck::section_changes(base, other, &matched.pairs);
-    objects.extend(deck::template_changes(base, other, options.tolerance));
+    let objects = deck::changes(base, other, &matched.pairs, options.tolerance, &mut work);
     Comparison {
         base: DeckRef { file: base_file.to_owned(), slides: base.slides.len() },
         other: DeckRef { file: other_file.to_owned(), slides: other.slides.len() },

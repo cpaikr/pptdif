@@ -1,10 +1,11 @@
 //! The immutable presentation model: slides in show order, each with its
 //! shape tree, and the masters and layouts they use.
 //!
-//! As built so far, the model holds structure only (shape kinds, names,
-//! placeholders, notes and comment presence). Text, geometry, and
-//! formatting arrive with M1 and M2 (PLAN.md, "Model").
+//! What a comparison or a drawing works with has a field of its own.
+//! Everything else in the file that counts is in a [`Format`] beside those
+//! fields, by its path in the file (`about`, `look`, `Page::properties`).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub enum DeckFormat {
     Pptx,
-    /// Macro-enabled; the macros are not compared.
+    /// Macro-enabled; the macros compare as one file.
     Pptm,
     Potx,
     Potm,
@@ -68,10 +69,14 @@ pub struct Placeholder {
     pub explicit_index: bool,
 }
 
-/// Formatting as written, by property name (`bold`, `size`, `color`, ...),
-/// values as text. Only what the file states is here: an absent property
-/// is inherited from the shape, layout, or master (resolved in M3).
-pub type Format = BTreeMap<&'static str, String>;
+/// The name of a property: a word for what readers meet often (`bold`,
+/// `altText`), else the path in the file (`scene3d.camera.prst`).
+pub type Key = Cow<'static, str>;
+
+/// Properties by name, values as text. Only what the file states is here:
+/// in formatting an absent property is inherited from the shape, layout,
+/// or master. An element that says something only by being there is `1`.
+pub type Format = BTreeMap<Key, String>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunKind {
@@ -89,12 +94,13 @@ pub struct Run {
     pub kind: RunKind,
     /// Empty for a break.
     pub text: String,
-    /// `a:rPr` as written.
-    pub format: Format,
+    /// `a:rPr` as written. Runs that say the same share it: a deck has many
+    /// runs and few ways to format them.
+    pub format: Arc<Format>,
     /// The formatting in effect: `format`, then what the shape, its layout
     /// and master placeholders, the master's text styles, and the
     /// presentation's default style give, with theme fonts named.
-    pub effective: Format,
+    pub effective: Arc<Format>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,9 +108,9 @@ pub struct Paragraph {
     /// Outline level, 0 for the top (`a:pPr` `lvl`).
     pub level: u8,
     /// `a:pPr` as written (alignment, bullet), apart from the level.
-    pub format: Format,
+    pub format: Arc<Format>,
     /// The paragraph formatting in effect, inherited as for runs.
-    pub effective: Format,
+    pub effective: Arc<Format>,
     pub runs: Vec<Run>,
 }
 
@@ -178,8 +184,8 @@ impl Line {
         &["round", "bevel", "miter"],
         &["headEnd"],
         &["tailEnd"],
-        // Holds the sketched outline styles.
-        &["extLst"],
+        // Whatever else a line holds (a sketched outline's style).
+        &[],
     ];
 
     /// Written as no line, whatever its width.
@@ -224,20 +230,20 @@ pub struct ShapeStyle {
 /// A picture's image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
-    /// The `blip`'s relationship id.
-    pub rid: String,
-    /// The image part, when the picture embeds one (a linked picture has
-    /// none).
-    pub part: Option<String>,
-    /// A content hash of the image part's bytes: the same picture under
-    /// another part name compares equal.
-    pub hash: Option<u64>,
+    /// The image part, and whether the deck lacks it; the address of a linked
+    /// picture; the relationship id where the slide has no such relationship.
+    pub part: String,
+    /// The size and a content hash of the image part's bytes, when the deck
+    /// holds it: the same picture under another part name compares equal.
+    pub content: Option<(u64, u64)>,
     /// `a:srcRect` as written, when the picture is cropped.
     pub crop: Option<String>,
+    /// What else is done to the picture: recolouring, transparency.
+    pub look: Arc<Format>,
 }
 
 /// `Debug` leaves out `span`: comparison fingerprints hash a shape's
-/// `Debug` text, and drawing fields must not count as content.
+/// `Debug` text, and what is only for drawing must not count as content.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Cell {
     pub text: Vec<Paragraph>,
@@ -249,21 +255,23 @@ pub struct Cell {
     /// The cell's own fill (`a:tcPr`), described canonically; without one
     /// the table style decides.
     pub fill: Option<String>,
+    /// The cell's borders, margins, anchoring, and the like (`a:tcPr`).
+    pub look: Arc<Format>,
 }
 
 /// The parts of its style a table turns on (`a:tblPr`), by attribute.
 pub const TABLE_OPTIONS: [&str; 6] = ["firstRow", "lastRow", "firstCol", "lastCol", "bandRow", "bandCol"];
 
-/// `Debug` leaves out `widths` and `heights`, as `Cell` leaves out `span`,
-/// and `style_name`, which depends on the language that saved the deck.
+/// `Debug` leaves out `style_name`, which depends on the language that saved
+/// the deck.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Table {
     /// Rows of cells, one cell per grid column.
     pub rows: Vec<Vec<Cell>>,
-    /// Grid column widths (`a:gridCol` `w`, EMU), for drawing; not compared.
+    /// Grid column widths (`a:gridCol` `w`, EMU).
     pub widths: Vec<i64>,
-    /// Row heights (`a:tr` `h`, EMU) as saved, for drawing; not compared.
-    /// PowerPoint grows a row to fit its text, so these are minimums.
+    /// Row heights (`a:tr` `h`, EMU) as saved. PowerPoint grows a row to fit
+    /// its text, so for drawing these are minimums.
     pub heights: Vec<i64>,
     /// The table style's GUID (`a:tableStyleId`), in upper case. What the
     /// style gives each cell is not resolved.
@@ -274,6 +282,8 @@ pub struct Table {
     pub options: [bool; 6],
     /// The table's background (a fill in `a:tblPr`), described canonically.
     pub fill: Option<String>,
+    /// What else is set for the whole table.
+    pub look: Arc<Format>,
 }
 
 impl std::fmt::Debug for Cell {
@@ -282,6 +292,7 @@ impl std::fmt::Debug for Cell {
             .field("text", &self.text)
             .field("merged", &self.merged)
             .field("fill", &self.fill)
+            .field("look", &self.look)
             .finish_non_exhaustive()
     }
 }
@@ -290,9 +301,12 @@ impl std::fmt::Debug for Table {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Table")
             .field("rows", &self.rows)
+            .field("widths", &self.widths)
+            .field("heights", &self.heights)
             .field("style", &self.style)
             .field("options", &self.options)
             .field("fill", &self.fill)
+            .field("look", &self.look)
             .finish_non_exhaustive()
     }
 }
@@ -335,11 +349,12 @@ pub struct Chart {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartRef {
-    /// The `c:chart` relationship id.
-    pub rid: String,
     /// The chart part's data, when it could be read (`chartex` charts are
     /// not).
     pub data: Option<Chart>,
+    /// The size of the chart part and a hash of all it holds that counts,
+    /// for what the data doesn't say.
+    pub content: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -349,6 +364,9 @@ pub struct Shape {
     pub id: Option<u32>,
     pub name: String,
     pub hidden: bool,
+    /// What else the shape is, by name: its alternative text, its links,
+    /// what it embeds (`object`, `media`, `ink`, `diagram`).
+    pub about: Arc<Format>,
     pub placeholder: Option<Placeholder>,
     /// A shape that plays video or audio.
     pub media: bool,
@@ -360,8 +378,11 @@ pub struct Shape {
     pub effective_geometry: Option<Geometry>,
     /// The text body's own list styles (`a:lstStyle`), by level.
     pub list_style: Option<Levels>,
-    /// The preset outline (`prstGeom` `prst`), or `custom`.
+    /// The preset outline (`prstGeom` `prst`), or `custom` and a hash.
     pub outline: Option<String>,
+    /// What else the shape looks like, by name: how its outline is adjusted,
+    /// its effects, its 3-D settings.
+    pub look: Arc<Format>,
     /// The shape's own fill, described canonically, and line.
     pub fill: Option<String>,
     pub line: Option<Line>,
@@ -374,6 +395,12 @@ pub struct Shape {
     pub effective_line: Option<Line>,
     /// The text body of an autoshape or text box, when it has one.
     pub text: Option<Vec<Paragraph>>,
+    /// The box around that text (`a:bodyPr`) as written: anchoring, insets,
+    /// columns, wrapping.
+    pub text_box: Arc<Format>,
+    /// The text box in effect: `text_box`, then the layout's and the
+    /// master's placeholder, then the schema's defaults.
+    pub effective_text_box: Arc<Format>,
     pub image: Option<Image>,
     pub table: Option<Table>,
     pub chart: Option<ChartRef>,
@@ -388,18 +415,22 @@ impl Shape {
             id: None,
             name: String::new(),
             hidden: false,
+            about: Arc::default(),
             placeholder: None,
             media: false,
             geometry: None,
             effective_geometry: None,
             list_style: None,
             outline: None,
+            look: Arc::default(),
             fill: None,
             line: None,
             style: None,
             effective_fill: None,
             effective_line: None,
             text: None,
+            text_box: Arc::default(),
+            effective_text_box: Arc::default(),
             image: None,
             table: None,
             chart: None,
@@ -414,6 +445,33 @@ pub struct Comment {
     pub text: String,
     /// Replies in order, as `author: text` when the author is known.
     pub replies: Vec<String>,
+    /// Marked as resolved.
+    pub resolved: bool,
+    /// What else it says (a task's due date).
+    pub about: Format,
+}
+
+/// One effect of a slide's animations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Animation {
+    /// What it does: `entrance: fade`.
+    pub effect: String,
+    /// The `cNvPr` id of the shape it is on.
+    pub shape: Option<u32>,
+    /// What starts it: `on click`.
+    pub start: String,
+}
+
+/// What a slide, a layout, and a master each say besides their shapes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Page {
+    /// The background, transition, colour map, and whatever else there is.
+    pub properties: Format,
+    /// The animations in order.
+    pub animations: Vec<Animation>,
+    /// Everything the timeline holds, each effect under
+    /// `animations[n]`; empty when nothing on the page is animated.
+    pub timeline: Format,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -435,8 +493,7 @@ pub struct Slide {
     pub notes: Option<Vec<Paragraph>>,
     /// Comments in file order, without their replies.
     pub comments: Vec<Comment>,
-    /// The slide carries a `<p:timing>` tree (animations).
-    pub animated: bool,
+    pub page: Page,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -490,6 +547,9 @@ pub struct Theme {
     pub minor_complex: Option<String>,
     /// Colours by slot, described canonically.
     pub colors: BTreeMap<&'static str, String>,
+    /// Fonts by script (`majorFont.Hang`), and the line, fill, and effect
+    /// styles.
+    pub styles: Format,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -503,6 +563,7 @@ pub struct MasterDef {
     pub body_style: Levels,
     pub other_style: Levels,
     pub theme: Option<Theme>,
+    pub page: Page,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -512,6 +573,7 @@ pub struct LayoutDef {
     /// Index into [`Template::masters`].
     pub master: Option<usize>,
     pub shapes: Vec<Shape>,
+    pub page: Page,
 }
 
 /// What slides inherit from.
@@ -523,6 +585,16 @@ pub struct Template {
     pub default_style: Levels,
 }
 
+/// Where [`Presentation::properties`] has the deck's custom shows, by name.
+pub const CUSTOM_SHOWS: &str = "customShows";
+
+/// A table style the deck defines (`ppt/tableStyles.xml`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableStyle {
+    pub name: String,
+    pub look: Format,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Presentation {
     pub format: DeckFormat,
@@ -530,8 +602,14 @@ pub struct Presentation {
     /// In show order (`sldIdLst`).
     pub slides: Vec<Slide>,
     pub sections: Vec<Section>,
+    /// What else the deck itself says, by name: the first slide's number,
+    /// custom shows, embedded fonts, its macros.
+    pub properties: Format,
+    /// By GUID in upper case.
+    pub table_styles: BTreeMap<String, TableStyle>,
     pub masters: Vec<Master>,
     pub template: Template,
+    /// What the reader could not read and went on without.
     pub warnings: Vec<Warning>,
 }
 
@@ -551,5 +629,12 @@ impl Slide {
     /// Every shape on the slide, group members included, depth first.
     pub fn all_shapes(&self) -> impl Iterator<Item = &Shape> {
         self.shapes.iter().flat_map(Shape::walk)
+    }
+}
+
+impl Page {
+    /// Something on the page moves, appears, or plays.
+    pub fn is_animated(&self) -> bool {
+        !self.timeline.is_empty()
     }
 }

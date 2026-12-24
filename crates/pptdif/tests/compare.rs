@@ -4,23 +4,12 @@
 // Decks a and b, changes c, and their sides read best short in these tests.
 #![allow(clippy::many_single_char_names)]
 
-use pptdif::diff::{self, AlignMode, Change, CompareOptions, Comparison, Filter, Kind, Side, Status};
-use pptdif::model::Presentation;
-use pptdif_fixtures::{RawDeck, RawSlide, content_slide, paragraphs_shape, picture, text_shape};
-use serde_json::{Value, json};
+mod common;
 
-fn deck(slides: Vec<RawSlide>) -> Presentation {
-    let raw = slides.into_iter().fold(RawDeck::new(), RawDeck::slide);
-    pptdif::read_bytes(raw.to_bytes()).unwrap()
-}
-
-fn compare(a: &Presentation, b: &Presentation) -> Comparison {
-    diff::compare("a.pptx", a, "b.pptx", b, CompareOptions::default())
-}
-
-fn changes(c: &Comparison) -> Vec<&Change> {
-    c.slides.iter().flat_map(|p| &p.changes).collect()
-}
+use common::{assert_mirrors, changes, compare, deck, marks_of};
+use pptdif::diff::{self, AlignMode, CompareOptions, Filter, Kind, Status};
+use pptdif_fixtures::{RawSlide, content_slide, paragraphs_shape, picture, text_shape};
+use serde_json::json;
 
 fn five() -> Vec<RawSlide> {
     vec![
@@ -135,7 +124,7 @@ fn shapes_pair_by_placeholder_and_report_added_and_renamed() {
     let all = changes(&c);
     assert_eq!(all.len(), 2, "{all:?}");
     let renamed = all.iter().find(|c| c.status == Status::Changed).unwrap();
-    assert_eq!((renamed.kind, renamed.properties[0].name), (Kind::Shape, "name"));
+    assert_eq!((renamed.kind, renamed.properties[0].name.as_ref()), (Kind::Shape, "name"));
     let added = all.iter().find(|c| c.status == Status::OnlyOther).unwrap();
     assert_eq!(added.other.as_ref().unwrap().text.as_deref(), Some("North view"));
 }
@@ -177,67 +166,6 @@ fn the_listing_filters_and_counts_what_the_limit_cut() {
     assert_eq!(every.slides.len(), 5);
 }
 
-/// A change's marks as the output has them, `null` without any.
-fn marks_of(c: &Change) -> Value {
-    serde_json::to_value(c).unwrap()["marks"].take()
-}
-
-fn describe(c: &Change, swap: bool) -> String {
-    let (base, other) = if swap { (&c.other, &c.base) } else { (&c.base, &c.other) };
-    let marks = marks_of(c);
-    let marks = if swap { [&marks["other"], &marks["base"]] } else { [&marks["base"], &marks["other"]] };
-    let status = match (c.status, swap) {
-        (Status::OnlyBase, true) => Status::OnlyOther,
-        (Status::OnlyOther, true) => Status::OnlyBase,
-        (s, _) => s,
-    };
-    let loc = |s: &Option<Side>| {
-        s.as_ref().map(|s| (s.slide, s.shape.as_ref().map(|r| (r.id, r.name.clone())), s.paragraph, s.text.clone()))
-    };
-    let props: Vec<String> = c
-        .properties
-        .iter()
-        .map(|p| {
-            if swap {
-                format!("{}:{}>{}", p.name, p.other, p.base)
-            } else {
-                format!("{}:{}>{}", p.name, p.base, p.other)
-            }
-        })
-        .collect();
-    format!("{:?} {status:?} {:?} {:?} {props:?} {marks:?}", c.kind, loc(base), loc(other))
-}
-
-/// Swapping the decks mirrors every change with its marks, and every slide pair's status
-/// and moved flag.
-fn assert_mirrors(a: &Presentation, b: &Presentation) {
-    let (ab, ba) = (compare(a, b), compare(b, a));
-    let mut forward: Vec<String> = changes(&ab).iter().map(|c| describe(c, false)).collect();
-    let mut backward: Vec<String> = changes(&ba).iter().map(|c| describe(c, true)).collect();
-    forward.sort();
-    backward.sort();
-    assert_eq!(forward, backward);
-    let pairs = |c: &Comparison, swap: bool| {
-        let mut v: Vec<String> = c
-            .slides
-            .iter()
-            .map(|p| {
-                let (x, y) = (p.base.as_ref().map(|r| r.index), p.other.as_ref().map(|r| r.index));
-                let (x, y) = if swap { (y, x) } else { (x, y) };
-                let status = match (p.status, swap) {
-                    (Status::OnlyBase, true) => Status::OnlyOther,
-                    (Status::OnlyOther, true) => Status::OnlyBase,
-                    (s, _) => s,
-                };
-                format!("{x:?} {y:?} {status:?} {}", p.moved)
-            })
-            .collect();
-        v.sort();
-        v
-    };
-    assert_eq!(pairs(&ab, false), pairs(&ba, true));
-}
-
 #[test]
 fn swapping_the_decks_mirrors_the_result() {
     let mut slides = five();
@@ -250,7 +178,7 @@ fn swapping_the_decks_mirrors_the_result() {
 mod properties {
     use proptest::prelude::*;
 
-    use super::{assert_mirrors, changes, compare, deck};
+    use super::common::{assert_mirrors, assert_same, deck};
     use pptdif_fixtures::content_slide;
 
     const TITLES: [&str; 4] = ["One", "Two", "Three", "Four"];
@@ -288,8 +216,7 @@ mod properties {
 
         #[test]
         fn self_compare_is_empty(s in spec()) {
-            let d = build(&s);
-            prop_assert!(changes(&compare(&d, &d)).is_empty());
+            assert_same(&build(&s));
         }
 
         #[test]
@@ -403,10 +330,10 @@ fn a_paragraph_that_moved_and_changed_is_one_change() {
     assert_eq!(marks_of(all[0]), json!({"base": [[10, 16]], "other": [[10, 15]]}));
 }
 
-/// Its runs changed with its text, so characters at the same place are not the
-/// same characters, and formatting has nothing to compare.
+/// The bold word was replaced: what both texts say is formatted alike, and
+/// the new word has nothing to compare with.
 #[test]
-fn a_paragraph_that_moved_and_changed_compares_no_formatting() {
+fn a_formatted_word_that_was_replaced_is_no_formatting_change() {
     let bold = |before: &str, word: &str, after: &str| {
         format!(
             "<a:r><a:t>{before}</a:t></a:r><a:r><a:rPr b=\"1\"/><a:t>{word}</a:t></a:r><a:r><a:t>{after}</a:t></a:r>"

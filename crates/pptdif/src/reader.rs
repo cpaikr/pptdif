@@ -2,26 +2,28 @@
 //! order, sections, masters and layouts, and each slide's shape tree,
 //! notes, and comments.
 //!
-//! Content pptdif does not compare (SmartArt, OLE objects, media, ink,
-//! animations, custom shows, VBA) is counted while reading and reported as
-//! one `not_compared` warning, so "no changes" never silently covers it.
+//! Every function here takes from an element what the model has a field
+//! for and files the rest by its path ([`node::rest`]), so no difference is
+//! lost on the way in. What doesn't count is on one list,
+//! [`node::UNCOUNTED`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
 use dif_core::align::fnv;
-use dif_core::package::{self, Package, Relationships};
-use dif_core::xml::{Element, Event, Parser};
+use dif_core::package::{self, Package, Relationship, Relationships};
+use dif_core::xml::{Element, Event};
 
 use crate::model::{
-    Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line, Master,
-    MasterDef, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, ShapeStyle, Size, Slide,
-    TABLE_OPTIONS, THEME_COLORS, Table, Template, Theme, Warning,
+    CUSTOM_SHOWS, Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line,
+    Master, MasterDef, Page, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, ShapeStyle,
+    Size, Slide, TABLE_OPTIONS, THEME_COLORS, Table, TableStyle, Template, Theme, Warning,
 };
-use crate::{Error, ErrorCode};
+use crate::node::{self, Attribute, File, FileContent, Hash, Node, Reference, Source, Target, settled};
+use crate::{Error, ErrorCode, animation};
 
 /// The files pptdif reads, as its messages name them.
 const PRESENTATION: package::Format =
@@ -33,7 +35,10 @@ const PRESENTATION: package::Format =
 pub struct Limits {
     /// What the container may hold.
     pub package: package::Limits,
-    /// Slides, shapes, comments, paragraphs, and runs together.
+    /// Slides, shapes, comments, paragraphs, and runs together, and the
+    /// properties of each distinct set of them. A run costs about 200 bytes
+    /// besides its text, a property 100, and a shape 1.5 KB, so a deck of
+    /// runs at the default takes 4 GB.
     pub max_records: usize,
 }
 
@@ -65,10 +70,12 @@ fn missing(part: &str) -> Error {
 
 /// Counts records (slides, shapes, comments) against
 /// [`Limits::max_records`], so memory stays proportional to the limit
-/// whatever the file's compression ratio.
+/// whatever the file's compression ratio, and holds each distinct set of
+/// properties once.
 pub(crate) struct Budget {
     left: usize,
     limit: usize,
+    sets: HashSet<Arc<Format>>,
 }
 
 impl Budget {
@@ -82,63 +89,17 @@ impl Budget {
         })?;
         Ok(())
     }
-}
 
-/// What the model has no place for, counted for the `not_compared` warning.
-#[derive(Default)]
-struct Unread {
-    diagrams: usize,
-    ole_objects: usize,
-    media: usize,
-    ink: usize,
-    other_frames: usize,
-    animated_slides: usize,
-    custom_shows: bool,
-    vba: bool,
-}
-
-impl Unread {
-    fn count_shapes(&mut self, slide: &Slide) {
-        for shape in slide.all_shapes() {
-            match shape.kind {
-                ShapeKind::Diagram => self.diagrams += 1,
-                ShapeKind::OleObject => self.ole_objects += 1,
-                ShapeKind::Ink => self.ink += 1,
-                ShapeKind::OtherFrame => self.other_frames += 1,
-                _ => {}
-            }
-            if shape.media {
-                self.media += 1;
-            }
+    /// The one copy of these properties, which costs a record for each the
+    /// first time.
+    pub(crate) fn share(&mut self, format: Format) -> Result<Arc<Format>, Error> {
+        if let Some(held) = self.sets.get(&format) {
+            return Ok(Arc::clone(held));
         }
-        if slide.animated {
-            self.animated_slides += 1;
-        }
-    }
-
-    fn warning(&self) -> Option<Warning> {
-        let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        let mut parts = Vec::new();
-        for (n, one, many) in [
-            (self.diagrams, "SmartArt diagram", "SmartArt diagrams"),
-            (self.ole_objects, "embedded or linked object", "embedded or linked objects"),
-            (self.media, "video or audio clip", "video or audio clips"),
-            (self.ink, "ink drawing", "ink drawings"),
-            (self.other_frames, "other graphic frame", "other graphic frames"),
-            (self.animated_slides, "slide's animations", "slides' animations"),
-        ] {
-            if n > 0 {
-                parts.push(plural(n, one, many));
-            }
-        }
-        if self.custom_shows {
-            parts.push("custom shows".to_owned());
-        }
-        if self.vba {
-            parts.push("VBA macros".to_owned());
-        }
-        (!parts.is_empty())
-            .then(|| Warning { code: "not_compared", message: format!("pptdif does not compare {}", parts.join(", ")) })
+        self.take_n(format.len())?;
+        let held = Arc::new(format);
+        self.sets.insert(Arc::clone(&held));
+        Ok(held)
     }
 }
 
@@ -169,7 +130,6 @@ fn format_of(content_type: Option<&str>) -> Result<DeckFormat, Error> {
 }
 
 fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result<Presentation, Error> {
-    let mut budget = Budget { left: limits.max_records, limit: limits.max_records };
     let root = pkg.relationships("")?;
     let main = root
         .part("officeDocument")
@@ -177,682 +137,1376 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         .target
         .clone();
     let format = format_of(pkg.content_type(&main)?.as_deref())?;
-    let text = pkg.read_text(&main)?.ok_or_else(|| missing(&main))?;
-    let listing = read_presentation_part(&text, &main, &mut budget)?;
-    let rels = pkg.relationships(&main)?;
-
-    let mut unread = Unread { custom_shows: listing.custom_shows, ..Unread::default() };
-    unread.vba = rels.iter().any(|r| r.kind == "vbaProject");
-
-    let authors = read_authors(pkg, &rels, &mut budget)?;
-    let template = Template { default_style: listing.default_style.clone(), ..Template::default() };
-    let mut ctx =
-        Context { budget, template, layouts: HashMap::new(), masters: HashMap::new(), images: HashMap::new(), authors };
-    let mut masters = Vec::new();
-    // A master listed twice is read once.
-    let mut seen_masters = HashSet::new();
-    for rid in listing.master_rids.iter().filter(|rid| seen_masters.insert(rid.as_str())) {
-        let Some(rel) = rels.get(rid).filter(|r| r.kind == "slideMaster" && !r.external) else { continue };
-        masters.push(read_master(pkg, &rel.target, &mut ctx)?);
-    }
-
-    let mut table_styles = HashMap::new();
-    if let Some(rel) = rels.part("tableStyles")
-        && let Some(text) = pkg.read_text(&rel.target)?
-    {
-        table_styles = read_table_styles(&text, &rel.target, &mut ctx.budget)?;
-    }
-
-    let mut slides = Vec::new();
-    // PowerPoint lists each slide part once; a part listed again would be
-    // read again, so it is refused.
-    let mut seen = HashSet::new();
-    for (id, rid) in &listing.slides {
-        let rel = rels.get(rid).filter(|r| r.kind == "slide" && !r.external).ok_or_else(|| {
-            Error::new(ErrorCode::InvalidXml, format!("{main}: slide {id} names no slide part ({rid})"))
-        })?;
-        if !seen.insert(rel.target.as_str()) {
-            return Err(Error::new(
-                ErrorCode::InvalidXml,
-                format!("{main}: {} is listed as more than one slide", rel.target),
-            ));
-        }
-        let mut slide = read_slide(pkg, &rel.target, *id, &mut ctx)?;
-        name_table_styles(&mut slide.shapes, &table_styles);
-        unread.count_shapes(&slide);
-        slides.push(slide);
-    }
-
-    let mut presentation = Presentation {
-        format,
-        slide_size: listing.slide_size,
-        slides,
-        sections: listing.sections,
-        masters,
-        template: ctx.template,
-        warnings: unread.warning().into_iter().collect(),
+    let budget = Budget { left: limits.max_records, limit: limits.max_records, sets: HashSet::new() };
+    let mut reader = Reader {
+        pkg,
+        budget,
+        template: Template::default(),
+        layouts: HashMap::new(),
+        masters: HashMap::new(),
+        slides: HashMap::new(),
+        files: HashMap::new(),
+        authors: HashMap::new(),
+        unread: Vec::new(),
     };
-    crate::inherit::resolve(&mut presentation);
+    let mut presentation = reader.presentation(&main, format)?;
+    crate::inherit::resolve(&mut presentation, &mut reader.budget)?;
     Ok(presentation)
 }
 
 /// What `presentation.xml` lists.
+#[derive(Default)]
 struct Listing {
     slide_size: Option<Size>,
-    /// `(sldId id, r:id)` in show order.
+    /// `(sldId id, slide part)` in show order.
     slides: Vec<(u32, String)>,
     master_rids: Vec<String>,
     sections: Vec<Section>,
-    custom_shows: bool,
     default_style: Levels,
+    properties: Format,
 }
 
-fn number<T: std::str::FromStr>(e: &Element, name: &str) -> Option<T> {
-    e.plain_attr(name).and_then(|v| v.parse().ok())
+/// Relationships that say nothing by being there: the reader follows them,
+/// an id in the XML names them, or what they lead to doesn't count (settings
+/// of the program, notes pages' and handouts' looks, custom XML, the record
+/// of who edited what). A part of any other kind is compared as a file.
+const FOLLOWED: &[&str] = &[
+    "activeXControlBinary",
+    "audio",
+    "authors",
+    "changesInfo",
+    "chart",
+    "chartEx",
+    "chartUserShapes",
+    "commentAuthors",
+    "comments",
+    "control",
+    "customXml",
+    "diagramColors",
+    "diagramData",
+    "diagramDrawing",
+    "diagramLayout",
+    "diagramQuickStyle",
+    "font",
+    "handoutMaster",
+    "hdphoto",
+    "hyperlink",
+    "image",
+    "media",
+    "model3d",
+    "notesMaster",
+    "notesSlide",
+    "oleObject",
+    "package",
+    "presProps",
+    "printerSettings",
+    "revisionInfo",
+    "slide",
+    "slideLayout",
+    "slideMaster",
+    "slideUpdateInfo",
+    "tableStyles",
+    "tags",
+    "theme",
+    "themeOverride",
+    "vbaProject",
+    "video",
+    "viewProps",
+    "vmlDrawing",
+];
+
+/// The most elements and attributes one element is read whole with. A
+/// freeform's path, which can be long, is not read that way.
+const MAX_NODE: usize = 1_000_000;
+
+/// A slide, layout, or master as far as the three are alike.
+struct PageParts {
+    name: Option<String>,
+    shapes: Vec<Shape>,
+    page: Page,
+    /// What none of the fields took.
+    left: Node,
 }
 
-fn read_presentation_part(text: &str, part: &str, budget: &mut Budget) -> Result<Listing, Error> {
-    let mut parser = Parser::new(text, part);
-    parser.root(&["presentation"])?;
-    let mut listing = Listing {
-        slide_size: None,
-        slides: Vec::new(),
-        master_rids: Vec::new(),
-        sections: Vec::new(),
-        custom_shows: false,
-        default_style: Levels::new(),
-    };
-    // `sldId` appears both in the show order and, with the same local
-    // name, inside each section of the `p14` extension.
-    let mut in_slide_list = false;
-    let mut in_sections = false;
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "sldSz" => {
-                    if let (Some(cx), Some(cy)) = (number(&e, "cx"), number(&e, "cy")) {
-                        listing.slide_size = Some(Size { cx, cy });
-                    }
-                }
-                "sldMasterId" => {
-                    if let Some(rid) = e.prefixed_attr("id") {
-                        budget.take()?;
-                        listing.master_rids.push(rid.to_owned());
-                    }
-                }
-                "sldIdLst" if !in_sections => in_slide_list = true,
-                "sectionLst" => in_sections = true,
-                "section" if in_sections => {
-                    budget.take()?;
-                    let name = e.plain_attr("name").unwrap_or_default().to_owned();
-                    listing.sections.push(Section { name, slide_ids: Vec::new() });
-                }
-                "sldId" if in_sections => {
-                    if let (Some(section), Some(id)) = (listing.sections.last_mut(), number(&e, "id")) {
-                        budget.take()?;
-                        section.slide_ids.push(id);
-                    }
-                }
-                "sldId" if in_slide_list => {
-                    let (Some(id), Some(rid)) = (number(&e, "id"), e.prefixed_attr("id")) else {
-                        return Err(Error::new(
-                            ErrorCode::InvalidXml,
-                            format!("{part}: a slide entry lacks id or r:id"),
-                        ));
-                    };
-                    budget.take()?;
-                    listing.slides.push((id, rid.to_owned()));
-                }
-                // An empty list defines no show.
-                "custShow" => listing.custom_shows = true,
-                "defaultTextStyle" => listing.default_style = read_list_style(&mut parser, budget)?,
-                _ => {}
-            },
-            Event::End(name) => match name.as_str() {
-                "sldIdLst" => in_slide_list = false,
-                "sectionLst" => in_sections = false,
-                _ => {}
-            },
-            Event::Text(_) => {}
-            Event::Eof => return Ok(listing),
-        }
-    }
+/// The text body of a shape or a cell.
+#[derive(Default)]
+struct Body {
+    paragraphs: Vec<Paragraph>,
+    levels: Option<Levels>,
+    text_box: Format,
+    left: Node,
 }
 
-/// The name of a layout or master, on its `p:cSld`.
-fn common_slide_name(e: &Element) -> Option<Arc<str>> {
-    e.plain_attr("name").filter(|n| !n.is_empty()).map(Arc::from)
-}
-
-/// A master part, read whole: its name, layouts, shapes, text styles, and
-/// theme. Returns the view `inspect` shows; the rest joins the template.
-fn read_master<R: Read + Seek>(pkg: &mut Package<R>, part: &str, ctx: &mut Context) -> Result<Master, Error> {
-    let text = pkg.read_text(part)?.ok_or_else(|| missing(part))?;
-    let rels = pkg.relationships(part)?;
-    let mut def = MasterDef {
-        part: part.to_owned(),
-        name: None,
-        shapes: Vec::new(),
-        title_style: Levels::new(),
-        body_style: Levels::new(),
-        other_style: Levels::new(),
-        theme: None,
-    };
-    // The master lists its layouts in order (`sldLayoutIdLst`); its
-    // relationships alone have no order.
-    let mut layout_rids = Vec::new();
-    let mut parser = Parser::new(&text, part);
-    parser.root(&["sldMaster"])?;
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "cSld" => def.name = common_slide_name(&e),
-                "sldLayoutId" => {
-                    if let Some(rid) = e.prefixed_attr("id") {
-                        ctx.budget.take()?;
-                        layout_rids.push(rid.to_owned());
-                    }
-                }
-                "spTree" => def.shapes = read_shape(&mut parser, ShapeKind::Group, &mut ctx.budget)?.children,
-                "titleStyle" => def.title_style = read_list_style(&mut parser, &mut ctx.budget)?,
-                "bodyStyle" => def.body_style = read_list_style(&mut parser, &mut ctx.budget)?,
-                "otherStyle" => def.other_style = read_list_style(&mut parser, &mut ctx.budget)?,
-                _ => {}
-            },
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    // Pictures and charts on the master compare by content.
-    resolve_parts(pkg, &mut def.shapes, &rels, ctx)?;
-    if let Some(rel) = rels.part("theme")
-        && let Some(text) = pkg.read_text(&rel.target)?
-    {
-        def.theme = Some(read_theme(&text, &rel.target)?);
-    }
-    let name = def.name.clone();
-    let index = ctx.template.masters.len();
-    ctx.template.masters.push(def);
-    ctx.masters.insert(part.to_owned(), index);
-    let mut layouts = Vec::new();
-    for rid in layout_rids {
-        if let Some(rel) = rels.get(&rid).filter(|r| r.kind == "slideLayout" && !r.external) {
-            let layout = layout_index(pkg, &rel.target, Some(index), ctx)?;
-            layouts.push(ctx.template.layouts[layout].name.clone());
-        }
-    }
-    Ok(Master { name, layouts })
-}
-
-/// The layout part's index in the template, read the first time it is
-/// named: by its master, or by a slide whose layout no master lists.
-fn layout_index<R: Read + Seek>(
-    pkg: &mut Package<R>,
-    part: &str,
-    master: Option<usize>,
-    ctx: &mut Context,
-) -> Result<usize, Error> {
-    if let Some(&index) = ctx.layouts.get(part) {
-        return Ok(index);
-    }
-    let mut def = LayoutDef { part: part.to_owned(), name: None, master, shapes: Vec::new() };
-    if let Some(text) = pkg.read_text(part)? {
-        let mut parser = Parser::new(&text, part);
-        parser.root(&["sldLayout"])?;
-        loop {
-            match parser.next()? {
-                Event::Start(e) if e.name == "cSld" => def.name = common_slide_name(&e),
-                Event::Start(e) if e.name == "spTree" => {
-                    def.shapes = read_shape(&mut parser, ShapeKind::Group, &mut ctx.budget)?.children;
-                }
-                Event::Eof => break,
-                _ => {}
-            }
-        }
-        let rels = pkg.relationships(part)?;
-        if def.master.is_none() {
-            def.master = rels.part("slideMaster").and_then(|r| ctx.masters.get(&r.target).copied());
-        }
-        // Pictures and charts on the layout compare by content.
-        resolve_parts(pkg, &mut def.shapes, &rels, ctx)?;
-    }
-    let index = ctx.template.layouts.len();
-    ctx.template.layouts.push(def);
-    ctx.layouts.insert(part.to_owned(), index);
-    Ok(index)
-}
-
-/// A theme part: its name, the major and minor fonts, and the colour
-/// scheme's slots.
-fn read_theme(text: &str, part: &str) -> Result<Theme, Error> {
-    let mut parser = Parser::new(text, part);
-    let root = parser.root(&["theme"])?;
-    let mut theme = Theme { name: root.plain_attr("name").map(str::to_owned), ..Theme::default() };
-    // Which font of the scheme is open.
-    let mut font: Option<bool> = None;
-    let mut in_colors = false;
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "clrScheme" => in_colors = true,
-                slot if in_colors && THEME_COLORS.contains(&slot) => {
-                    let key = THEME_COLORS.iter().find(|s| **s == slot).copied().expect("just checked");
-                    theme.colors.insert(key, parser.describe_rest()?);
-                }
-                "majorFont" => font = Some(true),
-                "minorFont" => font = Some(false),
-                "latin" | "ea" | "cs" if font.is_some() => {
-                    let face = e.plain_attr("typeface").filter(|f| !f.is_empty()).map(str::to_owned);
-                    match (font, e.name.as_str()) {
-                        (Some(true), "latin") => theme.major = face,
-                        (Some(false), "latin") => theme.minor = face,
-                        (Some(true), "ea") => theme.major_east_asian = face,
-                        (Some(false), "ea") => theme.minor_east_asian = face,
-                        (Some(true), _) => theme.major_complex = face,
-                        _ => theme.minor_complex = face,
-                    }
-                }
-                _ => {}
-            },
-            Event::End(name) => match name.as_str() {
-                "clrScheme" => in_colors = false,
-                "majorFont" | "minorFont" => font = None,
-                _ => {}
-            },
-            Event::Text(_) => {}
-            Event::Eof => return Ok(theme),
-        }
-    }
-}
-
-/// A list style (`a:lstStyle`, `p:titleStyle`, `p:defaultTextStyle`, ...),
-/// its start tag just read: each level's paragraph properties and default
-/// run properties.
-fn read_list_style(parser: &mut Parser<'_>, budget: &mut Budget) -> Result<Levels, Error> {
-    let mut levels: Levels = vec![LevelStyle::default(); 9];
-    // `a:defPPr` underlies every level.
-    let mut base: Option<LevelStyle> = None;
-    loop {
-        match parser.next()? {
-            Event::Start(e) if e.name == "defPPr" => {
-                budget.take()?;
-                base = Some(read_level(parser, &e)?);
-            }
-            Event::Start(e) => {
-                let level = e
-                    .name
-                    .strip_prefix("lvl")
-                    .and_then(|n| n.strip_suffix("pPr"))
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .filter(|n| (1..=9).contains(n));
-                match level {
-                    Some(n) => {
-                        budget.take()?;
-                        levels[n - 1] = read_level(parser, &e)?;
-                    }
-                    None => parser.skip_element()?,
-                }
-            }
-            Event::End(_) | Event::Eof => {
-                if let Some(base) = base {
-                    for level in &mut levels {
-                        for (k, v) in &base.paragraph {
-                            level.paragraph.entry(k).or_insert_with(|| v.clone());
-                        }
-                        for (k, v) in &base.run {
-                            level.run.entry(k).or_insert_with(|| v.clone());
-                        }
-                    }
-                }
-                return Ok(levels);
-            }
-            Event::Text(_) => {}
-        }
-    }
-}
-
-/// One level of a list style (`a:lvlNpPr`), its start tag just read.
-fn read_level(parser: &mut Parser<'_>, e: &Element) -> Result<LevelStyle, Error> {
-    let mut level = LevelStyle::default();
-    for (attr, key) in [("algn", "align"), ("marL", "marginLeft"), ("indent", "indent"), ("rtl", "rtl")] {
-        if let Some(v) = e.plain_attr(attr) {
-            level.paragraph.insert(key, v.to_owned());
-        }
-    }
-    loop {
-        match parser.next()? {
-            Event::Start(c) => match c.name.as_str() {
-                "defRPr" => level.run = read_run_format(parser, &c)?,
-                "buFont" => {
-                    if let Some(face) = c.plain_attr("typeface") {
-                        level.paragraph.insert("bulletFont", face.to_owned());
-                    }
-                    parser.skip_element()?;
-                }
-                "lnSpc" | "spcBef" | "spcAft" => {
-                    let key = match c.name.as_str() {
-                        "lnSpc" => "lineSpacing",
-                        "spcBef" => "spaceBefore",
-                        _ => "spaceAfter",
-                    };
-                    let d = parser.describe_rest()?;
-                    level.paragraph.insert(key, d);
-                }
-                "buNone" | "buChar" | "buAutoNum" | "buBlip" => {
-                    level.paragraph.insert("bullet", bullet(&c));
-                    parser.skip_element()?;
-                }
-                _ => parser.skip_element()?,
-            },
-            Event::End(_) | Event::Eof => return Ok(level),
-            Event::Text(_) => {}
-        }
-    }
-}
-
-/// A bullet element as compared: `none`, `char:•`, `number:arabicPeriod`,
-/// or `picture`.
-fn bullet(e: &Element) -> String {
-    match e.name.as_str() {
-        "buNone" => "none".to_owned(),
-        "buChar" => format!("char:{}", e.plain_attr("char").unwrap_or_default()),
-        "buAutoNum" => format!("number:{}", e.plain_attr("type").unwrap_or_default()),
-        _ => "picture".to_owned(),
-    }
-}
-
-/// What reading every slide shares: the record budget, layout names, image
-/// hashes, and comment authors.
-struct Context {
+/// Reading one package: what its parts share.
+struct Reader<'p, R> {
+    pkg: &'p mut Package<R>,
     budget: Budget,
     /// Masters and layouts as read so far, and their indices by part.
     template: Template,
     layouts: HashMap<String, usize>,
     masters: HashMap<String, usize>,
-    /// Content hashes by image part, so a picture used on many slides is
-    /// read once.
-    images: HashMap<String, Option<u64>>,
+    /// Each slide part's place in the show, from 1.
+    slides: HashMap<String, usize>,
+    /// Files by part, and whether as an image, so one used on many slides
+    /// is read once.
+    files: HashMap<(String, bool), Arc<File>>,
     /// Comment authors: `m:<guid>` for modern comments, `l:<id>` for legacy.
     authors: HashMap<String, String>,
+    /// Files that are there and could not be read.
+    unread: Vec<String>,
 }
 
-/// Comment authors from `ppt/authors.xml` (modern) and
-/// `ppt/commentAuthors.xml` (legacy), named by the presentation's
-/// relationships.
-fn read_authors<R: Read + Seek>(
-    pkg: &mut Package<R>,
-    rels: &Relationships,
-    budget: &mut Budget,
-) -> Result<HashMap<String, String>, Error> {
-    let mut authors = HashMap::new();
-    for rel in rels.iter().filter(|r| !r.external) {
-        let (prefix, root) = match rel.kind.as_str() {
-            "authors" => ("m", "authorLst"),
-            "commentAuthors" => ("l", "cmAuthorLst"),
-            _ => continue,
-        };
-        let Some(text) = pkg.read_text(&rel.target)? else { continue };
-        let mut parser = Parser::new(&text, &rel.target);
-        parser.root(&[root])?;
+impl<R: Read + Seek> Reader<'_, R> {
+    // -----------------------------------------------------------------------
+    // Parts, files, and elements read whole
+
+    fn text(&mut self, part: &str) -> Result<String, Error> {
+        self.pkg.read_text(part)?.ok_or_else(|| missing(part))
+    }
+
+    /// An element's attributes, each relationship id with what it stands
+    /// for.
+    fn start(&mut self, rels: &Relationships, e: Element) -> Result<Node, Error> {
+        let mut attrs = Vec::with_capacity(e.attrs.len());
+        for a in e.attrs {
+            let target = match rels.get(&a.value).filter(|_| a.prefixed) {
+                Some(rel) => Some(self.target(rel)?),
+                None => None,
+            };
+            attrs.push(Attribute { name: a.name, value: a.value, prefixed: a.prefixed, target });
+        }
+        Ok(Node { name: e.name, attrs, ..Node::default() })
+    }
+
+    /// The element just started, through its end tag.
+    fn node(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Node, Error> {
+        let mut left = MAX_NODE;
+        let name = e.name.clone();
+        let mut open = vec![self.start(xml.rels, e)?];
         loop {
-            match parser.next()? {
-                Event::Start(e) if e.name == "author" || e.name == "cmAuthor" => {
-                    if let (Some(id), Some(name)) = (e.plain_attr("id"), e.plain_attr("name")) {
-                        budget.take()?;
-                        authors.insert(format!("{prefix}:{id}"), name.to_owned());
+            match xml.next()? {
+                Event::Start(e) => {
+                    left = left.checked_sub(1 + e.attrs.len()).ok_or_else(|| {
+                        let detail = format!("{}: <{name}> holds more than {MAX_NODE} elements", xml.part);
+                        Error::new(ErrorCode::InvalidArchive, detail)
+                    })?;
+                    let node = self.start(xml.rels, e)?;
+                    open.push(node);
+                }
+                Event::End(_) | Event::Eof => {
+                    let Some(done) = open.pop() else { return Ok(Node::default()) };
+                    match open.last_mut() {
+                        Some(parent) => parent.children.push(done),
+                        None => return Ok(done),
                     }
                 }
-                Event::Eof => break,
-                _ => {}
+                Event::Text(text) => {
+                    if let Some(node) = open.last_mut() {
+                        node.text.push_str(&text);
+                    }
+                }
             }
         }
     }
-    Ok(authors)
-}
 
-fn read_slide<R: Read + Seek>(pkg: &mut Package<R>, part: &str, id: u32, ctx: &mut Context) -> Result<Slide, Error> {
-    let text = pkg.read_text(part)?.ok_or_else(|| missing(part))?;
-    let rels = pkg.relationships(part)?;
-    let mut slide = Slide {
-        part: part.to_owned(),
-        layout_part: None,
-        id,
-        hidden: false,
-        layout: None,
-        shapes: Vec::new(),
-        notes: None,
-        comments: Vec::new(),
-        animated: false,
-    };
-    let mut parser = Parser::new(&text, part);
-    // Hidden slides carry `show="0"` on the root.
-    slide.hidden = matches!(parser.root(&["sld"])?.plain_attr("show"), Some("0" | "false"));
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "spTree" => slide.shapes = read_shape(&mut parser, ShapeKind::Group, &mut ctx.budget)?.children,
-                "timing" => slide.animated = true,
-                _ => {}
-            },
-            Event::Eof => break,
-            _ => {}
+    fn target(&mut self, rel: &Relationship) -> Result<Target, Error> {
+        if rel.external {
+            return Ok(Target::Address(rel.target.clone()));
         }
+        Ok(match rel.kind.as_str() {
+            "slide" => match self.slides.get(&rel.target) {
+                Some(&n) => Target::Slide(n),
+                None => Target::Part(rel.target.clone()),
+            },
+            "chart" | "chartEx" | "diagramData" | "diagramLayout" | "diagramQuickStyle" | "diagramColors"
+            | "diagramDrawing" | "font" | "handoutMaster" | "notesMaster" | "slideLayout" | "slideMaster" | "tags"
+            | "theme" => Target::Part(rel.target.clone()),
+            kind => Target::File(self.file(&rel.target, kind == "image")?),
+        })
     }
-    resolve_parts(pkg, &mut slide.shapes, &rels, ctx)?;
-    for rel in rels.iter().filter(|r| !r.external) {
-        match rel.kind.as_str() {
-            "slideLayout" => {
-                let index = layout_index(pkg, &rel.target, None, ctx)?;
-                slide.layout.clone_from(&ctx.template.layouts[index].name);
-                slide.layout_part = Some(rel.target.clone());
-            }
-            "notesSlide" => {
-                let notes = match pkg.read_text(&rel.target)? {
-                    Some(text) => read_notes(&text, &rel.target, &mut ctx.budget)?,
-                    None => Vec::new(),
+
+    /// A file by its content. One that is missing is a difference like any
+    /// other: PowerPoint opens such a deck.
+    fn file(&mut self, part: &str, image: bool) -> Result<Arc<File>, Error> {
+        let key = (part.to_owned(), image);
+        if let Some(file) = self.files.get(&key) {
+            return Ok(Arc::clone(file));
+        }
+        let content = match self.pkg.read_bytes(part) {
+            Ok(Some(bytes)) => {
+                // XML (ink) by what it says, however it is written.
+                let is_xml = Path::new(part).extension().is_some_and(|e| e.eq_ignore_ascii_case("xml"));
+                let text = is_xml.then(|| std::str::from_utf8(&bytes).ok()).flatten();
+                let hash = match text {
+                    // Nothing it refers to is followed: files could refer to
+                    // one another without end.
+                    Some(text) => self.hash_text(text, part, &Relationships::default()).ok(),
+                    None => None,
                 };
-                slide.notes = Some(notes);
+                FileContent::Read { size: bytes.len() as u64, hash: hash.unwrap_or_else(|| fnv(&[&bytes])) }
             }
-            // Legacy comment lists and modern comments both end their
-            // relationship type in `comments` (modern observed, legacy
-            // unverified; TODO.md).
-            "comments" => {
-                if let Some(text) = pkg.read_text(&rel.target)? {
-                    slide.comments.extend(read_comments(&text, &rel.target, &ctx.authors, &mut ctx.budget)?);
-                }
+            Ok(None) => FileContent::Missing,
+            Err(e) if image => return Err(e),
+            // A video past the limits doesn't keep the rest from comparing.
+            Err(_) => {
+                self.unread.push(part.to_owned());
+                FileContent::Unread
             }
-            _ => {}
-        }
+        };
+        let file = Arc::new(File { part: part.to_owned(), content, image });
+        self.files.insert(key, Arc::clone(&file));
+        Ok(file)
     }
-    Ok(slide)
-}
 
-/// The content hash of an image part, read once.
-fn image_hash<R: Read + Seek>(pkg: &mut Package<R>, part: &str, ctx: &mut Context) -> Result<Option<u64>, Error> {
-    if let Some(hash) = ctx.images.get(part) {
-        return Ok(*hash);
+    /// The size of an XML part and a hash of all in it that counts.
+    fn part_content(&mut self, part: &str) -> Result<(u64, u64), Error> {
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        Ok((text.len() as u64, self.hash_text(&text, part, &rels)?))
     }
-    let hash = pkg.read_bytes(part)?.map(|bytes| fnv(&[&bytes]));
-    ctx.images.insert(part.to_owned(), hash);
-    Ok(hash)
-}
 
-/// The longest description of a fill or line part kept whole. Placeholders
-/// copy what they inherit, so a longer one is kept as its hash.
-const MAX_DESCRIPTION: usize = 1024;
-
-/// A fill or line part as compared: a picture fill's images by content (an
-/// external one by address), since relationship ids are the file's own, and
-/// an overlong description by its hash.
-fn settle<R: Read + Seek>(
-    pkg: &mut Package<R>,
-    description: &mut String,
-    rels: &Relationships,
-    ctx: &mut Context,
-) -> Result<(), Error> {
-    if description.starts_with("blipFill") {
-        let mut out = String::with_capacity(description.len());
-        let mut rest = description.as_str();
-        while let Some(at) = ["embed=", "link="].iter().filter_map(|k| rest.find(k).map(|i| i + k.len())).min() {
-            let end = rest[at..].find([',', ')']).map_or(rest.len(), |i| at + i);
-            out.push_str(&rest[..at]);
-            match rels.get(&rest[at..end]) {
-                Some(rel) if rel.external => out.push_str(&rel.target),
-                Some(rel) => match image_hash(pkg, &rel.target, ctx)? {
-                    Some(hash) => {
-                        let _ = write!(out, "image:{hash:016x}");
-                    }
-                    None => out.push_str(&rel.target),
-                },
-                None => out.push_str(&rest[at..end]),
-            }
-            rest = &rest[end..];
-        }
-        out.push_str(rest);
-        *description = out;
-    }
-    if description.len() > MAX_DESCRIPTION {
-        let name: String = description.chars().take_while(char::is_ascii_alphanumeric).take(32).collect();
-        *description = format!("{name}:{:016x}", fnv(&[description.as_bytes()]));
-    }
-    Ok(())
-}
-
-/// Fills in what shapes name by relationship: each picture's image part
-/// and content hash, the images of picture fills, and each chart's cached
-/// data.
-fn resolve_parts<R: Read + Seek>(
-    pkg: &mut Package<R>,
-    shapes: &mut [Shape],
-    rels: &Relationships,
-    ctx: &mut Context,
-) -> Result<(), Error> {
-    for shape in shapes {
-        resolve_parts(pkg, &mut shape.children, rels, ctx)?;
-        let lines = shape.line.iter_mut().flat_map(|l| l.attributes.values_mut().chain(l.parts.values_mut()));
-        let tables = shape
-            .table
-            .iter_mut()
-            .flat_map(|t| t.fill.iter_mut().chain(t.rows.iter_mut().flatten().filter_map(|cell| cell.fill.as_mut())));
-        for description in shape.fill.iter_mut().chain(lines).chain(tables) {
-            settle(pkg, description, rels, ctx)?;
-        }
-        // A linked picture has no part: its target address is what it is.
-        if let Some(image) = &mut shape.image
-            && let Some(rel) = rels.get(image.rid.as_str()).filter(|r| r.external)
-        {
-            image.part = Some(rel.target.clone());
-        }
-        if let Some(image) = &mut shape.image
-            && let Some(rel) = rels.get(image.rid.as_str()).filter(|r| !r.external)
-        {
-            image.hash = image_hash(pkg, &rel.target, ctx)?;
-            image.part = Some(rel.target.clone());
-        }
-        if let Some(chart) = &mut shape.chart
-            && let Some(rel) = rels.get(chart.rid.as_str()).filter(|r| r.kind == "chart" && !r.external)
-            && let Some(text) = pkg.read_text(&rel.target)?
-        {
-            chart.data = Some(crate::chart::read_chart(&text, &rel.target, &mut ctx.budget)?);
-        }
-    }
-    Ok(())
-}
-
-/// A slide's comments, each with its replies. A modern comment keeps its
-/// replies in `p188:replyLst`; a legacy reply is a `cm` of its own whose
-/// `p15:threadingInfo` names a `parentCm` (unverified; TODO.md).
-fn read_comments(
-    text: &str,
-    part: &str,
-    authors: &HashMap<String, String>,
-    budget: &mut Budget,
-) -> Result<Vec<Comment>, Error> {
-    struct Open {
-        author_id: Option<String>,
-        legacy_index: Option<String>,
-        parent: Option<(String, String)>,
-        text: String,
-        replies: Vec<String>,
-    }
-    // Modern author ids are GUIDs and legacy ones numbers, so one lookup
-    // in each table cannot confuse them.
-    let author = |id: Option<&str>| -> Option<String> {
-        let id = id?;
-        authors.get(&format!("m:{id}")).or_else(|| authors.get(&format!("l:{id}"))).cloned()
-    };
-    let mut parser = Parser::new(text, part);
-    // `p:cmLst` or `p188:cmLst`.
-    parser.root(&["cmLst"])?;
-    let mut comments: Vec<Comment> = Vec::new();
-    // Legacy comments by `(authorId, idx)`, for replies to find them.
-    let mut legacy: HashMap<(String, String), usize> = HashMap::new();
-    let mut open: Option<Open> = None;
-    let mut reply_author: Option<String> = None;
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "cm" => {
-                    budget.take()?;
-                    open = Some(Open {
-                        author_id: e.plain_attr("authorId").map(str::to_owned),
-                        legacy_index: e.plain_attr("idx").map(str::to_owned),
-                        parent: None,
-                        text: String::new(),
-                        replies: Vec::new(),
-                    });
-                }
-                "parentCm" => {
-                    if let (Some(o), Some(a), Some(i)) = (open.as_mut(), e.plain_attr("authorId"), e.plain_attr("idx"))
-                    {
-                        o.parent = Some((a.to_owned(), i.to_owned()));
-                    }
-                }
-                "text" => {
-                    let body = parser.text_until_end(&[])?;
-                    if let Some(o) = open.as_mut() {
-                        o.text = body;
-                    }
-                }
-                "reply" => {
-                    budget.take()?;
-                    reply_author = Some(e.plain_attr("authorId").unwrap_or_default().to_owned());
-                }
-                "txBody" => {
-                    let body: Vec<String> = read_text_body(&mut parser, budget)?.iter().map(Paragraph::text).collect();
-                    let body = body.join("\n");
-                    let Some(o) = open.as_mut() else { continue };
-                    match &reply_author {
-                        Some(id) => o.replies.push(match author(Some(id)) {
-                            Some(name) => format!("{name}: {body}"),
-                            None => body,
-                        }),
-                        None => o.text = body,
-                    }
-                }
+    fn hash_text(&mut self, text: &str, part: &str, rels: &Relationships) -> Result<u64, Error> {
+        let mut xml = Source::unopened(text, part, rels);
+        loop {
+            match xml.next()? {
+                Event::Start(root) => return self.hash_element(&mut xml, root),
+                Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, format!("{part} is empty"))),
                 _ => {}
-            },
-            Event::End(name) if name == "reply" => reply_author = None,
-            Event::End(name) if name == "cm" => {
-                let Some(o) = open.take() else { continue };
-                let name = author(o.author_id.as_deref());
-                if let Some(parent) = &o.parent
-                    && let Some(&k) = legacy.get(parent)
-                {
-                    let reply = match name {
-                        Some(name) => format!("{name}: {}", o.text),
-                        None => o.text,
-                    };
-                    comments[k].replies.push(reply);
+            }
+        }
+    }
+
+    /// A hash of the element just started, read through its end tag without
+    /// being held: a freeform's path or a chart can be long.
+    fn hash_element(&mut self, xml: &mut Source<'_>, e: Element) -> Result<u64, Error> {
+        let mut hash = Hash::new();
+        // The open elements, and the depth below which nothing counts.
+        let mut open: Vec<String> = Vec::new();
+        let mut uncounted: Option<usize> = None;
+        let mut next = Event::Start(e);
+        loop {
+            match next {
+                Event::Start(e) => {
+                    let parent = open.last().map_or("", String::as_str);
+                    if uncounted.is_none() && !node::counts(parent, &e.name) {
+                        uncounted = Some(open.len());
+                    }
+                    open.push(e.name.clone());
+                    if uncounted.is_none() {
+                        let node = self.start(xml.rels, e)?;
+                        let mut attrs = node.describe_attrs();
+                        attrs.sort_unstable();
+                        let _ = write!(hash, "{}({}){{", node.name, attrs.join(","));
+                    }
+                }
+                Event::End(_) => {
+                    open.pop();
+                    if uncounted.is_none() {
+                        let _ = hash.write_str("}");
+                    }
+                    if uncounted == Some(open.len()) {
+                        uncounted = None;
+                    }
+                    if open.is_empty() {
+                        return Ok(hash.finish());
+                    }
+                }
+                Event::Text(text) => {
+                    let text = text.trim();
+                    if uncounted.is_none() && !text.is_empty() {
+                        let _ = write!(hash, "{text:?}");
+                    }
+                }
+                Event::Eof => return Ok(hash.finish()),
+            }
+            next = xml.next()?;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // The deck
+
+    fn presentation(&mut self, main: &str, format: DeckFormat) -> Result<Presentation, Error> {
+        let text = self.text(main)?;
+        let rels = self.pkg.relationships(main)?;
+        let mut listing = self.listing(&text, main, &rels)?;
+        self.template.default_style = std::mem::take(&mut listing.default_style);
+        self.read_authors(&rels)?;
+
+        let mut masters = Vec::new();
+        // A master listed twice is read once.
+        let mut seen = HashSet::new();
+        for rid in listing.master_rids.iter().filter(|rid| seen.insert(rid.as_str())) {
+            // An entry without a part leaves the deck without that master,
+            // which compares as such.
+            let Some(rel) = rels.get(rid).filter(|r| r.kind == "slideMaster" && !r.external) else { continue };
+            masters.push(self.master(&rel.target)?);
+        }
+        let table_styles = match rels.part("tableStyles") {
+            Some(rel) => self.table_styles(&rel.target)?,
+            None => BTreeMap::new(),
+        };
+        let mut slides = Vec::new();
+        for (id, part) in &listing.slides {
+            let mut slide = self.slide(part, *id)?;
+            name_table_styles(&mut slide.shapes, &table_styles);
+            slides.push(slide);
+        }
+        for rel in rels.iter().filter(|r| r.kind == "vbaProject" && !r.external) {
+            let macros = self.file(&rel.target, false)?;
+            listing.properties.insert("macros".into(), macros.to_string());
+        }
+        self.other_parts(&rels, &mut listing.properties)?;
+        self.budget.take_n(listing.properties.len())?;
+
+        let mut warnings = Vec::new();
+        if !self.unread.is_empty() {
+            let message = format!("pptdif does not compare what it cannot read: {}", self.unread.join(", "));
+            warnings.push(Warning { code: "not_compared", message });
+        }
+        Ok(Presentation {
+            format,
+            slide_size: listing.slide_size,
+            slides,
+            sections: listing.sections,
+            properties: listing.properties,
+            table_styles,
+            masters,
+            template: std::mem::take(&mut self.template),
+            warnings,
+        })
+    }
+
+    /// Parts of a kind the reader doesn't know, as files.
+    fn other_parts(&mut self, rels: &Relationships, properties: &mut Format) -> Result<(), Error> {
+        for rel in rels.iter().filter(|r| !r.external && !FOLLOWED.contains(&r.kind.as_str())) {
+            let file = self.file(&rel.target, false)?;
+            properties.insert(format!("parts.{}", rel.kind).into(), file.to_string());
+        }
+        Ok(())
+    }
+
+    fn listing(&mut self, text: &str, part: &str, rels: &Relationships) -> Result<Listing, Error> {
+        let (mut xml, root) = Source::open(text, part, rels, &["presentation"])?;
+        let mut listing = Listing::default();
+        let mut left = self.start(rels, root)?;
+        let properties = &mut listing.properties;
+        // Both are written where they differ from this.
+        properties.insert("firstSlideNumber".into(), left.attr("firstSlideNum").unwrap_or_else(|| "1".to_owned()));
+        let rtl = left.flag("rtl").unwrap_or(false);
+        properties.insert("direction".into(), if rtl { "rightToLeft" } else { "leftToRight" }.to_owned());
+        while let Some(e) = xml.child()? {
+            let mut node = self.node(&mut xml, e)?;
+            let children = std::mem::take(&mut node.children);
+            match node.name.as_str() {
+                "sldSz" => {
+                    if let (Some(cx), Some(cy)) = (node.number("cx"), node.number("cy")) {
+                        listing.slide_size = Some(Size { cx, cy });
+                    }
+                }
+                "sldMasterIdLst" => {
+                    for mut entry in children {
+                        if let Some((rid, _)) = entry.target("id") {
+                            self.budget.take()?;
+                            listing.master_rids.push(rid);
+                        }
+                        node.put(entry);
+                    }
+                }
+                "sldIdLst" => {
+                    for mut entry in children {
+                        let (Some(id), Some((rid, _))) = (entry.number("id"), entry.target("id")) else {
+                            return Err(Error::new(
+                                ErrorCode::InvalidXml,
+                                format!("{part}: a slide entry lacks id or r:id"),
+                            ));
+                        };
+                        let rel = rels.get(&rid).filter(|r| r.kind == "slide" && !r.external).ok_or_else(|| {
+                            Error::new(ErrorCode::InvalidXml, format!("{part}: slide {id} names no slide part ({rid})"))
+                        })?;
+                        self.budget.take()?;
+                        listing.slides.push((id, rel.target.clone()));
+                        // PowerPoint lists each slide part once; a part
+                        // listed again would be read again, so it is refused.
+                        if self.slides.insert(rel.target.clone(), listing.slides.len()).is_some() {
+                            return Err(Error::new(
+                                ErrorCode::InvalidXml,
+                                format!("{part}: {} is listed as more than one slide", rel.target),
+                            ));
+                        }
+                        node.put(entry);
+                    }
+                }
+                "sectionLst" => {
+                    for mut entry in children {
+                        self.budget.take()?;
+                        let mut section =
+                            Section { name: entry.attr("name").unwrap_or_default(), slide_ids: Vec::new() };
+                        if let Some(list) = entry.child("sldIdLst") {
+                            for mut slide in list.children {
+                                self.budget.take()?;
+                                section.slide_ids.extend(slide.number::<u32>("id"));
+                            }
+                        }
+                        listing.sections.push(section);
+                        node.put(entry);
+                    }
+                }
+                "custShowLst" => {
+                    for mut entry in children {
+                        self.budget.take()?;
+                        // The slides by reference, so that they compare as
+                        // slides, wherever they are now.
+                        let mut slides = Vec::new();
+                        if let Some(list) = entry.child("sldLst") {
+                            for mut slide in list.children {
+                                self.budget.take()?;
+                                let shown = slide.target("id").map(|(rid, to)| to.map_or(rid, |t| t.to_string()));
+                                slides.extend(shown);
+                            }
+                        }
+                        let name = format!("{CUSTOM_SHOWS}.{}", entry.attr("name").unwrap_or_default());
+                        node::file(&mut listing.properties, name, slides.join(", "));
+                        node.put(entry);
+                    }
+                }
+                // Unverified; TODO.md.
+                "embeddedFontLst" => {
+                    for mut entry in children {
+                        let name = entry.child("font").and_then(|mut f| f.attr("typeface")).unwrap_or_default();
+                        // Regular, bold, italic: which ones are in the deck.
+                        let cuts: Vec<&str> = entry.children.iter().map(|c| c.name.as_str()).collect();
+                        node::file(&mut listing.properties, format!("embeddedFonts.{name}"), cuts.join(", "));
+                    }
+                }
+                "defaultTextStyle" => {
+                    node.children = children;
+                    listing.default_style = self.levels(node)?;
                     continue;
                 }
-                if let (Some(a), Some(i)) = (o.author_id.clone(), o.legacy_index.clone()) {
-                    legacy.insert((a, i), comments.len());
+                _ => {
+                    node.children = children;
+                    left.children.push(node);
+                    continue;
                 }
-                comments.push(Comment { author: name, text: o.text, replies: o.replies });
             }
-            Event::Eof => return Ok(comments),
-            _ => {}
+            left.put(node);
+        }
+        node::rest(&mut listing.properties, "", left);
+        Ok(listing)
+    }
+
+    /// Comment authors from `ppt/authors.xml` (modern) and
+    /// `ppt/commentAuthors.xml` (legacy), named by the presentation's
+    /// relationships.
+    fn read_authors(&mut self, rels: &Relationships) -> Result<(), Error> {
+        for rel in rels.iter().filter(|r| !r.external) {
+            let (prefix, root) = match rel.kind.as_str() {
+                "authors" => ("m", "authorLst"),
+                "commentAuthors" => ("l", "cmAuthorLst"),
+                _ => continue,
+            };
+            let text = self.text(&rel.target)?;
+            let none = Relationships::default();
+            let (mut xml, _) = Source::open(&text, &rel.target, &none, &[root])?;
+            while let Some(e) = xml.child()? {
+                // Initials, colours, and account ids tell nobody who reads
+                // the comments anything.
+                let mut author = self.node(&mut xml, e)?;
+                if let (Some(id), Some(name)) = (author.attr("id"), author.attr("name")) {
+                    self.budget.take()?;
+                    self.authors.insert(format!("{prefix}:{id}"), name);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The table styles the deck defines, by GUID in upper case. PowerPoint
+    /// writes the ones its tables use.
+    fn table_styles(&mut self, part: &str) -> Result<BTreeMap<String, TableStyle>, Error> {
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        let (mut xml, _) = Source::open(&text, part, &rels, &["tblStyleLst"])?;
+        let mut styles = BTreeMap::new();
+        while let Some(e) = xml.child()? {
+            let mut style = self.node(&mut xml, e)?;
+            // Without an id no table has it.
+            let Some(id) = style.attr("styleId") else { continue };
+            let name = style.attr("styleName").unwrap_or_default();
+            let mut look = Format::new();
+            node::rest(&mut look, "", style);
+            self.budget.take_n(1 + look.len())?;
+            styles.insert(id.to_uppercase(), TableStyle { name, look });
+        }
+        Ok(styles)
+    }
+
+    // -----------------------------------------------------------------------
+    // Masters, layouts, and slides
+
+    /// A master part, read whole: its name, layouts, shapes, text styles, and
+    /// theme. Returns the view `inspect` shows; the rest joins the template.
+    fn master(&mut self, part: &str) -> Result<Master, Error> {
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        let (mut xml, root) = Source::open(&text, part, &rels, &["sldMaster"])?;
+        let mut parts = self.page(&rels, root)?;
+        let (mut title_style, mut body_style, mut other_style) = (Levels::new(), Levels::new(), Levels::new());
+        // The master lists its layouts in order (`sldLayoutIdLst`); its
+        // relationships alone have no order.
+        let mut layout_rids = Vec::new();
+        while let Some(e) = xml.child()? {
+            match e.name.as_str() {
+                "sldLayoutIdLst" => {
+                    let mut node = self.node(&mut xml, e)?;
+                    for mut entry in std::mem::take(&mut node.children) {
+                        if let Some((rid, _)) = entry.target("id") {
+                            self.budget.take()?;
+                            layout_rids.push(rid);
+                        }
+                        node.put(entry);
+                    }
+                    parts.left.put(node);
+                }
+                "txStyles" => {
+                    let mut node = self.node(&mut xml, e)?;
+                    for (name, style) in [
+                        ("titleStyle", &mut title_style),
+                        ("bodyStyle", &mut body_style),
+                        ("otherStyle", &mut other_style),
+                    ] {
+                        if let Some(levels) = node.child(name) {
+                            *style = self.levels(levels)?;
+                        }
+                    }
+                    parts.left.put(node);
+                }
+                _ => self.page_element(&mut xml, e, &mut parts)?,
+            }
+        }
+        self.finish_page(&rels, &mut parts)?;
+        let theme = match rels.part("theme") {
+            Some(rel) => Some(self.theme(&rel.target)?),
+            None => None,
+        };
+        let name: Option<Arc<str>> = parts.name.map(Arc::from);
+        let index = self.template.masters.len();
+        self.template.masters.push(MasterDef {
+            part: part.to_owned(),
+            name: name.clone(),
+            shapes: parts.shapes,
+            title_style,
+            body_style,
+            other_style,
+            theme,
+            page: parts.page,
+        });
+        self.masters.insert(part.to_owned(), index);
+        let mut layouts = Vec::new();
+        for rid in layout_rids {
+            if let Some(rel) = rels.get(&rid).filter(|r| r.kind == "slideLayout" && !r.external) {
+                let layout = self.layout(&rel.target, Some(index))?;
+                layouts.push(self.template.layouts[layout].name.clone());
+            }
+        }
+        Ok(Master { name, layouts })
+    }
+
+    /// The layout part's index in the template, read the first time it is
+    /// named: by its master, or by a slide whose layout no master lists.
+    fn layout(&mut self, part: &str, master: Option<usize>) -> Result<usize, Error> {
+        if let Some(&index) = self.layouts.get(part) {
+            return Ok(index);
+        }
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        let (mut xml, root) = Source::open(&text, part, &rels, &["sldLayout"])?;
+        let mut parts = self.page(&rels, root)?;
+        while let Some(e) = xml.child()? {
+            self.page_element(&mut xml, e, &mut parts)?;
+        }
+        shows_master(&mut parts);
+        self.finish_page(&rels, &mut parts)?;
+        let master = master.or_else(|| rels.part("slideMaster").and_then(|r| self.masters.get(&r.target).copied()));
+        let index = self.template.layouts.len();
+        self.template.layouts.push(LayoutDef {
+            part: part.to_owned(),
+            name: parts.name.map(Arc::from),
+            master,
+            shapes: parts.shapes,
+            page: parts.page,
+        });
+        self.layouts.insert(part.to_owned(), index);
+        Ok(index)
+    }
+
+    fn slide(&mut self, part: &str, id: u32) -> Result<Slide, Error> {
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        let (mut xml, root) = Source::open(&text, part, &rels, &["sld"])?;
+        let mut parts = self.page(&rels, root)?;
+        // Hidden slides carry `show="0"` on the root.
+        let hidden = parts.left.flag("show") == Some(false);
+        while let Some(e) = xml.child()? {
+            self.page_element(&mut xml, e, &mut parts)?;
+        }
+        shows_master(&mut parts);
+        if let Some(name) = parts.name.take() {
+            parts.page.properties.insert("name".into(), name);
+        }
+        self.finish_page(&rels, &mut parts)?;
+        let mut slide = Slide {
+            part: part.to_owned(),
+            layout_part: None,
+            id,
+            hidden,
+            layout: None,
+            shapes: parts.shapes,
+            notes: None,
+            comments: Vec::new(),
+            page: parts.page,
+        };
+        for rel in rels.iter().filter(|r| !r.external) {
+            match rel.kind.as_str() {
+                "slideLayout" => {
+                    let index = self.layout(&rel.target, None)?;
+                    slide.layout.clone_from(&self.template.layouts[index].name);
+                    slide.layout_part = Some(rel.target.clone());
+                }
+                "notesSlide" => slide.notes = Some(self.notes(&rel.target)?),
+                // Legacy comment lists and modern comments both end their
+                // relationship type in `comments` (modern observed, legacy
+                // unverified; TODO.md).
+                "comments" => slide.comments.extend(self.comments(&rel.target)?),
+                _ => {}
+            }
+        }
+        Ok(slide)
+    }
+
+    fn page(&mut self, rels: &Relationships, root: Element) -> Result<PageParts, Error> {
+        Ok(PageParts { name: None, shapes: Vec::new(), page: Page::default(), left: self.start(rels, root)? })
+    }
+
+    /// An element right below the root of a slide, layout, or master.
+    fn page_element(&mut self, xml: &mut Source<'_>, e: Element, parts: &mut PageParts) -> Result<(), Error> {
+        if e.name == "cSld" {
+            let mut common = self.start(xml.rels, e)?;
+            parts.name = common.attr("name").filter(|n| !n.is_empty());
+            while let Some(e) = xml.child()? {
+                if e.name == "spTree" {
+                    let tree = self.shape(xml, e, ShapeKind::Group)?;
+                    parts.shapes = tree.children;
+                    // The tree is a group, though nobody can touch it.
+                    let own = tree.about.iter().chain(tree.look.iter());
+                    let at = tree.geometry.map(placed_at).filter(|at| at != &placed_at(Geometry::default()));
+                    let at = at.map(|at| ("shapeTree.position".into(), at));
+                    let own = own.map(|(k, v)| (format!("shapeTree.{k}").into(), v.clone()));
+                    parts.page.properties.extend(own.chain(at));
+                } else if e.name == "bg" {
+                    let node = self.node(xml, e)?;
+                    background(node, &mut parts.page.properties);
+                } else {
+                    let node = self.node(xml, e)?;
+                    common.children.push(node);
+                }
+            }
+            parts.left.put(common);
+            return Ok(());
+        }
+        let mut node = self.node(xml, e)?;
+        let properties = &mut parts.page.properties;
+        match node.name.as_str() {
+            "clrMap" => node::rest(properties, "colorMap", node),
+            "clrMapOvr" => {
+                // `masterClrMapping`, which PowerPoint writes on every
+                // slide, says what an override that is missing says. The
+                // override itself is unverified; TODO.md.
+                node.child("masterClrMapping");
+                if let Some(map) = node.child("overrideClrMapping") {
+                    node::rest(properties, "colorMap", map);
+                }
+                parts.left.put(node);
+            }
+            "transition" => {
+                // What it looks like is an element of that name (unverified;
+                // TODO.md).
+                let look = node.children.iter().position(|c| c.name != "sndAc").map(|at| node.children.remove(at));
+                if let Some(look) = look {
+                    let name = look.name.clone();
+                    node::rest(properties, "transition.effect", look);
+                    properties.insert("transition.effect".into(), name);
+                }
+                node::rest(properties, "transition", node);
+            }
+            "timing" => animation::read(node, &mut parts.page),
+            _ => parts.left.children.push(node),
+        }
+        Ok(())
+    }
+
+    fn finish_page(&mut self, rels: &Relationships, parts: &mut PageParts) -> Result<(), Error> {
+        for rel in rels.iter().filter(|r| r.kind == "themeOverride" && !r.external) {
+            let text = self.text(&rel.target)?;
+            let own = self.pkg.relationships(&rel.target)?;
+            let (mut xml, root) = Source::open(&text, &rel.target, &own, &["themeOverride"])?;
+            let node = self.node(&mut xml, root)?;
+            node::rest(&mut parts.page.properties, "themeOverride", node);
+        }
+        self.other_parts(rels, &mut parts.page.properties)?;
+        node::rest(&mut parts.page.properties, "", std::mem::take(&mut parts.left));
+        self.budget.take_n(parts.page.properties.len() + parts.page.timeline.len())
+    }
+
+    /// A theme part: its name, fonts, colours, and the line, fill, and
+    /// effect styles.
+    fn theme(&mut self, part: &str) -> Result<Theme, Error> {
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        let (mut xml, root) = Source::open(&text, part, &rels, &["theme"])?;
+        let mut node = self.node(&mut xml, root)?;
+        let mut theme = Theme { name: node.attr("name"), ..Theme::default() };
+        let mut elements = node.child("themeElements").unwrap_or_default();
+        if let Some(mut scheme) = elements.child("clrScheme") {
+            for slot in THEME_COLORS {
+                if let Some(color) = scheme.child(slot) {
+                    theme.colors.insert(slot, color.describe_inside());
+                }
+            }
+            elements.put(scheme);
+        }
+        if let Some(mut scheme) = elements.child("fontScheme") {
+            let Theme {
+                major, minor, major_east_asian, minor_east_asian, major_complex, minor_complex, styles, ..
+            } = &mut theme;
+            for (name, latin, east_asian, complex) in [
+                ("majorFont", major, major_east_asian, major_complex),
+                ("minorFont", minor, minor_east_asian, minor_complex),
+            ] {
+                let Some(mut font) = scheme.child(name) else { continue };
+                for (script, face) in [("latin", latin), ("ea", east_asian), ("cs", complex)] {
+                    if let Some(mut own) = font.child(script) {
+                        *face = own.attr("typeface").filter(|f| !f.is_empty());
+                        font.put(own);
+                    }
+                }
+                for mut own in std::mem::take(&mut font.children) {
+                    if own.name == "font"
+                        && let Some(script) = own.attr("script")
+                    {
+                        node::file(styles, format!("{name}.{script}"), own.attr("typeface").unwrap_or_default());
+                    }
+                    font.put(own);
+                }
+                node::rest(styles, name, font);
+            }
+            elements.put(scheme);
+        }
+        if let Some(mut scheme) = elements.child("fmtScheme") {
+            for (list, name) in [
+                ("fillStyleLst", "fillStyle"),
+                ("lnStyleLst", "lineStyle"),
+                ("effectStyleLst", "effectStyle"),
+                ("bgFillStyleLst", "backgroundStyle"),
+            ] {
+                for (i, style) in scheme.child(list).into_iter().flat_map(|l| l.children).enumerate() {
+                    theme.styles.insert(format!("{name}[{}]", i + 1).into(), settled(style.describe()));
+                }
+            }
+            elements.put(scheme);
+        }
+        node.put(elements);
+        node::rest(&mut theme.styles, "", node);
+        self.budget.take_n(theme.styles.len())?;
+        Ok(theme)
+    }
+
+    /// The speaker notes: the text of the notes page's body placeholder, then
+    /// of anything else written there. How notes pages look, with their
+    /// headers and footers, doesn't count.
+    fn notes(&mut self, part: &str) -> Result<Vec<Paragraph>, Error> {
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        let (mut xml, root) = Source::open(&text, part, &rels, &["notes"])?;
+        let mut parts = self.page(&rels, root)?;
+        while let Some(e) = xml.child()? {
+            self.page_element(&mut xml, e, &mut parts)?;
+        }
+        let kind = |s: &Shape| s.placeholder.as_ref().map(|p| p.kind.clone());
+        let written = |body: bool| {
+            let shapes = parts.shapes.iter().flat_map(Shape::walk);
+            shapes.filter(move |s| match kind(s).as_deref() {
+                Some("body") => body,
+                Some("sldImg" | "sldNum" | "hdr" | "ftr" | "dt") => false,
+                _ => !body,
+            })
+        };
+        Ok(written(true).chain(written(false)).flat_map(|s| s.text.iter().flatten().cloned()).collect())
+    }
+
+    /// A slide's comments, each with its replies. A modern comment keeps its
+    /// replies in `p188:replyLst`; a legacy reply is a `cm` of its own whose
+    /// `p15:threadingInfo` names a `parentCm` (unverified; TODO.md).
+    fn comments(&mut self, part: &str) -> Result<Vec<Comment>, Error> {
+        let text = self.text(part)?;
+        let rels = self.pkg.relationships(part)?;
+        // `p:cmLst` or `p188:cmLst`.
+        let (mut xml, _) = Source::open(&text, part, &rels, &["cmLst"])?;
+        let mut comments: Vec<Comment> = Vec::new();
+        // Legacy comments by `(authorId, idx)`, for replies to find them.
+        let mut legacy: HashMap<(String, String), usize> = HashMap::new();
+        while let Some(e) = xml.child()? {
+            self.budget.take()?;
+            let mut cm = self.node(&mut xml, e)?;
+            let (author_id, index) = (cm.attr("authorId"), cm.attr("idx"));
+            let text = comment_text(&mut cm);
+            let mut thread = cm.child("threadingInfo");
+            if let Some(mut parent) = thread.as_mut().and_then(|t| t.child("parentCm"))
+                && let (Some(a), Some(i)) = (parent.attr("authorId"), parent.attr("idx"))
+                && let Some(&k) = legacy.get(&(a, i))
+            {
+                let reply = self.by_author(author_id.as_deref(), text);
+                let Comment { replies, about, .. } = &mut comments[k];
+                replies.push(reply);
+                let before = about.len();
+                node::rest(about, &format!("replies[{}]", replies.len()), cm);
+                self.budget.take_n(about.len() - before)?;
+                continue;
+            }
+            let mut comment = Comment {
+                author: self.author(author_id.as_deref()),
+                text,
+                replies: Vec::new(),
+                resolved: take_resolved(&mut cm),
+                about: Format::new(),
+            };
+            for (n, mut reply) in cm.child("replyLst").into_iter().flat_map(|l| l.children).enumerate() {
+                self.budget.take()?;
+                let id = reply.attr("authorId");
+                let text = comment_text(&mut reply);
+                comment.replies.push(self.by_author(id.as_deref(), text));
+                node::rest(&mut comment.about, &format!("replies[{}]", n + 1), reply);
+            }
+            node::rest(&mut comment.about, "", cm);
+            self.budget.take_n(comment.about.len())?;
+            if let (Some(a), Some(i)) = (author_id, index) {
+                legacy.insert((a, i), comments.len());
+            }
+            comments.push(comment);
+        }
+        Ok(comments)
+    }
+
+    /// Modern author ids are GUIDs and legacy ones numbers, so one lookup in
+    /// each table cannot confuse them.
+    fn author(&self, id: Option<&str>) -> Option<String> {
+        let id = id?;
+        self.authors.get(&format!("m:{id}")).or_else(|| self.authors.get(&format!("l:{id}"))).cloned()
+    }
+
+    fn by_author(&self, id: Option<&str>, text: String) -> String {
+        match self.author(id) {
+            Some(name) => format!("{name}: {text}"),
+            None => text,
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Shapes
+
+    /// One shape, its start tag just read, through its end tag. A group's
+    /// members are read into `children`; a slide's `spTree` is read as a
+    /// group whose members are the slide's shapes.
+    fn shape(&mut self, xml: &mut Source<'_>, e: Element, kind: ShapeKind) -> Result<Shape, Error> {
+        let mut shape = Shape::new(kind);
+        let (mut about, mut look) = (Format::new(), Format::new());
+        let mut left = self.start(xml.rels, e)?;
+        if kind == ShapeKind::Ink
+            && let Some((rid, ink)) = left.target("id")
+        {
+            about.insert("ink".into(), ink.map_or(rid, |t| t.to_string()));
+        }
+        while let Some(e) = xml.child()? {
+            // Inside a group every shape element is a member; inside any
+            // other shape it is part of that shape.
+            if kind == ShapeKind::Group
+                && let Some(member) = shape_kind(&e.name)
+            {
+                self.budget.take()?;
+                shape.children.push(self.shape(xml, e, member)?);
+                continue;
+            }
+            match e.name.as_str() {
+                "spPr" | "grpSpPr" => self.shape_properties(xml, e, &mut shape, &mut look)?,
+                "txBody" if kind == ShapeKind::Shape && shape.text.is_none() => {
+                    let body = self.text_body(xml, e)?;
+                    shape.text = Some(body.paragraphs);
+                    shape.list_style = body.levels;
+                    shape.text_box = self.budget.share(body.text_box)?;
+                    left.put(body.left);
+                }
+                "graphic" => self.graphic(xml, e, &mut shape, &mut about)?,
+                _ => {
+                    let mut node = self.node(xml, e)?;
+                    match node.name.as_str() {
+                        "style" => {
+                            shape.style = Some(shape_style(&mut node));
+                            left.put(node);
+                        }
+                        "xfrm" if shape.geometry.is_none() => {
+                            shape.geometry = Some(geometry(&mut node));
+                            left.put(node);
+                        }
+                        "blipFill" if kind == ShapeKind::Picture && shape.image.is_none() => {
+                            shape.image = self.image(&mut node)?;
+                            left.put(node);
+                        }
+                        name if name.starts_with("nv") && node::counts(&left.name, name) => {
+                            identity(node, &mut shape, &mut about);
+                        }
+                        _ => left.children.push(node),
+                    }
+                }
+            }
+        }
+        node::rest(&mut about, "", left);
+        shape.about = self.budget.share(about)?;
+        shape.look = self.budget.share(look)?;
+        Ok(shape)
+    }
+
+    /// A shape's own properties (`spPr`, `grpSpPr`): geometry, outline, fill,
+    /// line, and effects.
+    fn shape_properties(
+        &mut self,
+        xml: &mut Source<'_>,
+        e: Element,
+        shape: &mut Shape,
+        look: &mut Format,
+    ) -> Result<(), Error> {
+        let mut left = self.start(xml.rels, e)?;
+        while let Some(e) = xml.child()? {
+            // A freeform's path is its outline: compared by a hash, since it
+            // can be long.
+            if e.name == "custGeom" {
+                shape.outline = Some(format!("custom:{:016x}", self.hash_element(xml, e)?));
+                continue;
+            }
+            let mut node = self.node(xml, e)?;
+            match node.name.as_str() {
+                "xfrm" => {
+                    shape.geometry = Some(geometry(&mut node));
+                    left.put(node);
+                }
+                "prstGeom" => {
+                    shape.outline = node.attr("prst");
+                    adjustments(&mut node, "adjustments", look);
+                    left.put(node);
+                }
+                "ln" => shape.line = Some(line(&node)).filter(|l| *l != Line::default()),
+                name if FILLS.contains(&name) => shape.fill = Some(settled(node.describe())),
+                _ => left.children.push(node),
+            }
+        }
+        node::rest(look, "", left);
+        Ok(())
+    }
+
+    /// What a graphic frame holds (`a:graphic`): a table, a chart, `SmartArt`,
+    /// an embedded object, or something newer.
+    fn graphic(
+        &mut self,
+        xml: &mut Source<'_>,
+        e: Element,
+        shape: &mut Shape,
+        about: &mut Format,
+    ) -> Result<(), Error> {
+        let mut left = self.start(xml.rels, e)?;
+        while let Some(e) = xml.child()? {
+            let mut data = self.start(xml.rels, e)?;
+            let uri = data.attr("uri").unwrap_or_default();
+            shape.kind = frame_kind(&uri);
+            if shape.kind == ShapeKind::OtherFrame {
+                about.insert("content".into(), uri);
+            }
+            while let Some(e) = xml.child()? {
+                if e.name == "tbl" && shape.table.is_none() {
+                    shape.table = Some(self.table(xml, e)?);
+                    continue;
+                }
+                let mut node = self.node(xml, e)?;
+                match node.name.as_str() {
+                    "chart" if shape.chart.is_none() => {
+                        shape.chart = Some(self.chart(xml.rels, &mut node)?);
+                        data.put(node);
+                    }
+                    "relIds" => {
+                        if let Some(diagram) = self.diagram(xml.rels, &mut node)? {
+                            about.insert("diagram".into(), diagram);
+                        }
+                        data.put(node);
+                    }
+                    // Unverified; TODO.md.
+                    "oleObj" => {
+                        if let Some((rid, object)) = node.target("id") {
+                            about.insert("object".into(), object.map_or(rid, |t| t.to_string()));
+                        }
+                        let picture = node.children.iter().find(|c| c.name == "pic");
+                        let fill = picture.and_then(|p| p.children.iter().find(|c| c.name == "blipFill"));
+                        if let Some(fill) = fill {
+                            about.insert("object.preview".into(), settled(fill.describe()));
+                        }
+                        node::rest(about, "object", node);
+                    }
+                    _ => data.children.push(node),
+                }
+            }
+            left.put(data);
+        }
+        node::rest(about, "", left);
+        Ok(())
+    }
+
+    /// The chart a frame names. A frame without a relationship to one holds
+    /// none; a relationship to a part that is missing is an error, since
+    /// nothing can be said about such a chart.
+    fn chart(&mut self, rels: &Relationships, node: &mut Node) -> Result<ChartRef, Error> {
+        let rel = node.target("id").and_then(|(rid, _)| rels.get(&rid)).filter(|r| !r.external);
+        let Some(rel) = rel else { return Ok(ChartRef { data: None, content: None }) };
+        // The newer kinds (`chartEx`) hold their data another way.
+        let data = if rel.kind == "chart" {
+            let text = self.text(&rel.target)?;
+            Some(crate::chart::read_chart(&text, &rel.target, &mut self.budget)?)
+        } else {
+            None
+        };
+        let (mut size, mut hash) = self.part_content(&rel.target)?;
+        // A chart pasted with its colours has a theme of its own, which
+        // nothing in it names.
+        let own = self.pkg.relationships(&rel.target)?;
+        for theme in own.iter().filter(|r| r.kind == "themeOverride" && !r.external) {
+            let (more, content) = self.part_content(&theme.target)?;
+            (size, hash) = (size + more, fnv(&[&hash.to_le_bytes(), &content.to_le_bytes()]));
+        }
+        Ok(ChartRef { data, content: Some((size, hash)) })
+    }
+
+    /// A `SmartArt` diagram by a hash over its parts: the data, layout, style,
+    /// and colours it names, and the drawing its data names.
+    fn diagram(&mut self, rels: &Relationships, node: &mut Node) -> Result<Option<String>, Error> {
+        let mut parts = Vec::new();
+        let mut name = String::from("diagram");
+        for id in ["dm", "lo", "qs", "cs"] {
+            let Some((_, Some(Target::Part(part)))) = node.target(id) else { continue };
+            if id == "lo" {
+                let text = self.text(&part)?;
+                let none = Relationships::default();
+                let (_, root) = Source::open(&text, &part, &none, &["layoutDef"])?;
+                // `urn:microsoft.com/office/officeart/2005/8/layout/process1`
+                if let Some(last) = root.attr("uniqueId").and_then(|id| id.rsplit('/').next()) {
+                    last.clone_into(&mut name);
+                }
+            }
+            if id == "dm" {
+                let text = self.text(&part)?;
+                let mut xml = Source::unopened(&text, &part, rels);
+                loop {
+                    match xml.next()? {
+                        Event::Start(e) if e.name == "dataModelExt" => {
+                            let drawing = e.attr("relId").and_then(|id| rels.get(id)).filter(|r| !r.external);
+                            parts.extend(drawing.map(|rel| rel.target.clone()));
+                        }
+                        Event::Eof => break,
+                        _ => {}
+                    }
+                }
+            }
+            parts.push(part);
+        }
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        let (mut size, mut hash) = (0, Hash::new());
+        for part in parts {
+            let (bytes, own) = self.part_content(&part)?;
+            size += bytes;
+            let _ = write!(hash, "{own:016x}");
+        }
+        Ok(Some(format!("{name}, {}", node::size_and_hash(size, hash.finish()))))
+    }
+
+    /// A picture's `blipFill`: its image, any crop, and what is done to it.
+    fn image(&mut self, node: &mut Node) -> Result<Option<Image>, Error> {
+        let Some(mut blip) = node.child("blip") else { return Ok(None) };
+        let mut look = Format::new();
+        let (embedded, linked) = (blip.target("embed"), blip.target("link"));
+        let shown = embedded.as_ref().or(linked.as_ref());
+        let Some((rid, target)) = shown else {
+            node.children.insert(0, blip);
+            return Ok(None);
+        };
+        let (part, content) = match target {
+            Some(Target::File(file)) => match file.content {
+                FileContent::Read { size, hash } => (file.part.clone(), Some((size, hash))),
+                _ => (file.to_string(), None),
+            },
+            Some(target) => (target.to_string(), None),
+            None => (rid.clone(), None),
+        };
+        if embedded.is_some()
+            && let Some((rid, target)) = linked
+        {
+            look.insert("linkedFile".into(), target.map_or(rid, |t| t.to_string()));
+        }
+        let mut crop = None;
+        if let Some(mut rect) = node.child("srcRect") {
+            let mut sides = rect.describe_attrs();
+            sides.sort_unstable();
+            crop = Some(sides.join(",")).filter(|c| !c.is_empty());
+            rect.attrs.clear();
+            node.put(rect);
+        }
+        node::rest(&mut look, "", blip);
+        node::rest(&mut look, "", std::mem::take(node));
+        Ok(Some(Image { part, content, crop, look: self.budget.share(look)? }))
+    }
+
+    /// A table (`a:tbl`): rows of cells with text.
+    fn table(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Table, Error> {
+        let mut table = Table::default();
+        let mut look = Format::new();
+        let mut left = self.start(xml.rels, e)?;
+        while let Some(e) = xml.child()? {
+            if e.name == "tr" {
+                self.budget.take()?;
+                let mut row = self.start(xml.rels, e)?;
+                table.heights.push(row.number("h").unwrap_or(0));
+                let mut cells = Vec::new();
+                while let Some(e) = xml.child()? {
+                    if e.name == "tc" {
+                        cells.push(self.cell(xml, e)?);
+                    } else {
+                        let node = self.node(xml, e)?;
+                        row.children.push(node);
+                    }
+                }
+                table.rows.push(cells);
+                node::rest(&mut look, &format!("row[{}]", table.rows.len()), row);
+                continue;
+            }
+            let mut node = self.node(xml, e)?;
+            match node.name.as_str() {
+                "tblPr" => {
+                    table.options = TABLE_OPTIONS.map(|name| node.flag(name).unwrap_or(false));
+                    table.style = node.child("tableStyleId").map(|id| id.text.trim().to_uppercase());
+                    table.fill = node.one_of(FILLS).map(|fill| settled(fill.describe()));
+                    node::rest(&mut look, "", node);
+                }
+                "tblGrid" => {
+                    for mut column in std::mem::take(&mut node.children) {
+                        table.widths.push(column.number("w").unwrap_or(0));
+                        node.put(column);
+                    }
+                    left.put(node);
+                }
+                _ => left.children.push(node),
+            }
+        }
+        node::rest(&mut look, "", left);
+        table.look = self.budget.share(look)?;
+        Ok(table)
+    }
+
+    fn cell(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Cell, Error> {
+        self.budget.take()?;
+        let mut left = self.start(xml.rels, e)?;
+        // Both flags are taken, whatever the first one says.
+        let covered = [left.flag("hMerge"), left.flag("vMerge")];
+        let mut span = |name| left.number::<usize>(name).unwrap_or(1).max(1);
+        let span = (span("gridSpan"), span("rowSpan"));
+        let mut cell =
+            Cell { text: Vec::new(), merged: covered.contains(&Some(true)), span, fill: None, look: Arc::default() };
+        let mut look = Format::new();
+        while let Some(e) = xml.child()? {
+            if e.name == "txBody" {
+                let body = self.text_body(xml, e)?;
+                cell.text = body.paragraphs;
+                left.put(body.left);
+                // `tcPr` decides on the box around a cell's text; what is
+                // written here all the same counts like everything else.
+                look.extend(body.text_box.into_iter().map(|(k, v)| (format!("textBox.{k}").into(), v)));
+                continue;
+            }
+            let mut node = self.node(xml, e)?;
+            if node.name == "tcPr" {
+                cell.fill = node.one_of(FILLS).map(|fill| settled(fill.describe()));
+                cell_look(&mut node, &mut look);
+                node::rest(&mut look, "", node);
+            } else {
+                left.children.push(node);
+            }
+        }
+        node::rest(&mut look, "", left);
+        cell.look = self.budget.share(look)?;
+        Ok(cell)
+    }
+
+    // -----------------------------------------------------------------------
+    // Text
+
+    /// The text body just started, through its end tag.
+    fn text_body(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Body, Error> {
+        let mut body = Body { left: self.start(xml.rels, e)?, ..Body::default() };
+        while let Some(e) = xml.child()? {
+            if e.name == "p" {
+                body.paragraphs.push(self.paragraph(xml, e)?);
+                continue;
+            }
+            let node = self.node(xml, e)?;
+            match node.name.as_str() {
+                "bodyPr" => body.text_box = text_box(node),
+                "lstStyle" => body.levels = Some(self.levels(node)?),
+                _ => body.left.children.push(node),
+            }
+        }
+        Ok(body)
+    }
+
+    fn paragraph(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Paragraph, Error> {
+        self.budget.take()?;
+        let mut left = self.start(xml.rels, e)?;
+        let mut paragraph = Paragraph { level: 0, format: Arc::default(), effective: Arc::default(), runs: Vec::new() };
+        let mut format = Format::new();
+        // The paragraph's own `a:defRPr`, which its runs take after what they
+        // write and before the shape's list style (observed in PowerPoint on
+        // a deck edited to carry one, 2026-12-14; PowerPoint itself writes
+        // none in the fixtures).
+        let mut default = Format::new();
+        while let Some(e) = xml.child()? {
+            if matches!(e.name.as_str(), "r" | "br" | "fld") {
+                paragraph.runs.extend(self.run(xml, e, &default)?);
+                continue;
+            }
+            let mut node = self.node(xml, e)?;
+            match node.name.as_str() {
+                "pPr" => {
+                    paragraph.level = node.number("lvl").unwrap_or(0);
+                    let style = paragraph_format(node);
+                    (format, default) = (style.paragraph, style.run);
+                }
+                // An equation: its letters and figures as one run, and how
+                // they are set as that run's formatting (unverified; TODO.md).
+                "m" => {
+                    self.budget.take()?;
+                    let mut text = String::new();
+                    collect_text(&node, &mut text);
+                    let own = Format::from([("equation".into(), settled(node.describe_inside()))]);
+                    let format = self.budget.share(own)?;
+                    paragraph.runs.push(Run { kind: RunKind::Text, text, format, effective: Arc::default() });
+                }
+                _ => left.children.push(node),
+            }
+        }
+        node::rest(&mut format, "", left);
+        paragraph.format = self.budget.share(format)?;
+        Ok(paragraph)
+    }
+
+    /// A run, line break, or field. A run without text says nothing.
+    fn run(&mut self, xml: &mut Source<'_>, e: Element, default: &Format) -> Result<Option<Run>, Error> {
+        let mut left = self.start(xml.rels, e)?;
+        let mut text = None;
+        let mut format = Format::new();
+        while let Some(e) = xml.child()? {
+            if e.name == "t" {
+                text = Some(xml.text()?);
+                continue;
+            }
+            let node = self.node(xml, e)?;
+            if node.name == "rPr" { format = run_format(node) } else { left.children.push(node) }
+        }
+        let kind = match left.name.as_str() {
+            "br" => RunKind::Break,
+            "fld" => RunKind::Field(left.attr("type").unwrap_or_else(|| "field".to_owned())),
+            _ if text.is_none() => return Ok(None),
+            _ => RunKind::Text,
+        };
+        self.budget.take()?;
+        node::rest(&mut format, "", left);
+        crate::inherit::inherit(&mut format, default);
+        let format = self.budget.share(format)?;
+        Ok(Some(Run { kind, text: text.unwrap_or_default(), format, effective: Arc::default() }))
+    }
+
+    /// A list style (`a:lstStyle`, `p:titleStyle`, `p:defaultTextStyle`, ...):
+    /// each level's paragraph properties and default run properties.
+    fn levels(&mut self, node: Node) -> Result<Levels, Error> {
+        let mut levels: Levels = vec![LevelStyle::default(); 9];
+        // `a:defPPr` underlies every level.
+        let mut base = LevelStyle::default();
+        let mut left = Node { name: node.name, attrs: node.attrs, ..Node::default() };
+        for child in node.children {
+            let level = child.name.strip_prefix("lvl").and_then(|n| n.strip_suffix("pPr"));
+            let level = level.and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=9).contains(n));
+            let slot = match level {
+                Some(n) => &mut levels[n - 1],
+                None if child.name == "defPPr" => &mut base,
+                None => {
+                    left.children.push(child);
+                    continue;
+                }
+            };
+            *slot = paragraph_format(child);
+            self.budget.take_n(1 + slot.paragraph.len() + slot.run.len())?;
+        }
+        node::rest(&mut levels[0].paragraph, "", left);
+        for level in &mut levels {
+            crate::inherit::inherit(&mut level.paragraph, &base.paragraph);
+            crate::inherit::inherit(&mut level.run, &base.run);
+        }
+        Ok(levels)
+    }
+}
+
+/// Files whether a slide or layout shows its master's shapes, which it does
+/// unless it says otherwise.
+fn shows_master(parts: &mut PageParts) {
+    let shown = parts.left.flag("showMasterSp").unwrap_or(true);
+    parts.page.properties.insert("masterShapes".into(), if shown { "1" } else { "0" }.to_owned());
+}
+
+/// A background (`p:bg`): a fill of its own, or one of the theme's.
+fn background(mut node: Node, properties: &mut Format) {
+    let shown = match node.child("bgPr") {
+        Some(mut own) => {
+            let fill = own.one_of(FILLS);
+            node.put(own);
+            fill
+        }
+        None => node.child("bgRef"),
+    };
+    if let Some(shown) = shown {
+        properties.insert("background".into(), settled(shown.describe()));
+    }
+    for part in std::mem::take(&mut node.children) {
+        node::rest(properties, "background", part);
+    }
+    node::rest(properties, "background", node);
+}
+
+/// A position and a child frame in one line.
+fn placed_at(g: Geometry) -> String {
+    let (x, y, cx, cy) = g.child.unwrap_or_default();
+    format!("{} {} {} {} {} {} {} / {x} {y} {cx} {cy}", g.x, g.y, g.cx, g.cy, g.rotation, g.flip_h, g.flip_v)
+}
+
+/// Names the style of every table among `shapes`, at any depth.
+fn name_table_styles(shapes: &mut [Shape], styles: &BTreeMap<String, TableStyle>) {
+    for shape in shapes {
+        name_table_styles(&mut shape.children, styles);
+        if let Some(table) = &mut shape.table {
+            table.style_name = table.style.as_ref().and_then(|id| styles.get(id)).map(|s| s.name.clone());
         }
     }
 }
@@ -866,6 +1520,7 @@ fn shape_kind(name: &str) -> Option<ShapeKind> {
         "cxnSp" => ShapeKind::Connector,
         // A graphic frame's kind is settled by its `graphicData`.
         "graphicFrame" => ShapeKind::OtherFrame,
+        // Unverified; TODO.md.
         "contentPart" => ShapeKind::Ink,
         _ => return None,
     })
@@ -885,401 +1540,280 @@ fn frame_kind(uri: &str) -> ShapeKind {
 /// Fill elements of a shape's properties.
 const FILLS: &[&str] = &["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"];
 
-/// An element's attributes and content, described canonically: attribute
-/// order and whitespace do not change it.
-fn describe(parser: &mut Parser<'_>, e: &Element) -> Result<String, Error> {
-    let attrs = e.describe_attrs(&[]);
-    let rest = parser.describe_rest()?;
-    Ok(if attrs.is_empty() {
-        format!("{}{{{rest}}}", e.name)
-    } else {
-        format!("{}({}){{{rest}}}", e.name, attrs.join(","))
-    })
+/// What names a shape (`nvSpPr` and its like): its id, name, placeholder,
+/// alternative text, links, and media.
+fn identity(node: Node, shape: &mut Shape, about: &mut Format) {
+    let left = Node { name: node.name, attrs: node.attrs, ..Node::default() };
+    for mut part in node.children {
+        if part.name == "cNvPr" {
+            shape.id = part.number("id");
+            shape.name = part.attr("name").unwrap_or_default();
+            shape.hidden = part.flag("hidden").unwrap_or(false);
+        }
+        for child in std::mem::take(&mut part.children) {
+            match child.name.as_str() {
+                "hlinkClick" | "hlinkHover" => {
+                    let name = if child.name == "hlinkClick" { "link" } else { "hoverLink" };
+                    about.extend(link(child).map(|to| (name.into(), to)));
+                }
+                "ph" if shape.placeholder.is_none() => {
+                    let mut ph = child;
+                    let index = ph.number("idx");
+                    shape.placeholder = Some(Placeholder {
+                        kind: ph.attr("type").unwrap_or_else(|| "obj".to_owned()),
+                        index: index.unwrap_or(0),
+                        explicit_index: index.is_some(),
+                    });
+                    node::rest(about, "placeholder", ph);
+                }
+                // Media hangs off a shape's `nvPr`; PowerPoint uses pictures,
+                // but the schema allows it on any shape.
+                "videoFile" | "audioFile" | "wavAudioFile" | "audioCd" | "quickTimeFile" | "media" => {
+                    shape.media = true;
+                    media(child, about);
+                }
+                // Which shape a connector holds on to, and where.
+                "stCxn" | "endCxn" => {
+                    let mut end = child;
+                    let name = if end.name == "stCxn" { "startsAt" } else { "endsAt" };
+                    let shape = end.number("id").map(|id| Reference::Shape(id).written());
+                    let site = end.attr("idx").map(|site| format!("site {site}"));
+                    let at: Vec<String> = shape.into_iter().chain(site).collect();
+                    about.insert(name.into(), at.join(", "));
+                    node::rest(about, name, end);
+                }
+                _ => part.children.push(child),
+            }
+        }
+        node::rest(about, "", part);
+    }
+    node::rest(about, "", left);
 }
 
-/// `xfrm` (`a:xfrm` in shape properties, `p:xfrm` on a graphic frame),
-/// its start tag just read, through its end tag.
-fn read_xfrm(parser: &mut Parser<'_>, e: &Element) -> Result<Geometry, Error> {
-    let flag = |name: &str| matches!(e.plain_attr(name), Some("1" | "true"));
+/// A video or sound: the file, or its address. PowerPoint names an embedded
+/// one twice, for older and for newer versions (unverified; TODO.md).
+fn media(mut node: Node, about: &mut Format) {
+    for id in ["embed", "link"] {
+        let Some((rid, target)) = node.target(id) else { continue };
+        let file = target.map_or(rid, |t| t.to_string());
+        if about.get("media") != Some(&file) {
+            let name = if about.contains_key("media") { "media.other" } else { "media" };
+            about.insert(name.into(), file);
+        }
+    }
+    node::rest(about, "media", node);
+}
+
+/// Where a link leads, and what else it says: an address, a slide of the
+/// deck, or an action such as `ppaction://hlinkshowjump?jump=nextslide`
+/// (unverified; TODO.md).
+fn link(mut node: Node) -> Option<String> {
+    let mut parts = Vec::new();
+    match node.target("id") {
+        Some((_, Some(target))) => {
+            // The action of a link to a slide says that it is one.
+            if matches!(target, Target::Slide(_)) {
+                node.attrs.retain(|a| a.name != "action" || a.value != "ppaction://hlinksldjump");
+            }
+            parts.push(target.to_string());
+        }
+        Some((rid, None)) if !rid.is_empty() => parts.push(rid),
+        _ => parts.extend(node.attr("action").filter(|a| !a.is_empty())),
+    }
+    let mut more = Format::new();
+    node::rest(&mut more, "", node);
+    parts.extend(more.into_iter().map(|(name, value)| format!("{name}={value}")));
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// Takes a position (`a:xfrm` in shape properties, `p:xfrm` on a graphic
+/// frame).
+fn geometry(node: &mut Node) -> Geometry {
     let mut g = Geometry {
-        rotation: number(e, "rot").unwrap_or(0),
-        flip_h: flag("flipH"),
-        flip_v: flag("flipV"),
+        rotation: node.number("rot").unwrap_or(0),
+        flip_h: node.flag("flipH").unwrap_or(false),
+        flip_v: node.flag("flipV").unwrap_or(false),
         ..Geometry::default()
     };
-    let mut depth = 1usize;
-    loop {
-        match parser.next()? {
-            Event::Start(c) => {
-                depth += 1;
-                match c.name.as_str() {
-                    "off" if depth == 2 => (g.x, g.y) = (number(&c, "x").unwrap_or(0), number(&c, "y").unwrap_or(0)),
-                    "ext" if depth == 2 => {
-                        (g.cx, g.cy) = (number(&c, "cx").unwrap_or(0), number(&c, "cy").unwrap_or(0));
-                    }
-                    "chOff" if depth == 2 => {
-                        let (_, _, ext_x, ext_y) = g.child.unwrap_or_default();
-                        g.child = Some((number(&c, "x").unwrap_or(0), number(&c, "y").unwrap_or(0), ext_x, ext_y));
-                    }
-                    "chExt" if depth == 2 => {
-                        let (off_x, off_y, _, _) = g.child.unwrap_or_default();
-                        g.child = Some((off_x, off_y, number(&c, "cx").unwrap_or(0), number(&c, "cy").unwrap_or(0)));
-                    }
-                    _ => {}
-                }
-            }
-            Event::End(_) => {
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(g);
-                }
-            }
-            Event::Text(_) => {}
-            Event::Eof => return Ok(g),
-        }
+    let mut pair = |name: &str, first: &str, second: &str| {
+        let mut child = node.child(name)?;
+        let read =
+            (child.number("x").or_else(|| child.number(first)), child.number("y").or_else(|| child.number(second)));
+        node.put(child);
+        Some((read.0.unwrap_or(0), read.1.unwrap_or(0)))
+    };
+    (g.x, g.y) = pair("off", "x", "y").unwrap_or_default();
+    (g.cx, g.cy) = pair("ext", "cx", "cy").unwrap_or_default();
+    let (offset, extent) = (pair("chOff", "x", "y"), pair("chExt", "cx", "cy"));
+    if offset.is_some() || extent.is_some() {
+        let ((x, y), (cx, cy)) = (offset.unwrap_or_default(), extent.unwrap_or_default());
+        g.child = Some((x, y, cx, cy));
+    }
+    g
+}
+
+/// A line (`a:ln`, a cell's `a:lnL`).
+fn line(node: &Node) -> Line {
+    let counting = node.attrs.iter().filter(|a| node::attribute_counts(&node.name, &a.name));
+    let mut line =
+        Line { attributes: counting.map(|a| (a.name.clone(), a.value.clone())).collect(), ..Line::default() };
+    for child in node.children.iter().filter(|c| node::counts(&node.name, &c.name)) {
+        let own = Line::PARTS.iter().position(|names| names.contains(&child.name.as_str()));
+        line.parts.entry(own.unwrap_or(Line::PARTS.len() - 1)).or_default().push_str(&child.describe());
+    }
+    for part in line.parts.values_mut() {
+        *part = settled(std::mem::take(part));
+    }
+    line
+}
+
+/// Takes the references of a shape style (`p:style`).
+fn shape_style(node: &mut Node) -> ShapeStyle {
+    let mut slot = |name: &str| {
+        let own = node.child(name)?;
+        let nothing = own.attrs.iter().any(|a| a.name == "idx" && a.value == "0");
+        (!nothing).then(|| own.describe())
+    };
+    ShapeStyle { line: slot("lnRef"), fill: slot("fillRef"), effect: slot("effectRef"), font: slot("fontRef") }
+}
+
+/// Takes the guides that adjust a preset (`a:avLst`), by their names.
+fn adjustments(node: &mut Node, path: &str, into: &mut Format) {
+    for mut guide in node.child("avLst").into_iter().flat_map(|l| l.children) {
+        let (Some(name), Some(formula)) = (guide.attr("name"), guide.attr("fmla")) else { continue };
+        let value = formula.strip_prefix("val ").unwrap_or(&formula).to_owned();
+        into.insert(format!("{path}.{name}").into(), value);
     }
 }
 
-/// A line (`a:ln`), its start tag just read, through its end tag.
-fn read_line(parser: &mut Parser<'_>, e: &Element) -> Result<Line, Error> {
-    let attributes = e.attrs.iter().map(|a| (a.name.clone(), a.value.clone())).collect();
-    let mut line = Line { attributes, ..Line::default() };
-    loop {
-        match parser.next()? {
-            Event::Start(c) => match Line::PARTS.iter().position(|names| names.contains(&c.name.as_str())) {
-                Some(part) => {
-                    line.parts.insert(part, describe(parser, &c)?);
-                }
-                None => parser.skip_element()?,
-            },
-            Event::End(_) | Event::Eof => return Ok(line),
-            Event::Text(_) => {}
-        }
-    }
-}
-
-/// A shape style (`p:style`), its start tag just read, through its end tag.
-fn read_shape_style(parser: &mut Parser<'_>) -> Result<ShapeStyle, Error> {
-    let mut style = ShapeStyle::default();
-    loop {
-        match parser.next()? {
-            Event::Start(e) => {
-                let slot = match e.name.as_str() {
-                    "lnRef" => &mut style.line,
-                    "fillRef" => &mut style.fill,
-                    "effectRef" => &mut style.effect,
-                    "fontRef" => &mut style.font,
-                    _ => {
-                        parser.skip_element()?;
-                        continue;
-                    }
-                };
-                let description = describe(parser, &e)?;
-                *slot = (e.plain_attr("idx") != Some("0")).then_some(description);
-            }
-            Event::End(_) | Event::Eof => return Ok(style),
-            Event::Text(_) => {}
-        }
-    }
-}
-
-/// The fill written in the properties just started (a table's `a:tblPr`,
-/// a cell's `a:tcPr`), and the table style id when they name one.
-fn read_table_properties(parser: &mut Parser<'_>) -> Result<(Option<String>, Option<String>), Error> {
-    let (mut fill, mut style) = (None, None);
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "tableStyleId" => style = Some(parser.text_until_end(&[])?.trim().to_uppercase()),
-                name if FILLS.contains(&name) => fill = Some(describe(parser, &e)?),
-                _ => parser.skip_element()?,
-            },
-            Event::End(_) | Event::Eof => return Ok((fill, style)),
-            Event::Text(_) => {}
-        }
-    }
-}
-
-/// The names of the table styles the deck defines (`ppt/tableStyles.xml`),
-/// by GUID in upper case. PowerPoint writes the ones its tables use.
-fn read_table_styles(text: &str, part: &str, budget: &mut Budget) -> Result<HashMap<String, String>, Error> {
-    let mut names = HashMap::new();
-    let mut parser = Parser::new(text, part);
-    parser.root(&["tblStyleLst"])?;
-    loop {
-        match parser.next()? {
-            Event::Start(e) if e.name == "tblStyle" => {
-                budget.take()?;
-                if let (Some(id), Some(name)) = (e.plain_attr("styleId"), e.plain_attr("styleName")) {
-                    names.insert(id.to_uppercase(), name.to_owned());
-                }
-                parser.skip_element()?;
-            }
-            Event::Eof => return Ok(names),
-            _ => {}
-        }
-    }
-}
-
-/// Names the style of every table among `shapes`, at any depth.
-fn name_table_styles(shapes: &mut [Shape], names: &HashMap<String, String>) {
-    for shape in shapes {
-        name_table_styles(&mut shape.children, names);
-        if let Some(table) = &mut shape.table {
-            table.style_name = table.style.as_ref().and_then(|id| names.get(id)).cloned();
-        }
-    }
-}
-
-/// A shape's own properties (`spPr`, `grpSpPr`), its start tag just read:
-/// geometry, outline, fill, and line.
-fn read_shape_properties(parser: &mut Parser<'_>, shape: &mut Shape) -> Result<(), Error> {
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "xfrm" => shape.geometry = Some(read_xfrm(parser, &e)?),
-                "prstGeom" => {
-                    shape.outline = e.plain_attr("prst").map(str::to_owned);
-                    parser.skip_element()?;
-                }
-                // A freeform's path is its outline: compared by a hash of
-                // its description, which can be long.
-                "custGeom" => {
-                    let path = describe(parser, &e)?;
-                    shape.outline = Some(format!("custom:{:016x}", fnv(&[path.as_bytes()])));
-                }
-                "ln" => shape.line = Some(read_line(parser, &e)?).filter(|l| *l != Line::default()),
-                name if FILLS.contains(&name) => shape.fill = Some(describe(parser, &e)?),
-                _ => parser.skip_element()?,
-            },
-            Event::End(_) | Event::Eof => return Ok(()),
-            Event::Text(_) => {}
-        }
-    }
-}
-
-/// A picture's `blipFill`, its start tag just read: the image's
-/// relationship and any crop.
-fn read_blip_fill(parser: &mut Parser<'_>) -> Result<Option<Image>, Error> {
-    let mut image: Option<Image> = None;
-    let mut crop = None;
-    let mut depth = 1usize;
-    loop {
-        match parser.next()? {
-            Event::Start(e) => {
-                depth += 1;
-                match e.name.as_str() {
-                    "blip" => {
-                        let rid = e.prefixed_attr("embed").or_else(|| e.prefixed_attr("link"));
-                        image = rid.map(|rid| Image { rid: rid.to_owned(), part: None, hash: None, crop: None });
-                    }
-                    "srcRect" if !e.attrs.is_empty() => {
-                        crop = Some(e.describe_attrs(&[]).join(","));
-                    }
-                    _ => {}
-                }
-            }
-            Event::End(_) => {
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(image.map(|i| Image { crop, ..i }));
-                }
-            }
-            Event::Text(_) => {}
-            Event::Eof => return Ok(image),
-        }
-    }
-}
-
-/// A table (`a:tbl`), its start tag just read: rows of cells with text.
-fn read_table(parser: &mut Parser<'_>, budget: &mut Budget) -> Result<Table, Error> {
-    let mut table = Table::default();
-    let mut cell: Option<Cell> = None;
-    let mut depth = 1usize;
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "tr" => {
-                    budget.take()?;
-                    depth += 1;
-                    table.rows.push(Vec::new());
-                    table.heights.push(e.plain_attr("h").and_then(|h| h.parse().ok()).unwrap_or(0));
-                }
-                "gridCol" => {
-                    depth += 1;
-                    table.widths.push(e.plain_attr("w").and_then(|w| w.parse().ok()).unwrap_or(0));
-                }
-                "tc" => {
-                    budget.take()?;
-                    depth += 1;
-                    let flag = |name: &str| matches!(e.plain_attr(name), Some("1" | "true"));
-                    let span = |name: &str| e.plain_attr(name).and_then(|v| v.parse().ok()).unwrap_or(1usize).max(1);
-                    cell = Some(Cell {
-                        text: Vec::new(),
-                        merged: flag("hMerge") || flag("vMerge"),
-                        span: (span("gridSpan"), span("rowSpan")),
-                        fill: None,
-                    });
-                }
-                "tblPr" => {
-                    table.options = TABLE_OPTIONS.map(|name| matches!(e.plain_attr(name), Some("1" | "true")));
-                    (table.fill, table.style) = read_table_properties(parser)?;
-                }
-                "tcPr" => {
-                    let (fill, _) = read_table_properties(parser)?;
-                    if let Some(c) = cell.as_mut() {
-                        c.fill = fill;
-                    }
-                }
-                "txBody" => {
-                    let text = read_text_body(parser, budget)?;
-                    if let Some(c) = cell.as_mut() {
-                        c.text = text;
-                    }
-                }
-                _ => depth += 1,
-            },
-            Event::End(name) => {
-                if name == "tc"
-                    && let (Some(c), Some(row)) = (cell.take(), table.rows.last_mut())
-                {
-                    row.push(c);
-                }
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(table);
-                }
-            }
-            Event::Text(_) => {}
-            Event::Eof => return Ok(table),
-        }
-    }
-}
-
-/// One shape, its start tag just read, through its end tag. A group's
-/// members are read into `children`; the slide's `spTree` is read as a
-/// group whose members are the slide's shapes. A markup compatibility
-/// block contributes its first choice, whatever it `Requires`: later
-/// choices and the fallback repeat the content for other readers
-/// (unverified on a PowerPoint-saved file; TODO.md).
-fn read_shape(parser: &mut Parser<'_>, mut kind: ShapeKind, budget: &mut Budget) -> Result<Shape, Error> {
-    let mut shape = Shape::new(kind);
-    let mut seen_identity = false;
-    let mut depth = 1usize;
-    // For each open `mc:AlternateContent`, whether a choice was taken.
-    let mut alternates: Vec<bool> = Vec::new();
-    loop {
-        match parser.next()? {
-            Event::Start(e) => {
-                let later_choice = e.name == "Choice" && alternates.last() == Some(&true);
-                if e.name == "Fallback" || later_choice {
-                    parser.skip_element()?;
-                    continue;
-                }
-                match e.name.as_str() {
-                    "AlternateContent" => alternates.push(false),
-                    "Choice" => {
-                        if let Some(taken) = alternates.last_mut() {
-                            *taken = true;
-                        }
-                    }
-                    _ => {}
-                }
-                // Inside a group every shape element is a member; inside any
-                // other shape it is part of that shape (an OLE frame's
-                // preview picture).
-                if kind == ShapeKind::Group
-                    && let Some(member) = shape_kind(&e.name)
-                {
-                    budget.take()?;
-                    shape.children.push(read_shape(parser, member, budget)?);
-                    continue;
-                }
-                // The shape's own parts; the same names deeper down (an OLE
-                // preview's) belong to something else.
-                match e.name.as_str() {
-                    "spPr" | "grpSpPr" if depth == 1 => {
-                        read_shape_properties(parser, &mut shape)?;
-                        continue;
-                    }
-                    "style" if depth == 1 => {
-                        shape.style = Some(read_shape_style(parser)?);
-                        continue;
-                    }
-                    "xfrm" if depth == 1 && shape.geometry.is_none() => {
-                        shape.geometry = Some(read_xfrm(parser, &e)?);
-                        continue;
-                    }
-                    "txBody" if depth == 1 && kind == ShapeKind::Shape && shape.text.is_none() => {
-                        let (text, style) = read_text_body_styled(parser, budget)?;
-                        shape.text = Some(text);
-                        shape.list_style = style;
-                        continue;
-                    }
-                    "blipFill" if depth == 1 && kind == ShapeKind::Picture && shape.image.is_none() => {
-                        shape.image = read_blip_fill(parser)?;
-                        continue;
-                    }
-                    "tbl" if kind == ShapeKind::Table && shape.table.is_none() => {
-                        shape.table = Some(read_table(parser, budget)?);
-                        continue;
-                    }
-                    _ => {}
-                }
-                depth += 1;
-                match e.name.as_str() {
-                    // The first `cNvPr` is the shape's own.
-                    "cNvPr" if !seen_identity => {
-                        seen_identity = true;
-                        shape.id = number(&e, "id");
-                        e.plain_attr("name").unwrap_or_default().clone_into(&mut shape.name);
-                        shape.hidden = matches!(e.plain_attr("hidden"), Some("1" | "true"));
-                    }
-                    "ph" if shape.placeholder.is_none() => {
-                        shape.placeholder = Some(Placeholder {
-                            kind: e.plain_attr("type").unwrap_or("obj").to_owned(),
-                            index: number(&e, "idx").unwrap_or(0),
-                            explicit_index: e.plain_attr("idx").is_some(),
-                        });
-                    }
-                    "graphicData" if kind == ShapeKind::OtherFrame => {
-                        kind = frame_kind(e.plain_attr("uri").unwrap_or_default());
-                        shape.kind = kind;
-                    }
-                    "chart" if kind == ShapeKind::Chart && shape.chart.is_none() => {
-                        if let Some(rid) = e.prefixed_attr("id") {
-                            shape.chart = Some(ChartRef { rid: rid.to_owned(), data: None });
-                        }
-                    }
-                    // Media hangs off a shape's `nvPr`; PowerPoint uses
-                    // pictures, but the schema allows it on any shape.
-                    "videoFile" | "audioFile" | "wavAudioFile" | "audioCd" | "quickTimeFile" | "media" => {
-                        shape.media = true;
-                    }
-                    _ => {}
-                }
-            }
-            Event::End(name) => {
-                if name == "AlternateContent" {
-                    alternates.pop();
-                }
-                depth -= 1;
-                if depth == 0 {
-                    return Ok(shape);
-                }
-            }
-            Event::Text(_) => {}
-            // The parser reports a part that ends inside an open element.
-            Event::Eof => return Ok(shape),
-        }
-    }
-}
-
-/// Run properties (`a:rPr`, `a:defRPr`), its start tag just read, through
-/// its end tag: what is written, by name.
-fn read_run_format(parser: &mut Parser<'_>, e: &Element) -> Result<Format, Error> {
+/// The box around a text (`a:bodyPr`).
+fn text_box(mut node: Node) -> Format {
     let mut format = Format::new();
-    for (attr, key) in [
+    if let Some(fit) = node.one_of(&["noAutofit", "normAutofit", "spAutoFit"]) {
+        let how = match fit.name.as_str() {
+            "noAutofit" => "none",
+            "normAutofit" => "shrinkText",
+            _ => "resizeShape",
+        };
+        format.insert("autofit".into(), how.to_owned());
+        node.put(fit);
+    }
+    if let Some(mut warp) = node.child("prstTxWarp") {
+        // PowerPoint writes `textNoShape` for text that is not bent.
+        format.extend(warp.attr("prst").filter(|w| w != "textNoShape").map(|w| ("warp".into(), w)));
+        adjustments(&mut warp, "warp", &mut format);
+        node.put(warp);
+    }
+    node::rest(&mut format, "", node);
+    format
+}
+
+/// What `a:tcPr` says when it leaves something out.
+const CELL_DEFAULTS: [(&str, &str); 8] = [
+    ("marginLeft", "91440"),
+    ("marginRight", "91440"),
+    ("marginTop", "45720"),
+    ("marginBottom", "45720"),
+    ("direction", "horz"),
+    ("anchor", "t"),
+    ("anchorCtr", "0"),
+    ("horzOverflow", "clip"),
+];
+
+/// Takes a cell's borders, margins, anchoring, and text direction. One that
+/// is written as it would be anyway is left out (borders and the default
+/// margins are unverified; TODO.md).
+fn cell_look(node: &mut Node, look: &mut Format) {
+    for (name, key) in [
+        ("lnL", "borderLeft"),
+        ("lnR", "borderRight"),
+        ("lnT", "borderTop"),
+        ("lnB", "borderBottom"),
+        ("lnTlToBr", "borderDiagonalDown"),
+        ("lnBlToTr", "borderDiagonalUp"),
+    ] {
+        if let Some(border) = node.child(name) {
+            look.insert(key.into(), line(&border).to_string());
+        }
+    }
+    for (name, key) in [
+        ("marL", "marginLeft"),
+        ("marR", "marginRight"),
+        ("marT", "marginTop"),
+        ("marB", "marginBottom"),
+        ("vert", "direction"),
+        ("anchor", "anchor"),
+        ("anchorCtr", "anchorCtr"),
+        ("horzOverflow", "horzOverflow"),
+    ] {
+        if let Some(value) = node.attr(name)
+            && !CELL_DEFAULTS.contains(&(key, value.as_str()))
+        {
+            look.insert(key.into(), value);
+        }
+    }
+}
+
+/// Paragraph properties (`a:pPr`, a level of a list style) and the run
+/// properties they hold.
+fn paragraph_format(mut node: Node) -> LevelStyle {
+    let mut style = LevelStyle::default();
+    let format = &mut style.paragraph;
+    for (name, key) in [("algn", "align"), ("marL", "marginLeft"), ("indent", "indent"), ("rtl", "rtl")] {
+        format.extend(node.attr(name).map(|v| (key.into(), v)));
+    }
+    for mut child in std::mem::take(&mut node.children) {
+        let (key, value) = match child.name.as_str() {
+            "defRPr" => {
+                style.run = run_format(child);
+                continue;
+            }
+            "lnSpc" => ("lineSpacing", child.describe_inside()),
+            "spcBef" => ("spaceBefore", child.describe_inside()),
+            "spcAft" => ("spaceAfter", child.describe_inside()),
+            "buClr" => ("bulletColor", child.describe_inside()),
+            "buClrTx" => ("bulletColor", "text".to_owned()),
+            "buSzTx" => ("bulletSize", "text".to_owned()),
+            // In thousandths of a percent, and hundredths of a point.
+            "buSzPct" | "buSzPts" => {
+                let (scale, unit) = if child.name == "buSzPct" { (1000.0, "%") } else { (100.0, "pt") };
+                let written = child.attr("val").unwrap_or_default();
+                let size = written.parse::<u32>().map(|n| format!("{}{unit}", f64::from(n) / scale));
+                ("bulletSize", size.unwrap_or(written))
+            }
+            "buFontTx" => ("bulletFont", "text".to_owned()),
+            "buFont" => {
+                format.extend(child.attr("typeface").map(|face| ("bulletFont".into(), face)));
+                node.put(child);
+                continue;
+            }
+            // A bullet as compared: `none`, `char:•`, `number:arabicPeriod`,
+            // or `picture`.
+            "buNone" => ("bullet", "none".to_owned()),
+            "buChar" => ("bullet", format!("char:{}", child.attr("char").unwrap_or_default())),
+            "buAutoNum" => {
+                format.extend(child.attr("startAt").map(|n| ("bulletStart".into(), n)));
+                ("bullet", format!("number:{}", child.attr("type").unwrap_or_default()))
+            }
+            "buBlip" => {
+                format.insert("bulletPicture".into(), settled(child.describe_inside()));
+                ("bullet", "picture".to_owned())
+            }
+            _ => {
+                node.children.push(child);
+                continue;
+            }
+        };
+        format.insert(key.into(), value);
+    }
+    node::rest(format, "", node);
+    style
+}
+
+/// Run properties (`a:rPr`, `a:defRPr`): what is written, by name.
+fn run_format(mut node: Node) -> Format {
+    let mut format = Format::new();
+    for (name, key) in [
         ("b", "bold"),
         ("i", "italic"),
         ("u", "underline"),
@@ -1288,212 +1822,72 @@ fn read_run_format(parser: &mut Parser<'_>, e: &Element) -> Result<Format, Error
         ("cap", "caps"),
         ("spc", "spacing"),
     ] {
-        if let Some(v) = e.plain_attr(attr) {
-            format.insert(key, v.to_owned());
-        }
+        format.extend(node.attr(name).map(|v| (key.into(), v)));
     }
     // `sz` is in hundredths of a point.
-    if let Some(sz) = number::<u32>(e, "sz") {
-        format.insert("size", format!("{}pt", f64::from(sz) / 100.0));
+    if let Some(sz) = node.number::<u32>("sz") {
+        format.insert("size".into(), format!("{}pt", f64::from(sz) / 100.0));
     }
-    loop {
-        match parser.next()? {
-            Event::Start(c) => match c.name.as_str() {
-                "solidFill" | "gradFill" | "noFill" | "pattFill" => {
-                    let d = describe(parser, &c)?;
-                    format.insert("color", d);
-                }
-                "highlight" => {
-                    let d = describe(parser, &c)?;
-                    format.insert("highlight", d);
-                }
-                "latin" | "ea" | "cs" => {
-                    if let Some(face) = c.plain_attr("typeface") {
-                        let key = match c.name.as_str() {
-                            "latin" => "font",
-                            "ea" => "fontEastAsian",
-                            _ => "fontComplex",
-                        };
-                        format.insert(key, face.to_owned());
-                    }
-                    parser.skip_element()?;
-                }
-                _ => parser.skip_element()?,
-            },
-            Event::End(_) | Event::Eof => return Ok(format),
-            Event::Text(_) => {}
+    for mut child in std::mem::take(&mut node.children) {
+        match child.name.as_str() {
+            "highlight" => {
+                format.insert("highlight".into(), child.describe());
+            }
+            "latin" | "ea" | "cs" => {
+                let key = match child.name.as_str() {
+                    "latin" => "font",
+                    "ea" => "fontEastAsian",
+                    _ => "fontComplex",
+                };
+                format.extend(child.attr("typeface").map(|face| (key.into(), face)));
+                node.put(child);
+            }
+            "hlinkClick" => format.extend(link(child).map(|to| ("link".into(), to))),
+            "hlinkMouseOver" => format.extend(link(child).map(|to| ("hoverLink".into(), to))),
+            name if FILLS.contains(&name) => {
+                format.insert("color".into(), settled(child.describe()));
+            }
+            _ => node.children.push(child),
         }
     }
+    node::rest(&mut format, "", node);
+    format
 }
 
-/// The paragraphs of the text body just started, through its end tag.
-/// Runs inside markup-compatibility blocks (equations) are skipped like
-/// any other unknown element: their text is not read. The body's own list
-/// styles (`a:lstStyle`) are not read here: they are inherited formatting
-/// (M3).
-fn read_text_body(parser: &mut Parser<'_>, budget: &mut Budget) -> Result<Vec<Paragraph>, Error> {
-    Ok(read_text_body_styled(parser, budget)?.0)
+/// The text inside an element, whatever lies between.
+fn collect_text(node: &Node, out: &mut String) {
+    if node.name == "t" {
+        out.push_str(&node.text);
+    }
+    for child in &node.children {
+        collect_text(child, out);
+    }
 }
 
-/// [`read_text_body`], with the body's own list styles.
-fn read_text_body_styled(
-    parser: &mut Parser<'_>,
-    budget: &mut Budget,
-) -> Result<(Vec<Paragraph>, Option<Levels>), Error> {
-    let mut style = None;
-    let mut paragraphs: Vec<Paragraph> = Vec::new();
-    // A field's kind and whether it had text, while inside its `a:fld`.
-    let mut field: Option<String> = None;
-    let mut field_text = false;
-    // The depth of the open `a:p`: its own `a:pPr` sits right below it; a
-    // field's `a:pPr` is deeper.
-    let mut paragraph_depth = 0usize;
-    // The current run's properties.
-    let mut format = Format::new();
-    // The paragraph's own `a:defRPr`, which its runs take after what they
-    // write and before the shape's list style (observed in PowerPoint on a
-    // deck edited to carry one, 2026-12-14; PowerPoint itself writes none
-    // in the fixtures).
-    let mut default_format = Format::new();
-    let with_default = |mut format: Format, default: &Format| {
-        crate::inherit::inherit(&mut format, default);
-        format
+/// What a comment or a reply says: its paragraphs, or a legacy comment's
+/// one text.
+fn comment_text(node: &mut Node) -> String {
+    let Some(body) = node.children.iter().find(|c| c.name == "txBody") else {
+        return node.child("text").map(|t| t.text).unwrap_or_default();
     };
-    let mut depth = 1usize;
-    loop {
-        match parser.next()? {
-            Event::Start(e) => match e.name.as_str() {
-                "lstStyle" => style = Some(read_list_style(parser, budget)?),
-                "defRPr" if paragraph_depth > 0 && depth == paragraph_depth + 1 => {
-                    default_format = read_run_format(parser, &e)?;
-                }
-                "AlternateContent" | "bodyPr" | "endParaRPr" | "defRPr" => parser.skip_element()?,
-                "p" => {
-                    budget.take()?;
-                    depth += 1;
-                    paragraph_depth = depth;
-                    default_format = Format::new();
-                    paragraphs.push(Paragraph {
-                        level: 0,
-                        format: Format::new(),
-                        effective: Format::new(),
-                        runs: Vec::new(),
-                    });
-                }
-                "pPr" if depth == paragraph_depth => {
-                    depth += 1;
-                    if let Some(p) = paragraphs.last_mut() {
-                        p.level = number(&e, "lvl").unwrap_or(0);
-                        for (attr, key) in
-                            [("algn", "align"), ("marL", "marginLeft"), ("indent", "indent"), ("rtl", "rtl")]
-                        {
-                            if let Some(v) = e.plain_attr(attr) {
-                                p.format.insert(key, v.to_owned());
-                            }
-                        }
-                    }
-                }
-                "lnSpc" | "spcBef" | "spcAft" => {
-                    let key = match e.name.as_str() {
-                        "lnSpc" => "lineSpacing",
-                        "spcBef" => "spaceBefore",
-                        _ => "spaceAfter",
-                    };
-                    let d = parser.describe_rest()?;
-                    if let Some(p) = paragraphs.last_mut() {
-                        p.format.insert(key, d);
-                    }
-                }
-                "buFont" => {
-                    depth += 1;
-                    if let (Some(p), Some(face)) = (paragraphs.last_mut(), e.plain_attr("typeface")) {
-                        p.format.insert("bulletFont", face.to_owned());
-                    }
-                }
-                "buNone" | "buChar" | "buAutoNum" | "buBlip" => {
-                    depth += 1;
-                    let bullet = bullet(&e);
-                    if let Some(p) = paragraphs.last_mut() {
-                        p.format.insert("bullet", bullet);
-                    }
-                }
-                "rPr" => format = read_run_format(parser, &e)?,
-                "r" => {
-                    depth += 1;
-                    format = Format::new();
-                }
-                "t" => {
-                    budget.take()?;
-                    let text = parser.text_until_end(&[])?;
-                    let Some(p) = paragraphs.last_mut() else { continue };
-                    let kind = match &field {
-                        Some(kind) => {
-                            field_text = true;
-                            RunKind::Field(kind.clone())
-                        }
-                        None => RunKind::Text,
-                    };
-                    let format = with_default(format.clone(), &default_format);
-                    p.runs.push(Run { kind, text, format, effective: Format::new() });
-                }
-                "br" => {
-                    depth += 1;
-                    if let Some(p) = paragraphs.last_mut() {
-                        p.runs.push(Run {
-                            kind: RunKind::Break,
-                            text: String::new(),
-                            format: Format::new(),
-                            effective: Format::new(),
-                        });
-                    }
-                }
-                "fld" => {
-                    depth += 1;
-                    format = Format::new();
-                    field = Some(e.plain_attr("type").unwrap_or("field").to_owned());
-                    field_text = false;
-                }
-                _ => depth += 1,
-            },
-            Event::End(name) => {
-                if name == "fld"
-                    && let Some(kind) = field.take()
-                    && !field_text
-                    && let Some(p) = paragraphs.last_mut()
-                {
-                    p.runs.push(Run {
-                        kind: RunKind::Field(kind),
-                        text: String::new(),
-                        format: default_format.clone(),
-                        effective: Format::new(),
-                    });
-                }
-                depth -= 1;
-                if depth == 0 {
-                    return Ok((paragraphs, style));
-                }
-            }
-            Event::Text(_) => {}
-            Event::Eof => return Ok((paragraphs, style)),
+    let paragraph = |p: &Node| {
+        let mut out = String::new();
+        for piece in &p.children {
+            if piece.name == "br" { out.push('\n') } else { collect_text(piece, &mut out) }
         }
-    }
+        out
+    };
+    let paragraphs: Vec<String> = body.children.iter().filter(|c| c.name == "p").map(paragraph).collect();
+    paragraphs.join("\n")
 }
 
-/// The notes page's text: its body placeholder's paragraphs.
-fn read_notes(text: &str, part: &str, budget: &mut Budget) -> Result<Vec<Paragraph>, Error> {
-    let mut parser = Parser::new(text, part);
-    parser.root(&["notes"])?;
-    let mut paragraphs = Vec::new();
-    loop {
-        match parser.next()? {
-            Event::Start(e) if e.name == "spTree" => {
-                let tree = read_shape(&mut parser, ShapeKind::Group, budget)?;
-                let mut shapes = tree.walk();
-                let body = shapes.find(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "body"));
-                paragraphs = body.and_then(|s| s.text.clone()).unwrap_or_default();
-            }
-            Event::Eof => return Ok(paragraphs),
-            _ => {}
-        }
-    }
+/// Takes a modern comment's `status`: `active` where it is left out.
+/// `closed`, which the format also allows, reads as resolved, and a resolved
+/// one says so again as 100% `complete` (both unverified; TODO.md).
+fn take_resolved(node: &mut Node) -> bool {
+    let known = |a: &Attribute| a.name == "status" && matches!(a.value.as_str(), "active" | "resolved" | "closed");
+    let Some(at) = node.attrs.iter().position(known) else { return false };
+    let resolved = node.attrs.remove(at).value != "active";
+    node.attrs.retain(|a| !(resolved && a.name == "complete" && a.value == "100000"));
+    resolved
 }

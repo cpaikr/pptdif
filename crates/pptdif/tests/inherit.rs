@@ -1,7 +1,10 @@
 //! Inheritance: what slides take from layouts, masters, the theme, and the
 //! presentation's default style, and how changes to those are reported.
 
-use pptdif::diff::{self, Change, CompareOptions, Comparison, Kind, Status};
+mod common;
+
+use common::{changes, compare, of, read};
+use pptdif::diff::{Comparison, Kind, Status};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{RawDeck, RawSlide, font_scheme, paragraphs_shape, placed_box, placeholder_def, text_shape};
 
@@ -22,7 +25,7 @@ fn deck_with(title_at: i64, title_size: u32, minor: &str, slide: RawSlide) -> Pr
         .theme("Plain", &font_scheme("Georgia", minor))
         .presentation_xml(r#"<p:defaultTextStyle><a:lvl1pPr><a:defRPr sz="1800"><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></p:defaultTextStyle>"#)
         .slide(slide);
-    pptdif::read_bytes(raw.to_bytes()).unwrap()
+    read(&raw)
 }
 
 fn title(text: &str) -> String {
@@ -34,14 +37,6 @@ fn title(text: &str) -> String {
 
 fn slide(extra: &str) -> RawSlide {
     RawSlide::new(1, &[title("Harbour"), extra.to_owned()].concat())
-}
-
-fn compare(a: &Presentation, b: &Presentation) -> Comparison {
-    diff::compare("a.pptx", a, "b.pptx", b, CompareOptions::default())
-}
-
-fn changes(c: &Comparison) -> Vec<&Change> {
-    c.slides.iter().flat_map(|p| &p.changes).collect()
 }
 
 #[test]
@@ -82,7 +77,7 @@ fn a_master_style_change_is_one_master_change() {
     let c = compare(&a, &b);
     assert!(changes(&c).is_empty(), "{:?}", changes(&c));
     assert_eq!(c.objects.len(), 1);
-    assert_eq!((c.objects[0].kind, c.objects[0].properties[0].name), (Kind::Master, "titleStyle"));
+    assert_eq!((c.objects[0].kind, &*c.objects[0].properties[0].name), (Kind::Master, "titleStyle"));
 }
 
 #[test]
@@ -91,7 +86,7 @@ fn a_theme_font_change_is_one_theme_change() {
     let c = compare(&a, &b);
     assert!(changes(&c).is_empty(), "{:?}", changes(&c));
     assert_eq!(c.objects.len(), 1);
-    assert_eq!((c.objects[0].kind, c.objects[0].properties[0].name), (Kind::Theme, "minorFont"));
+    assert_eq!((c.objects[0].kind, &*c.objects[0].properties[0].name), (Kind::Theme, "minorFont"));
 }
 
 #[test]
@@ -103,10 +98,10 @@ fn writing_the_inherited_value_is_no_change_and_overriding_it_is_one() {
     let bigger =
         deck_with(2, 4400, "Calibri", slide(&body(r#"<a:r><a:rPr sz="3200"/><a:t>Order railings</a:t></a:r>"#)));
     let c = compare(&plain, &bigger);
-    let f: Vec<&Change> = changes(&c).into_iter().filter(|c| c.kind == Kind::Format).collect();
+    let f = of(&c, Kind::Format);
     assert_eq!(f.len(), 1, "{:?}", changes(&c));
     let p = &f[0].properties[0];
-    assert_eq!((p.name, p.base.as_str(), p.other.as_str()), ("size", Some("28pt"), Some("32pt")));
+    assert_eq!((&*p.name, p.base.as_str(), p.other.as_str()), ("size", Some("28pt"), Some("32pt")));
 }
 
 #[test]
@@ -121,14 +116,14 @@ fn a_slide_that_moves_its_placeholder_off_the_layout_is_a_geometry_change() {
     let a = deck_with(2, 4400, "Calibri", slide(""));
     let b = deck_with(2, 4400, "Calibri", RawSlide::new(1, &moved));
     let c = compare(&a, &b);
-    let g: Vec<&Change> = changes(&c).into_iter().filter(|c| c.kind == Kind::Geometry).collect();
+    let g = of(&c, Kind::Geometry);
     assert_eq!(g.len(), 1, "{:?}", changes(&c));
     assert_eq!((g[0].properties[0].base.as_f64(), g[0].properties[0].other.as_f64()), (Some(144.0), Some(288.0)));
     let _ = text_shape;
 }
 
 fn objects_of(c: &Comparison) -> Vec<(Kind, &str)> {
-    c.objects.iter().flat_map(|o| o.properties.iter().map(move |p| (o.kind, p.name))).collect()
+    c.objects.iter().flat_map(|o| o.properties.iter().map(move |p| (o.kind, &*p.name))).collect()
 }
 
 #[test]
@@ -139,7 +134,7 @@ fn a_default_style_change_is_one_change() {
                 r#"<p:defaultTextStyle><a:lvl1pPr><a:defRPr sz="{sz}"/></a:lvl1pPr></p:defaultTextStyle>"#
             ))
             .slide(RawSlide::new(1, &placed_box(5, "Note", "Gate", (0, 0, INCH, INCH), "")));
-        pptdif::read_bytes(raw.to_bytes()).unwrap()
+        read(&raw)
     };
     let (a, b) = (with(1800), with(3600));
     assert_eq!(
@@ -156,7 +151,7 @@ fn a_default_paragraph_style_underlies_every_level() {
     let raw = RawDeck::new()
         .presentation_xml(r#"<p:defaultTextStyle><a:defPPr><a:defRPr lang="en-US"/></a:defPPr><a:lvl1pPr algn="r"><a:defRPr sz="2000"/></a:lvl1pPr></p:defaultTextStyle>"#)
         .slide(RawSlide::new(1, &placed_box(5, "Note", "Gate", (0, 0, INCH, INCH), "")));
-    let d = pptdif::read_bytes(raw.to_bytes()).unwrap();
+    let d = read(&raw);
     let level = &d.template.default_style[3];
     // Level 4 has only what defPPr gives, and defPPr sets no size.
     assert!(!level.run.contains_key("size"));
@@ -185,7 +180,7 @@ fn a_placeholder_named_only_by_index_takes_its_layouts_type() {
     let styles = r#"<p:titleStyle/><p:bodyStyle><a:lvl1pPr><a:defRPr sz="2800"/></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1200"/></a:lvl1pPr></p:otherStyle>"#;
     let on_slide = r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="Footer"/><p:cNvSpPr/><p:nvPr><p:ph idx="11"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>Draft</a:t></a:r></a:p></p:txBody></p:sp>"#;
     let raw = RawDeck::new().layout_shapes(1, &footer).master("", styles).slide(RawSlide::new(1, on_slide));
-    let d = pptdif::read_bytes(raw.to_bytes()).unwrap();
+    let d = read(&raw);
     let run = &d.slides[0].shapes[0].text.as_ref().unwrap()[0].runs[0].effective;
     assert_eq!(run.get("size").map(String::as_str), Some("12pt"));
 }
@@ -198,7 +193,7 @@ fn a_slide_moved_to_another_layout_reports_what_it_now_inherits() {
     };
     let on = |layout: usize| {
         let raw = layouts(RawDeck::new()).slide(RawSlide::new(layout, &title("Harbour")));
-        pptdif::read_bytes(raw.to_bytes()).unwrap()
+        read(&raw)
     };
     let c = compare(&on(0), &on(1));
     let kinds: Vec<Kind> = changes(&c).iter().map(|c| c.kind).collect();
@@ -210,7 +205,7 @@ fn a_slide_moved_to_another_layout_reports_what_it_now_inherits() {
 fn a_logo_on_the_master_is_a_master_change() {
     let with = |logo: &str| pptdif::read_bytes(RawDeck::new().master(logo, "").slide(slide("")).to_bytes()).unwrap();
     let c = compare(&with(""), &with(&placed_box(9, "Logo", "Harbour Co", (0, 0, INCH, INCH), "")));
-    assert_eq!(objects_of(&c), [(Kind::Master, "shapes")]);
+    assert_eq!(objects_of(&c), [(Kind::Master, "shape"), (Kind::Master, "shapes")]);
 }
 
 #[test]
@@ -221,7 +216,7 @@ fn a_slide_moved_between_two_layouts_of_one_name_is_reported() {
             .layout_shapes(0, &placeholder_def(2, "Title 1", ("title", 0), (0, 0, 8 * INCH, INCH), ""))
             .layout_shapes(1, &placeholder_def(2, "Title 1", ("title", 0), (0, 3 * INCH, 8 * INCH, INCH), ""))
             .slide(RawSlide::new(layout, &title("Harbour")));
-        pptdif::read_bytes(raw.to_bytes()).unwrap()
+        read(&raw)
     };
     let c = compare(&on(0), &on(1));
     let kinds: Vec<Kind> = changes(&c).iter().map(|c| c.kind).collect();
@@ -233,10 +228,10 @@ fn a_slide_moved_between_two_layouts_of_one_name_is_reported() {
 fn a_banner_on_a_layout_is_a_layout_change() {
     let with = |banner: &str| {
         let raw = RawDeck::new().layout_shapes(1, banner).slide(slide(""));
-        pptdif::read_bytes(raw.to_bytes()).unwrap()
+        read(&raw)
     };
     let c = compare(&with(""), &with(&placed_box(9, "Banner", "Draft", (0, 0, INCH, INCH), "")));
-    assert_eq!(objects_of(&c), [(Kind::Layout, "shapes")]);
+    assert_eq!(objects_of(&c), [(Kind::Layout, "shape"), (Kind::Layout, "shapes")]);
 }
 
 #[test]
@@ -254,7 +249,7 @@ fn a_template_nudge_within_the_tolerance_is_no_change() {
         let raw = RawDeck::new()
             .layout_shapes(1, &placeholder_def(2, "Title 1", ("title", 0), (0, y, 8 * INCH, INCH), ""))
             .slide(slide(""));
-        pptdif::read_bytes(raw.to_bytes()).unwrap()
+        read(&raw)
     };
     assert!(compare(&at(INCH), &at(INCH + 3_000)).objects.is_empty());
 }
@@ -293,7 +288,7 @@ fn filled(master: &str, layout: &str, slide: &str) -> Presentation {
         .master(&body(master), "")
         .layout_shapes(1, &body(layout))
         .slide(RawSlide::new(1, &[title("Harbour"), on_slide].concat()));
-    pptdif::read_bytes(raw.to_bytes()).unwrap()
+    read(&raw)
 }
 
 fn solid(rgb: &str) -> String {
@@ -312,7 +307,7 @@ fn a_layouts_fill_is_one_layout_change_and_an_override_shows_it() {
     assert!(changes(&compare(&a, &filled("", &red, &red))).is_empty());
     let c = compare(&a, &filled("", &red, &blue));
     let p = &changes(&c)[0].properties[0];
-    assert_eq!((p.name, p.base.as_str()), ("fill", Some("solidFill{srgbClr(val=FF0000){}}")));
+    assert_eq!((&*p.name, p.base.as_str()), ("fill", Some("solidFill{srgbClr(val=FF0000){}}")));
 }
 
 #[test]
@@ -345,7 +340,7 @@ fn a_paragraphs_default_format_sits_between_its_runs_and_the_list_style() {
     let c = compare(&read("", ""), &d);
     let found = changes(&c);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!((found[0].kind, found[0].properties[0].name), (Kind::Format, "size"));
+    assert_eq!((found[0].kind, &*found[0].properties[0].name), (Kind::Format, "size"));
 }
 
 #[test]
@@ -356,9 +351,12 @@ fn a_line_drawn_on_neither_side_is_no_change() {
 
 #[test]
 fn a_sketched_outline_is_a_line_change() {
-    let sketched = format!(r#"<a:ln>{}<a:extLst><a:ext uri="{{S}}"/></a:extLst></a:ln>"#, solid("FF0000"));
+    let sketched = format!(
+        r#"<a:ln>{}<a:extLst><a:ext uri="{{S}}"><ask:lineSketchStyleProps xmlns:ask="urn:sketch" sd="1"/></a:ext></a:extLst></a:ln>"#,
+        solid("FF0000")
+    );
     let c = compare(&filled("", "", &format!("<a:ln>{}</a:ln>", solid("FF0000"))), &filled("", "", &sketched));
-    assert_eq!(changes(&c).iter().map(|x| x.properties[0].name).collect::<Vec<_>>(), ["line"]);
+    assert_eq!(changes(&c).iter().map(|x| x.properties[0].name.as_ref()).collect::<Vec<_>>(), ["line"]);
 }
 
 #[test]
@@ -383,6 +381,6 @@ fn a_style_replaces_the_fill_a_placeholder_inherited() {
     let found = changes(&c);
     assert_eq!(found.len(), 1, "{found:?}");
     let props: Vec<(&str, bool, bool)> =
-        found[0].properties.iter().map(|p| (p.name, p.base.is_null(), p.other.is_null())).collect();
+        found[0].properties.iter().map(|p| (p.name.as_ref(), p.base.is_null(), p.other.is_null())).collect();
     assert_eq!(props, [("fill", false, true), ("fillStyle", true, false)]);
 }

@@ -26,9 +26,10 @@ Updates:
   pptdif.exe; pptdif never updates itself otherwise.
 
 pptdif reads .pptx and .pptm files (and their template and show variants)
-as saved; it needs no PowerPoint. A not_compared warning names content it
-does not compare: SmartArt, embedded objects, media, ink, animations, custom
-shows, and macros.";
+as saved; it needs no PowerPoint. The not_compared warning of inspect and
+text names what they do not show: SmartArt, embedded objects, media, ink,
+animations, custom shows, and macros. compare lists those where they differ,
+and carries the warning only for a file inside a deck that it cannot read.";
 
 #[derive(Debug, Parser)]
 #[command(
@@ -63,6 +64,7 @@ pub enum CompareFormat {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Kind {
+    Deck,
     Slide,
     Shape,
     Text,
@@ -143,15 +145,21 @@ Reading the result:
   stable id, a kind, a status (changed, onlyBase, onlyOther, moved), and
   base and other sides naming the slide (1-based), the shape (id, name,
   placeholder), the paragraph or table row and column (1-based), and its
-  text. Kinds: slide (added, removed, moved, visibility, layout), shape
-  (added, removed, kind, name, zOrder, group), text and notes (paragraphs),
-  geometry (x, y, width, height in points, rotation, flips; beyond
+  text. Kinds: slide (added, removed, moved, visibility, layout,
+  background, transition, animations), shape (added, removed, kind, name,
+  zOrder, group, alternative text, links, embedded files), text and notes
+  (paragraphs, and the links on them), geometry (x, y, width, height in
+  points, rotation, flips, a table's column widths and row heights; beyond
   --tolerance), format (run and paragraph formatting of unchanged text, a
-  shape's outline, fill, line, and style), table (rows, columns,
-  cells and their fills, the table's style, style options, and background), picture (image content, crop), chart (kinds, title, series
-  categories and values as cached), comment (text, author, replies), and,
-  under objects, section, layout and master (placeholders, text styles),
-  and theme (fonts, colours). Changed properties are listed with
+  shape's outline, fill, line, effects, style, and text box, a cell's fill,
+  borders, and margins), table (rows, columns, cells, the table's style,
+  style options, and background), picture (image content, crop,
+  recolouring), chart (kinds, title, series categories and values as
+  cached), comment (text, author, replies, resolved), and, under objects,
+  deck (slide size, custom shows, embedded fonts, macros), section, layout
+  and master (shapes, background, text styles), and theme (fonts, colours,
+  line, fill, and effect styles). Whatever else differs is listed under the
+  name the file has for it, as a path. Changed properties are listed with
   both values. summary counts everything; listed and omitted say what
   --kind, --slide, and --limit left out. Fields compare by kind, not by the
   number or date they showed, so renumbered footers are not changes.

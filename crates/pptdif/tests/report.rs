@@ -1,15 +1,14 @@
 //! The HTML report: self-contained, drawn from the comparison, escaped.
 
-use pptdif::diff::{self, CompareOptions, Kind};
+mod common;
+
+use common::{compare, deck};
+use pptdif::diff::Kind;
 use pptdif::html::{Images, Report, SlideImage, TableLayout, render};
 use pptdif::model::{Presentation, Warning};
-use pptdif_fixtures::{RawDeck, RawSlide, content_slide, paragraphs_shape, placed_box, text_shape};
+use pptdif_fixtures::{RawSlide, content_slide, paragraphs_shape, placed_box, text_shape};
 
 const INCH: i64 = 914_400;
-
-fn deck(slides: Vec<RawSlide>) -> Presentation {
-    pptdif::read_bytes(slides.into_iter().fold(RawDeck::new(), RawDeck::slide).to_bytes()).unwrap()
-}
 
 /// The report reads in the later deck's order: an added slide where it was
 /// added, a removed one after the slide it followed, under its old number.
@@ -18,7 +17,7 @@ fn slides_read_in_the_later_decks_order() {
     let slide = |title: &str| content_slide(title, &[&format!("{title} text that only this slide has")]);
     let a = deck(vec![slide("Cover"), slide("Risks"), slide("Costs"), slide("Appendix")]);
     let b = deck(vec![slide("Cover"), slide("Costs"), slide("Sensitivity"), slide("Appendix")]);
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let html = render(&c, &a, &b, &Report::default());
     let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
     let titles = ["Cover", "Risks", "Costs", "Sensitivity", "Appendix"];
@@ -39,7 +38,7 @@ fn removed_slides_keep_their_places() {
     let slide = |title: &str| content_slide(title, &[&format!("{title} text that only this slide has")]);
     let a = deck(["Alpha", "Bravo", "Cost", "Delta", "Echo", "Final"].map(slide).to_vec());
     let b = deck(["Final", "Cost"].map(slide).to_vec());
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let html = render(&c, &a, &b, &Report::default());
     let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
     let numbers: Vec<&str> = nav.split(r#"class="no">"#).skip(1).map(|s| &s[..s.find('<').unwrap()]).collect();
@@ -51,7 +50,7 @@ fn removed_slides_keep_their_places() {
 #[test]
 fn warnings_are_for_the_reader() {
     let (a, b) = pair();
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let warn = |code, message: &str| {
         let warnings = [Warning { code, message: message.to_owned() }];
         render(&c, &a, &b, &Report { warnings: &warnings, images: None })
@@ -61,14 +60,21 @@ fn warnings_are_for_the_reader() {
     assert!(missing.contains(r#"title="slides are drawn schematically: &lt;why&gt;">PowerPoint로"#), "{missing}");
     let skipped = warn(
         "not_compared",
-        "a.pptx: pptdif does not compare 2 SmartArt diagrams, 1 slide's animations, VBA macros, 3 new things",
+        "a.pptx: pptdif does not compare what it cannot read: ppt/media/media1.mp4, ppt/media/media2.mp4",
     );
-    let korean = "a.pptx: 비교하지 않은 내용이 있습니다 (SmartArt 2개, 애니메이션이 있는 슬라이드 1장, VBA 매크로, 3 new things).";
+    let korean = "a.pptx: 읽지 못해 비교하지 못한 내용이 있습니다 (ppt/media/media1.mp4, ppt/media/media2.mp4).";
     assert!(skipped.contains(korean), "{skipped}");
     assert!(warn("alignment_fallback", "a table pair has more").contains("아주 큰 표는"));
     assert!(warn("alignment_fallback", "more than").contains("가까운 위치끼리"));
     // A code the report does not know is shown as it came.
     assert!(warn("other", "as <is>").contains(">as &lt;is&gt;</p>"));
+}
+
+/// The page's data on its differences.
+fn differences(html: &str) -> serde_json::Value {
+    let start = r#"id="diffs">"#;
+    let data = &html[html.find(start).unwrap() + start.len()..];
+    serde_json::from_str(&data[..data.find("</script>").unwrap()]).unwrap()
 }
 
 fn pair() -> (Presentation, Presentation) {
@@ -101,7 +107,7 @@ fn pair() -> (Presentation, Presentation) {
 #[test]
 fn the_report_is_one_self_contained_document() {
     let (a, b) = pair();
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let html = render(&c, &a, &b, &Report::default());
     assert!(html.starts_with("<!doctype html>") && html.ends_with("</html>\n"));
     for external in ["src=\"http", "href=\"http", "url(http", "<link", "@import"] {
@@ -201,7 +207,7 @@ fn a_difference_can_be_copied_on_its_own() {
         content_slide("Plan", &["Site opens in March"]),
         content_slide("Railings", &[&body("steel")]),
     ]);
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let html = render(&c, &a, &b, &Report::default());
     let data = &html[html.find(r#"id="diffs">"#).unwrap()..];
     let diffs: serde_json::Value =
@@ -220,7 +226,7 @@ fn a_text_only_its_format_changed_is_shown_once() {
         deck(vec![RawSlide::new(1, &paragraphs_shape(3, "Body", Some(("body", 1)), &[&run]))])
     };
     let (a, b) = (slide(""), slide(r#"<a:rPr b="1"/>"#));
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let html = render(&c, &a, &b, &Report::default());
     assert!(html.contains(r#""merged":[["same","Order the railings"]]"#));
 }
@@ -233,12 +239,10 @@ fn a_new_name_or_layout_alone_is_formatting() {
     let formats = |edit: fn(&mut pptdif::model::Slide)| -> Vec<bool> {
         let (a, mut b) = (slide(), slide());
         edit(&mut b.slides[0]);
-        let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+        let c = compare(&a, &b);
         assert!(c.slides[0].changes.iter().all(|c| matches!(c.kind, Kind::Slide | Kind::Shape)), "{c:?}");
         let html = render(&c, &a, &b, &Report::default());
-        let data = &html[html.find(r#"id="diffs">"#).unwrap() + r#"id="diffs">"#.len()..];
-        let diffs: serde_json::Value = serde_json::from_str(&data[..data.find("</script>").unwrap()]).unwrap();
-        diffs.as_array().unwrap().iter().map(|d| d["format"].as_bool().unwrap()).collect()
+        differences(&html).as_array().unwrap().iter().map(|d| d["format"].as_bool().unwrap()).collect()
     };
     assert_eq!(formats(|s| s.shapes[0].name = "Title 1".into()), [true]);
     assert_eq!(formats(|s| s.layout = Some("Basic".into())), [true]);
@@ -263,7 +267,7 @@ fn table_cells_are_drawn_and_marked_on_the_slide() {
     let table =
         |value: &str| RawSlide::new(1, &pptdif_fixtures::table(4, "Table 1", &[&["Unit", "A"], &["Value", value]]));
     let (a, b) = (deck(vec![table("81")]), deck(vec![table("941")]));
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let html = render(&c, &a, &b, &Report::default());
     // One cell differs: it is a marked grid cell on each side, and the
     // data carries both values for the card.
@@ -294,7 +298,7 @@ fn reflowed_table_uses_the_image_bounds_and_tracks_only_on_the_measured_side() {
     images.base.insert(1, image.clone());
     images.other.insert(1, image);
     for (left, right) in [(&a, &b), (&b, &a)] {
-        let c = diff::compare("a", left, "b", right, CompareOptions::default());
+        let c = compare(left, right);
         let html = render(&c, left, right, &Report { warnings: &[], images: Some(&images) });
         assert_eq!(html.matches("left:10.000%;top:10.000%;width:50.000%;height:40.000%").count(), 1);
         assert_eq!(
@@ -342,7 +346,7 @@ fn a_replaced_table_is_one_difference() {
     for (x, y, rows) in
         [(&a, &b, ("열 2개 삭제", "행 1개, 열 1개 추가")), (&b, &a, ("행 1개, 열 1개 삭제", "열 2개 추가"))]
     {
-        let c = diff::compare("a.pptx", x, "b.pptx", y, CompareOptions::default());
+        let c = compare(x, y);
         let pair = &c.slides[0];
         assert!(pair.table_pairs[0].replaced, "{pair:?}");
         assert_eq!(pair.changes.iter().filter(|c| c.kind == Kind::Table).count(), 4);
@@ -374,7 +378,7 @@ fn an_edited_table_is_not_replaced() {
         slide(&[&["Item", "2024", "2025"]]),
     ] {
         let new = deck(vec![new]);
-        let c = diff::compare("a.pptx", &old, "b.pptx", &new, CompareOptions::default());
+        let c = compare(&old, &new);
         assert!(c.slides.iter().flat_map(|p| &p.table_pairs).all(|t| !t.replaced));
         assert!(!render(&c, &old, &new, &Report::default()).contains("전체 교체"));
     }
@@ -390,7 +394,7 @@ fn only_texts_that_are_each_one_number_get_a_difference() {
         deck(vec![RawSlide::new(1, &shapes.concat())])
     };
     let (a, b) = (slide(&["12.5%", "매출 1,200억원", "(200)", "0"]), slide(&["14.0%", "매출 1,300억원", "△150", "12"]));
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let html = render(&c, &a, &b, &Report::default());
     // A percentage's difference is in points; a number in a sentence has
     // none; an accounting negative reads as one; a base of 0 has no rate.
@@ -403,7 +407,7 @@ fn only_texts_that_are_each_one_number_get_a_difference() {
 #[test]
 fn slide_images_are_drawn_under_the_outlines() {
     let (a, b) = pair();
-    let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
+    let c = compare(&a, &b);
     let mut images = Images::default();
     images.base.insert(2, SlideImage { uri: "data:image/png;base64,AAAA".to_owned(), ..SlideImage::default() });
     let html = render(&c, &a, &b, &Report { warnings: &[], images: Some(&images) });
@@ -414,7 +418,7 @@ fn slide_images_are_drawn_under_the_outlines() {
 #[test]
 fn a_deck_against_itself_reports_no_changes() {
     let (a, _) = pair();
-    let c = diff::compare("a.pptx", &a, "a.pptx", &a, CompareOptions::default());
+    let c = compare(&a, &a);
     let html = render(&c, &a, &a, &Report::default());
     assert!(!html.contains("data-d="));
     // The keys still work the search and the panel.
@@ -436,7 +440,7 @@ fn group_members_are_placed_through_their_group() {
         2 * INCH
     );
     let d = deck(vec![RawSlide::new(1, &group)]);
-    let c = diff::compare("a.pptx", &d, "a.pptx", &d, CompareOptions::default());
+    let c = compare(&d, &d);
     let html = render(&c, &d, &d, &Report::default());
     // The slide is 13.333 in wide: 4 in is 30%.
     assert!(html.contains(r#"title="Member""#));

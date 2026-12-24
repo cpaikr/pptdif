@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::model::{Cell, Chart, DeckFormat, Master, Presentation, ShapeKind, Slide, Table};
+use crate::model::{CUSTOM_SHOWS, Cell, Chart, DeckFormat, Master, Presentation, ShapeKind, Slide, Table, Warning};
 
 /// Points per EMU.
 const EMU_PER_POINT: f64 = 12_700.0;
@@ -54,6 +54,34 @@ pub struct Inspection {
     pub slides: Vec<SlideSummary>,
     pub sections: Vec<SectionSummary>,
     pub masters: Vec<Master>,
+}
+
+/// What a deck holds that neither [`inspect`] nor [`text`] shows, though a
+/// comparison lists it where it differs.
+pub fn not_shown(deck: &Presentation) -> Option<Warning> {
+    let shapes = || deck.slides.iter().flat_map(Slide::all_shapes);
+    let of_kind = |kind| shapes().filter(|s| s.kind == kind).count();
+    let counted = [
+        (of_kind(ShapeKind::Diagram), "SmartArt diagram", "SmartArt diagrams"),
+        (of_kind(ShapeKind::OleObject), "embedded or linked object", "embedded or linked objects"),
+        (shapes().filter(|s| s.media).count(), "video or audio clip", "video or audio clips"),
+        (of_kind(ShapeKind::Ink), "ink drawing", "ink drawings"),
+        (of_kind(ShapeKind::OtherFrame), "other graphic frame", "other graphic frames"),
+        (deck.slides.iter().filter(|s| s.page.is_animated()).count(), "slide's animations", "slides' animations"),
+    ];
+    let counted = counted.into_iter().filter(|(n, ..)| *n > 0);
+    let mut parts: Vec<String> =
+        counted.map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many })).collect();
+    if deck.properties.keys().any(|k| k.starts_with(CUSTOM_SHOWS)) {
+        parts.push("custom shows".to_owned());
+    }
+    if deck.properties.contains_key("macros") {
+        parts.push("VBA macros".to_owned());
+    }
+    (!parts.is_empty()).then(|| Warning {
+        code: "not_compared",
+        message: format!("not shown here: {}; `pptdif compare` lists them where they differ", parts.join(", ")),
+    })
 }
 
 fn summarize(index: usize, slide: &Slide, section: Option<&str>) -> SlideSummary {

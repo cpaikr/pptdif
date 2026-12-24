@@ -1,6 +1,7 @@
 //! The reader on synthetic decks assembled from XML parts.
 
 use pptdif::model::{DeckFormat, ShapeKind};
+use pptdif::views::not_shown;
 use pptdif::{ErrorCode, Limits, read_bytes, read_bytes_with};
 use pptdif_fixtures::{MACRO_PRESENTATION_TYPE, RawDeck, RawSlide, basic, frame, group, picture, text_shape, uri};
 
@@ -83,7 +84,7 @@ fn graphic_frames_take_their_kind_from_the_graphic_data() {
         ]
     );
     assert_eq!(deck.slides[0].shapes[3].name, "Object 4");
-    let warning = &deck.warnings[0];
+    let warning = &not_shown(&deck).unwrap();
     assert_eq!(warning.code, "not_compared");
     assert!(warning.message.contains("1 SmartArt diagram"), "{}", warning.message);
     assert!(warning.message.contains("1 embedded or linked object"), "{}", warning.message);
@@ -109,9 +110,9 @@ fn hidden_slides_notes_comments_and_animations() {
         .slide(RawSlide::new(1, "").hidden().comments(2).animated(2));
     let deck = read_bytes(deck.to_bytes()).unwrap();
     let (a, b) = (&deck.slides[0], &deck.slides[1]);
-    assert!(a.notes.is_some() && !a.hidden && a.comments.is_empty() && !a.animated);
-    assert!(b.notes.is_none() && b.hidden && b.comments.len() == 2 && b.animated);
-    assert!(deck.warnings[0].message.contains("1 slide's animations"), "{}", deck.warnings[0].message);
+    assert!(a.notes.is_some() && !a.hidden && a.comments.is_empty() && !a.page.is_animated());
+    assert!(b.notes.is_none() && b.hidden && b.comments.len() == 2 && b.page.is_animated());
+    assert!(not_shown(&deck).unwrap().message.contains("1 slide's animations"));
 }
 
 #[test]
@@ -139,7 +140,7 @@ fn macro_enabled_decks_and_their_macros_are_named() {
         .slide(RawSlide::new(0, ""))
         .presentation_xml(r#"<p:custShowLst><p:custShow name="Short" id="0"><p:sldLst/></p:custShow></p:custShowLst>"#);
     let read = read_bytes(custom.to_bytes()).unwrap();
-    assert!(read.warnings[0].message.contains("custom shows"), "{}", read.warnings[0].message);
+    assert!(not_shown(&read).unwrap().message.contains("custom shows"));
 }
 
 #[test]
@@ -178,7 +179,7 @@ fn only_the_first_of_several_choices_is_read() {
 }
 
 #[test]
-fn media_ink_and_macros_are_named_as_not_compared() {
+fn media_ink_and_macros_are_named_as_not_shown() {
     let video = r#"<p:pic><p:nvPicPr><p:cNvPr id="2" name="Clip"/><p:cNvPicPr/><p:nvPr><a:videoFile r:link="rIdV"/></p:nvPr></p:nvPicPr><p:blipFill/><p:spPr/></p:pic>"#;
     // PowerPoint wraps ink in a markup-compatibility choice.
     let ink = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="p14"><p14:contentPart xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:id="rIdI"/></mc:Choice></mc:AlternateContent>"#;
@@ -189,7 +190,7 @@ fn media_ink_and_macros_are_named_as_not_compared() {
     let kinds: Vec<ShapeKind> = read.slides[0].shapes.iter().map(|s| s.kind).collect();
     assert_eq!(kinds, [ShapeKind::Picture, ShapeKind::Ink]);
     assert!(read.slides[0].shapes[0].media);
-    let message = &read.warnings[0].message;
+    let message = not_shown(&read).unwrap().message;
     for part in ["1 video or audio clip", "1 ink drawing", "VBA macros"] {
         assert!(message.contains(part), "{message}");
     }
@@ -200,7 +201,7 @@ fn media_on_any_shape_is_named() {
     let sound = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Chime"/><p:cNvSpPr/><p:nvPr><a:wavAudioFile r:embed="rIdW" name="chime"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>"#;
     let deck = read_bytes(RawDeck::new().slide(RawSlide::new(1, sound)).to_bytes()).unwrap();
     assert!(deck.slides[0].shapes[0].media);
-    assert!(deck.warnings[0].message.contains("1 video or audio clip"), "{}", deck.warnings[0].message);
+    assert!(not_shown(&deck).unwrap().message.contains("1 video or audio clip"));
 }
 
 #[test]
@@ -214,7 +215,7 @@ fn a_master_listed_twice_is_read_once() {
 #[test]
 fn an_empty_custom_show_list_defines_no_show() {
     let empty = RawDeck::new().slide(RawSlide::new(0, "")).presentation_xml("<p:custShowLst/>");
-    assert!(read_bytes(empty.to_bytes()).unwrap().warnings.is_empty());
+    assert!(not_shown(&read_bytes(empty.to_bytes()).unwrap()).is_none());
 }
 
 #[test]

@@ -1,29 +1,15 @@
 //! What a slide holds beyond text: geometry, formatting, pictures, tables,
 //! charts, arrangement, comments, and the deck's sections.
 
-use pptdif::diff::{self, Change, CompareOptions, Comparison, Kind, Status};
+mod common;
+
+use common::{changes, compare, deck, of};
+use pptdif::diff::{self, Change, Kind, Status};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{
     RawDeck, RawSlide, chart_frame, chart_part, content_slide, group, paragraphs_shape, picture_of, placed_box, table,
     text_shape,
 };
-
-fn deck(slides: Vec<RawSlide>) -> Presentation {
-    let raw = slides.into_iter().fold(RawDeck::new(), RawDeck::slide);
-    pptdif::read_bytes(raw.to_bytes()).unwrap()
-}
-
-fn compare(a: &Presentation, b: &Presentation) -> Comparison {
-    diff::compare("a.pptx", a, "b.pptx", b, CompareOptions::default())
-}
-
-fn changes(c: &Comparison) -> Vec<&Change> {
-    c.slides.iter().flat_map(|p| &p.changes).collect()
-}
-
-fn of(c: &Comparison, kind: Kind) -> Vec<&Change> {
-    changes(c).into_iter().filter(|x| x.kind == kind).collect()
-}
 
 fn one(shapes: &str) -> RawSlide {
     RawSlide::new(1, &[text_shape(2, "Title 1", Some(("title", 0)), "Site plan"), shapes.to_owned()].concat())
@@ -77,7 +63,7 @@ fn paragraph_alignment_and_shape_fill_are_format_changes() {
     };
     let a = deck(vec![one(&[left, fill("FF0000")].concat())]);
     let b = deck(vec![one(&[centre, fill("00FF00")].concat())]);
-    let names: Vec<&str> = of(&compare(&a, &b), Kind::Format).iter().map(|c| c.properties[0].name).collect();
+    let names: Vec<_> = of(&compare(&a, &b), Kind::Format).iter().map(|c| c.properties[0].name.clone()).collect();
     assert_eq!(names, ["align", "fill"]);
 }
 
@@ -101,7 +87,7 @@ fn a_replaced_image_is_a_picture_change_and_a_renamed_part_is_not() {
     assert!(changes(&compare(&a, &same_bytes)).is_empty());
     let c = compare(&a, &other_bytes);
     let p = of(&c, Kind::Picture);
-    assert_eq!((p.len(), p[0].properties[0].name), (1, "image"));
+    assert_eq!((p.len(), &*p[0].properties[0].name), (1, "image"));
 }
 
 #[test]
@@ -208,7 +194,7 @@ fn tables_sharing_only_headings_row_markers_or_a_total_stay_apart() {
 }
 
 #[test]
-fn a_charts_number_format_is_read_but_not_compared() {
+fn a_charts_number_format_is_no_change_of_its_data() {
     let slide = |format: &str| {
         let part = chart_part(&["Q1", "Q2"], &[("Revenue", &[10.0, 12.0])])
             .replace("<c:numCache>", &format!("<c:numCache><c:formatCode>{format}</c:formatCode>"));
@@ -216,7 +202,10 @@ fn a_charts_number_format_is_read_but_not_compared() {
     };
     let (a, b) = (deck(vec![slide("0.0")]), deck(vec![slide("0.00")]));
     assert_eq!(chart_of(&a).series[0].format_code.as_deref(), Some("0.0"));
-    assert!(changes(&compare(&a, &b)).is_empty());
+    // What differs about a chart beyond its data is one property so far.
+    let c = compare(&a, &b);
+    let names: Vec<_> = changes(&c).iter().flat_map(|c| c.properties.iter().map(|p| p.name.clone())).collect();
+    assert_eq!((changes(&c)[0].kind, names), (Kind::Chart, vec!["chart".into()]));
 }
 
 #[test]
@@ -264,7 +253,7 @@ fn stacking_and_grouping_are_shape_changes() {
     );
     let a = deck(vec![one(&[b1.clone(), b2.clone()].concat())]);
     let swapped = deck(vec![one(&[b2.clone(), b1.clone()].concat())]);
-    let z: Vec<&str> = of(&compare(&a, &swapped), Kind::Shape).iter().map(|c| c.properties[0].name).collect();
+    let z: Vec<_> = of(&compare(&a, &swapped), Kind::Shape).iter().map(|c| c.properties[0].name.clone()).collect();
     assert_eq!(z, ["zOrder"]);
     let grouped = deck(vec![one(&group(9, "Pair", &[b1, b2].concat()))]);
     let c = compare(&a, &grouped);
@@ -436,7 +425,7 @@ fn a_renamed_shape_that_moved_back_is_one_shape_change() {
     let c = compare(&a, &other);
     let shape = of(&c, Kind::Shape);
     assert_eq!(shape.len(), 1, "{shape:?}");
-    let names: Vec<&str> = shape[0].properties.iter().map(|p| p.name).collect();
+    let names: Vec<&str> = shape[0].properties.iter().map(|p| p.name.as_ref()).collect();
     assert_eq!(names, ["name", "zOrder"]);
 }
 
@@ -501,7 +490,8 @@ fn merged_cells_and_moved_rows_are_table_changes_and_cell_formatting_is_format()
     let merged =
         table(6, "T", base).replacen("<a:tc>", r#"<a:tc hMerge="1">"#, 2).replacen(r#"<a:tc hMerge="1">"#, "<a:tc>", 1);
     let c = compare(&t(base), &deck(vec![one(&merged)]));
-    let props: Vec<&str> = of(&c, Kind::Table).iter().flat_map(|c| c.properties.iter().map(|p| p.name)).collect();
+    let props: Vec<&str> =
+        of(&c, Kind::Table).iter().flat_map(|c| c.properties.iter().map(|p| p.name.as_ref())).collect();
     assert_eq!(props, ["merged"], "{:?}", changes(&c));
 
     let bold = table(6, "T", base).replacen("<a:r><a:t>Timber", r#"<a:r><a:rPr b="1"/><a:t>Timber"#, 1);
@@ -512,7 +502,7 @@ fn merged_cells_and_moved_rows_are_table_changes_and_cell_formatting_is_format()
     let f = of(&c, Kind::Format);
     assert_eq!(f.len(), 1, "{:?}", changes(&c));
     let at = f[0].base.as_ref().unwrap();
-    assert_eq!((f[0].properties[0].name, at.row, at.column.is_some()), ("bold", Some(2), true));
+    assert_eq!((&*f[0].properties[0].name, at.row, at.column.is_some()), ("bold", Some(2), true));
 }
 
 #[test]
@@ -524,7 +514,7 @@ fn a_changed_freeform_path_is_an_outline_change() {
     };
     let c = compare(&deck(vec![one(&free(50))]), &deck(vec![one(&free(80))]));
     let f = of(&c, Kind::Format);
-    assert_eq!((f.len(), f[0].properties[0].name), (1, "outline"));
+    assert_eq!((f.len(), &*f[0].properties[0].name), (1, "outline"));
 }
 
 #[test]
@@ -547,7 +537,8 @@ fn series_names_written_directly_and_series_order_are_read() {
     assert_eq!(s[0].values, [Some(1.0), None]);
     let b = chart_deck(&xml(&["East", "North", "South"]));
     let c = compare(&a, &b);
-    let order: Vec<&str> = of(&c, Kind::Chart).iter().flat_map(|c| c.properties.iter().map(|p| p.name)).collect();
+    let order: Vec<&str> =
+        of(&c, Kind::Chart).iter().flat_map(|c| c.properties.iter().map(|p| p.name.as_ref())).collect();
     assert_eq!(order, ["order"], "{:?}", changes(&c));
 }
 
@@ -563,8 +554,8 @@ fn paragraph_spacing_and_indentation_are_formatting() {
     };
     let a = deck(vec![one(&p("", ""))]);
     let b = deck(vec![one(&p(r#" marL="457200""#, r#"<a:spcAft><a:spcPts val="600"/></a:spcAft>"#))]);
-    let names: Vec<&str> =
-        of(&compare(&a, &b), Kind::Format).iter().flat_map(|c| c.properties.iter().map(|p| p.name)).collect();
+    let names: Vec<_> =
+        of(&compare(&a, &b), Kind::Format).iter().flat_map(|c| c.properties.iter().map(|p| p.name.clone())).collect();
     assert_eq!(names, ["marginLeft", "spaceAfter"]);
 }
 
@@ -626,7 +617,7 @@ fn a_tables_style_and_options_are_one_change_on_the_table() {
     let side = t[0].other.as_ref().unwrap();
     assert_eq!((side.row, side.column), (None, None));
     let props: Vec<(&str, String, String)> =
-        t[0].properties.iter().map(|p| (p.name, p.base.to_string(), p.other.to_string())).collect();
+        t[0].properties.iter().map(|p| (p.name.as_ref(), p.base.to_string(), p.other.to_string())).collect();
     // A style the deck does not define shows its id.
     assert_eq!(
         props,
@@ -654,7 +645,7 @@ fn a_cells_own_fill_is_a_change_on_that_cell() {
         assert_eq!((other.row, other.column, other.paragraph), (Some(2), Some(2), None));
         assert_eq!(base.text != other.text, changed_text);
         assert_eq!(f[0].properties.len(), 1);
-        assert_eq!((f[0].properties[0].name, f[0].properties[0].base.is_null()), ("fill", true));
+        assert_eq!((&*f[0].properties[0].name, f[0].properties[0].base.is_null()), ("fill", true));
     }
 }
 
@@ -692,8 +683,8 @@ fn style(index: u32, colour: &str) -> String {
 fn another_shape_style_is_one_format_change_on_the_shape() {
     let names = |a: &Presentation, b: &Presentation| {
         let c = compare(a, b);
-        let found: Vec<Vec<&str>> =
-            of(&c, Kind::Format).iter().map(|x| x.properties.iter().map(|p| p.name).collect()).collect();
+        let found: Vec<Vec<_>> =
+            of(&c, Kind::Format).iter().map(|x| x.properties.iter().map(|p| p.name.clone()).collect()).collect();
         assert_eq!(found.len(), changes(&c).len());
         found
     };

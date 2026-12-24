@@ -1,40 +1,33 @@
-//! What a paired shape holds beyond its text (geometry, formatting,
-//! pictures, tables, charts), where shapes sit (z-order, groups), and the
-//! slide's comments.
+//! What a paired shape differs in (what it is, its text, geometry,
+//! formatting, picture, table, chart), where shapes sit (z-order, groups),
+//! and the slide's comments.
 //!
 //! Every function here runs inside one slide pair's fixed orientation (see
 //! the parent module), so ties broken by index still mirror.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::sync::Arc;
 
 use dif_core::align::{self, Item, Options, longest_increasing};
 use serde_json::{Value, json};
 
+use super::text::{format_changes, local_differences};
+use super::values::below;
 use super::{
-    Change, Kind, Property, ShapeRef, Side, Status, Work, best_first, containment, hash, normalize, text, words,
+    Change, Kind, Paired, Property, ShapeRef, Side, Status, Work, best_first, changed, containment, hash, normalize,
+    paragraph_changes, placeholder_key, words,
 };
 use crate::model::{
-    Chart, Comment, Geometry, Line, Paragraph, Series, Shape, ShapeKind, ShapeStyle, TABLE_OPTIONS, Table,
+    Cell, Chart, ChartRef, Comment, Geometry, Image, Line, Paragraph, Series, Shape, ShapeKind, ShapeStyle,
+    TABLE_OPTIONS, Table,
 };
+use crate::node::{Hash, size_and_hash};
 
 const EMU_PER_POINT: f64 = 12_700.0;
 
-pub(super) fn side(slide: usize, shape: &ShapeRef) -> Side {
-    Side { slide, shape: Some(shape.clone()), paragraph: None, text: None, row: None, column: None }
-}
-
-pub(super) fn changed(kind: Kind, a: Side, b: Side, properties: Vec<Property>) -> Change {
-    let mut c = Change::new(kind, Status::Changed, Some(a), Some(b));
-    c.properties = properties;
-    c
-}
-
-pub(super) fn opt(v: Option<&str>) -> Value {
-    v.map_or(Value::Null, Value::from)
-}
-
-pub(super) fn line_json(line: Option<&Line>) -> Value {
-    line.map_or(Value::Null, |l| Value::from(l.to_string()))
+fn line_json(line: Option<&Line>) -> Value {
+    line.map(Line::to_string).into()
 }
 
 /// Points, rounded to hundredths.
@@ -42,53 +35,145 @@ pub(super) fn points(emu: i64) -> Value {
     json!((emu as f64 / EMU_PER_POINT * 100.0).round() / 100.0)
 }
 
-pub(super) fn geometry_properties(a: &Geometry, b: &Geometry, tolerance: i64) -> Vec<Property> {
+/// Two different lengths in points, with as many digits as it takes to see
+/// that they differ.
+fn points_apart(name: &'static str, a: i64, b: i64) -> Property {
+    let exact = |emu: i64| json!(emu as f64 / EMU_PER_POINT);
+    let (x, y) = (points(a), points(b));
+    if x == y { Property::new(name, exact(a), exact(b)) } else { Property::new(name, x, y) }
+}
+
+fn degrees(rotation: i64) -> Value {
+    json!(rotation as f64 / 60_000.0)
+}
+
+/// A position in one value, for a shape that has one on one side only.
+pub(super) fn geometry_json(g: Geometry) -> Value {
+    json!({"x": points(g.x), "y": points(g.y), "width": points(g.cx), "height": points(g.cy),
+           "rotation": degrees(g.rotation), "flipH": g.flip_h, "flipV": g.flip_v})
+}
+
+fn geometry_properties(a: Option<Geometry>, b: Option<Geometry>, tolerance: i64) -> Vec<Property> {
+    let (Some(a), Some(b)) = (a, b) else {
+        if a == b {
+            return Vec::new();
+        }
+        return vec![Property::new("geometry", a.map(geometry_json), b.map(geometry_json))];
+    };
     let mut props = Vec::new();
     for (name, x, y) in [("x", a.x, b.x), ("y", a.y, b.y), ("width", a.cx, b.cx), ("height", a.cy, b.cy)] {
         if (x - y).abs() > tolerance {
-            props.push(Property { name, base: points(x), other: points(y) });
+            props.push(points_apart(name, x, y));
         }
     }
     if a.rotation != b.rotation {
-        let degrees = |r: i64| json!(r as f64 / 60_000.0);
-        props.push(Property { name: "rotation", base: degrees(a.rotation), other: degrees(b.rotation) });
+        props.push(Property::new("rotation", degrees(a.rotation), degrees(b.rotation)));
     }
     if a.flip_h != b.flip_h {
-        props.push(Property { name: "flipH", base: json!(a.flip_h), other: json!(b.flip_h) });
+        props.push(Property::new("flipH", a.flip_h, b.flip_h));
     }
     if a.flip_v != b.flip_v {
-        props.push(Property { name: "flipV", base: json!(a.flip_v), other: json!(b.flip_v) });
+        props.push(Property::new("flipV", a.flip_v, b.flip_v));
+    }
+    // A group that stays where it is and maps its members' coordinates
+    // another way draws them elsewhere. One that moved says so already.
+    if props.is_empty() && a.child != b.child {
+        let frame = |g: Geometry| {
+            g.child.map(
+                |(x, y, cx, cy)| json!({"x": points(x), "y": points(y), "width": points(cx), "height": points(cy)}),
+            )
+        };
+        let exact = |g: Geometry| g.child.map(|(x, y, cx, cy)| json!([x, y, cx, cy]));
+        let (x, y) = if frame(a) == frame(b) { (exact(a), exact(b)) } else { (frame(a), frame(b)) };
+        props.push(Property::new("childFrame", x, y));
     }
     props
 }
 
-/// Every change a paired shape holds besides its kind, name, and text.
+/// Everything two shapes of a pair differ in. `more` joins what the shapes
+/// are: their place among the others.
 pub(super) fn shape_changes(
     sa: &Shape,
     (ai, ra): (usize, &ShapeRef),
     sb: &Shape,
     (bi, rb): (usize, &ShapeRef),
+    more: Vec<Property>,
     tolerance: i64,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Vec<Change> {
+    let own = |kind, props: Vec<Property>| {
+        (!props.is_empty()).then(|| changed(kind, Side::shape(ai, ra), Side::shape(bi, rb), props))
+    };
     let mut changes = Vec::new();
-    // Geometry the slide writes differently, compared as it takes effect. A
-    // placeholder that writes none on either side sits where its layout
-    // puts it, and a layout change is reported once, on the layout.
+    let mut props = identity_properties(sa, sb, work);
+    props.extend(more);
+    changes.extend(own(Kind::Shape, props));
     // What a shape inherits changed when the slide's layout did or the
     // shape now takes after another placeholder.
     let inherited = work.inherited || sa.placeholder != sb.placeholder;
-    if (sa.geometry != sb.geometry || inherited)
-        && let (Some(ga), Some(gb)) = (&sa.effective_geometry, &sb.effective_geometry)
-    {
-        let props = geometry_properties(ga, gb, tolerance);
-        if !props.is_empty() {
-            changes.push(changed(Kind::Geometry, side(ai, ra), side(bi, rb), props));
+    let (ta, tb) = (sa.text.as_deref().unwrap_or_default(), sb.text.as_deref().unwrap_or_default());
+    let (words, pairs) = paragraph_changes(Kind::Text, (ta, ai, Some(ra)), (tb, bi, Some(rb)), work);
+    changes.extend(words);
+
+    // Geometry the slide writes differently, compared as it takes effect. A
+    // placeholder that writes none on either side sits where its layout
+    // puts it, and a layout change is reported once, on the layout.
+    if sa.geometry != sb.geometry || inherited {
+        let props = geometry_properties(sa.effective_geometry, sb.effective_geometry, tolerance);
+        changes.extend(own(Kind::Geometry, props));
+    }
+    changes.extend(own(Kind::Format, look_properties(sa, sb, inherited, work)));
+    // Layouts and masters name the levels of a list style that differ.
+    let styles = if work.template { (None, None) } else { (sa.list_style.as_ref(), sb.list_style.as_ref()) };
+    changes.extend(format_changes((ta, ai, ra), (tb, bi, rb), &pairs, styles, inherited, &work.names));
+
+    changes.extend(own(Kind::Picture, picture_properties(sa.image.as_ref(), sb.image.as_ref(), work)));
+    match (&sa.table, &sb.table) {
+        (Some(x), Some(y)) => changes.extend(table_changes(x, (ai, ra), y, (bi, rb), tolerance, work)),
+        (None, None) => {}
+        (x, y) => {
+            let size = |t: &Table| format!("{} x {}", t.rows.len(), columns(t));
+            changes.extend(own(Kind::Table, vec![Property::new("table", x.as_ref().map(size), y.as_ref().map(size))]));
         }
     }
+    match (&sa.chart, &sb.chart) {
+        (Some(x), Some(y)) => changes.extend(chart_changes(x, (ai, ra), y, (bi, rb))),
+        (None, None) => {}
+        (x, y) => {
+            let p = Property::new("chart", x.as_ref().map(chart_shown), y.as_ref().map(chart_shown));
+            changes.extend(own(Kind::Chart, vec![p]));
+        }
+    }
+    changes
+}
+
+/// What a shape is: its kind, name, and placeholder, whether it shows, and
+/// what it says or embeds besides its text.
+fn identity_properties(sa: &Shape, sb: &Shape, work: &Work<'_>) -> Vec<Property> {
+    let mut props = Vec::new();
+    if sa.kind != sb.kind {
+        props.push(Property::new("kind", json!(sa.kind), json!(sb.kind)));
+    }
+    if sa.hidden != sb.hidden {
+        props.push(Property::new("hidden", sa.hidden, sb.hidden));
+    }
+    if sa.name != sb.name {
+        props.push(Property::new("name", sa.name.as_str(), sb.name.as_str()));
+    }
+    // A slide on another layout has that layout's placeholders.
+    let (pa, pb) = (placeholder_key(sa), placeholder_key(sb));
+    if pa != pb && !work.inherited {
+        props.push(Property::new("placeholder", pa, pb));
+    }
+    props.extend(work.names.differences(&sa.about, &sb.about));
+    props
+}
+
+/// What a shape looks like apart from its text's formatting.
+fn look_properties(sa: &Shape, sb: &Shape, inherited: bool, work: &Work<'_>) -> Vec<Property> {
     let mut props = Vec::new();
     if sa.outline != sb.outline {
-        props.push(Property { name: "outline", base: opt(sa.outline.as_deref()), other: opt(sb.outline.as_deref()) });
+        props.push(Property::new("outline", sa.outline.as_deref(), sb.outline.as_deref()));
     }
     // Fill and line as geometry: where the slide writes them differently,
     // the ones in effect. A style on one side only stops what that side
@@ -96,43 +181,51 @@ pub(super) fn shape_changes(
     let inherited_paint = inherited || sa.style.is_some() != sb.style.is_some();
     let (fa, fb) = (&sa.effective_fill, &sb.effective_fill);
     if (sa.fill != sb.fill || inherited_paint) && fa != fb {
-        props.push(Property { name: "fill", base: opt(fa.as_deref()), other: opt(fb.as_deref()) });
+        props.push(Property::new("fill", fa.as_deref(), fb.as_deref()));
     }
     let (la, lb) = (&sa.effective_line, &sb.effective_line);
-    let invisible = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_none);
+    let invisible = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_none) && !work.template;
     if (sa.line != sb.line || inherited_paint) && la != lb && !(invisible(la) && invisible(lb)) {
-        props.push(Property { name: "line", base: line_json(la.as_ref()), other: line_json(lb.as_ref()) });
+        props.push(Property::new("line", line_json(la.as_ref()), line_json(lb.as_ref())));
     }
+    props.extend(work.names.differences(&sa.look, &sb.look));
     props.extend(style_properties(sa, sb));
-    if !props.is_empty() {
-        changes.push(changed(Kind::Format, side(ai, ra), side(bi, rb), props));
+    let (written, effective) = ((&*sa.text_box, &*sb.text_box), (&*sa.effective_text_box, &*sb.effective_text_box));
+    props.extend(
+        local_differences(written, effective, inherited, &work.names)
+            .into_iter()
+            .map(|p| Property { name: format!("textBox.{}", p.name).into(), ..p }),
+    );
+    props
+}
+
+/// `ppt/media/image1.png (24,680 bytes, 5f3a90c1)`: another picture may
+/// have the same name.
+fn image_shown(image: &Image) -> String {
+    match image.content {
+        Some((size, hash)) => format!("{} ({})", image.part, size_and_hash(size, hash)),
+        None => image.part.clone(),
     }
-    let (ta, tb) = (sa.text.as_deref().unwrap_or_default(), sb.text.as_deref().unwrap_or_default());
-    let styles = (sa.list_style.as_ref(), sb.list_style.as_ref());
-    changes.extend(text::text_format_changes(ta, (ai, ra), tb, (bi, rb), styles, inherited, work));
-    if let (Some(ia), Some(ib)) = (&sa.image, &sb.image) {
-        let mut props = Vec::new();
-        // Embedded images compare by content, linked ones by address.
-        let what = |i: &crate::model::Image| (i.hash, if i.hash.is_none() { i.part.clone() } else { None });
-        if what(ia) != what(ib) {
-            props.push(Property { name: "image", base: opt(ia.part.as_deref()), other: opt(ib.part.as_deref()) });
+}
+
+fn picture_properties(a: Option<&Image>, b: Option<&Image>, work: &Work<'_>) -> Vec<Property> {
+    let (Some(ia), Some(ib)) = (a, b) else {
+        if a == b {
+            return Vec::new();
         }
-        if ia.crop != ib.crop {
-            props.push(Property { name: "crop", base: opt(ia.crop.as_deref()), other: opt(ib.crop.as_deref()) });
-        }
-        if !props.is_empty() {
-            changes.push(changed(Kind::Picture, side(ai, ra), side(bi, rb), props));
-        }
+        return vec![Property::new("image", a.map(image_shown), b.map(image_shown))];
+    };
+    let mut props = Vec::new();
+    // Images the deck holds compare by content, others by address or name.
+    let what = |i: &Image| (i.content, i.content.is_none().then(|| i.part.clone()));
+    if what(ia) != what(ib) {
+        props.push(Property::new("image", image_shown(ia), image_shown(ib)));
     }
-    if let (Some(ta), Some(tb)) = (&sa.table, &sb.table) {
-        changes.extend(table_changes(ta, (ai, ra), tb, (bi, rb), work));
+    if ia.crop != ib.crop {
+        props.push(Property::new("crop", ia.crop.as_deref(), ib.crop.as_deref()));
     }
-    if let (Some(ca), Some(cb)) =
-        (sa.chart.as_ref().and_then(|c| c.data.as_ref()), sb.chart.as_ref().and_then(|c| c.data.as_ref()))
-    {
-        changes.extend(chart_changes(ca, (ai, ra), cb, (bi, rb)));
-    }
-    changes
+    props.extend(work.names.differences(&ia.look, &ib.look));
+    props
 }
 
 // ---------------------------------------------------------------------------
@@ -210,29 +303,72 @@ fn edit_axes(ta: &Table, tb: &Table) -> (align::Alignment, align::Alignment) {
 /// records, is not compared cell by cell and the comparison falls back.
 const MAX_TABLE_CELLS: usize = 1_000_000;
 
+/// The sizes of a table's columns or rows, all of them, where two that
+/// correspond differ beyond the tolerance.
+fn size_property(
+    name: &'static str,
+    (a, b): (&[i64], &[i64]),
+    mut pairs: impl Iterator<Item = (usize, usize)>,
+    tolerance: i64,
+) -> Option<Property> {
+    let differs = pairs.any(|(i, j)| match (a.get(i), b.get(j)) {
+        (Some(x), Some(y)) => (x - y).abs() > tolerance,
+        (x, y) => x.is_some() != y.is_some(),
+    });
+    let all = |sizes: &[i64]| sizes.iter().map(|&s| points(s)).collect::<Value>();
+    let exact = |sizes: &[i64]| sizes.iter().map(|&s| json!(s as f64 / EMU_PER_POINT)).collect::<Value>();
+    let sides = if all(a) == all(b) { (exact(a), exact(b)) } else { (all(a), all(b)) };
+    differs.then(|| Property::new(name, sides.0, sides.1))
+}
+
+/// What two cells look like differently: fill, borders, margins, and the
+/// like. A cell covered by a merged neighbour shows none of its own.
+fn cell_properties(a: Option<&Cell>, b: Option<&Cell>, work: &Work<'_>) -> Vec<Property> {
+    let shown = |c: Option<&Cell>| c.filter(|c| !c.merged).map(|c| c.fill.clone()).unwrap_or_default();
+    let (fa, fb) = (shown(a), shown(b));
+    let mut props = Vec::new();
+    if fa != fb {
+        props.push(Property::new("fill", fa, fb));
+    }
+    let look = |c: Option<&Cell>| c.filter(|c| !c.merged).map(|c| Arc::clone(&c.look)).unwrap_or_default();
+    props.extend(work.names.differences(&look(a), &look(b)));
+    props
+}
+
 fn table_changes(
     ta: &Table,
     (ai, ra): (usize, &ShapeRef),
     tb: &Table,
     (bi, rb): (usize, &ShapeRef),
-    work: &mut Work,
+    tolerance: i64,
+    work: &mut Work<'_>,
 ) -> Vec<Change> {
     let mut changes = Vec::new();
-    let props = table_properties(ta, tb);
+    let mut props = table_properties(ta, tb);
+    props.extend(work.names.differences(&ta.look, &tb.look));
     if !props.is_empty() {
-        changes.push(changed(Kind::Table, side(ai, ra), side(bi, rb), props));
+        changes.push(changed(Kind::Table, Side::shape(ai, ra), Side::shape(bi, rb), props));
     }
     let cells = |t: &Table| t.rows.len().saturating_mul(columns(t));
     if cells(ta) > MAX_TABLE_CELLS || cells(tb) > MAX_TABLE_CELLS {
-        // Too large to compare cell by cell: one change when any text
+        // Too large to compare cell by cell: one change when anything
         // differs, so the table is never taken as unchanged unread.
         work.tables_by_text = true;
-        let all = |t: &Table| -> Vec<String> {
-            t.rows.iter().flatten().map(|c| c.text.iter().map(Paragraph::text).collect::<Vec<_>>().join("\n")).collect()
+        let content = |t: &Table| {
+            let mut hash = Hash::new();
+            let _ = write!(hash, "{t:?}");
+            hash.finish()
         };
-        if all(ta) != all(tb) {
-            let p = Property { name: "cells", base: json!(ta.rows.len()), other: json!(tb.rows.len()) };
-            changes.push(changed(Kind::Table, side(ai, ra), side(bi, rb), vec![p]));
+        let hashes = [content(ta), content(tb)];
+        if hashes[0] != hashes[1] {
+            let rows = [ta.rows.len(), tb.rows.len()];
+            let shown = |side: usize| format!("{} rows, {:08x}", rows[side], hashes[side] >> 32);
+            let p = if rows[0] == rows[1] {
+                Property::new("cells", shown(0), shown(1))
+            } else {
+                Property::new("cells", rows[0], rows[1])
+            };
+            changes.push(changed(Kind::Table, Side::shape(ai, ra), Side::shape(bi, rb), vec![p]));
         }
         return changes;
     }
@@ -243,7 +379,7 @@ fn table_changes(
         row: row.map(|x| x + 1),
         column: column.map(|x| x + 1),
         text: Some(text),
-        ..side(slide, r)
+        ..Side::shape(slide, r)
     };
     let header = |t: &Table, c: usize| cell_text(t, 0, c);
     let row_text =
@@ -268,6 +404,16 @@ fn table_changes(
         changes.push(m);
     }
     let row_pairs: Vec<(usize, usize)> = rows.pairs.iter().chain(&rows.moves).copied().collect();
+    let grid: Vec<Property> = [
+        size_property("columnWidths", (&ta.widths, &tb.widths), col_map.iter().map(|(&c, &d)| (c, d)), tolerance),
+        size_property("rowHeights", (&ta.heights, &tb.heights), row_pairs.iter().copied(), tolerance),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !grid.is_empty() {
+        changes.push(changed(Kind::Geometry, Side::shape(ai, ra), Side::shape(bi, rb), grid));
+    }
     let paired_rows: HashSet<usize> = row_pairs.iter().map(|p| p.0).collect();
     let paired_rows_b: HashSet<usize> = row_pairs.iter().map(|p| p.1).collect();
     for r in (0..ta.rows.len()).filter(|r| !paired_rows.contains(r)) {
@@ -302,42 +448,35 @@ fn table_changes(
         let merged = |t: &Table, r: usize, c: usize| t.rows[r].get(c).is_some_and(|cell| cell.merged);
         let mut props = Vec::new();
         if merged(ta, r, c) != merged(tb, s, d) {
-            props.push(Property { name: "merged", base: json!(merged(ta, r, c)), other: json!(merged(tb, s, d)) });
+            props.push(Property::new("merged", merged(ta, r, c), merged(tb, s, d)));
         }
-        // A covered cell shows none of its own fill.
-        let fill = |t: &Table, r: usize, c: usize| {
-            t.rows[r].get(c).filter(|cell| !cell.merged).and_then(|cell| cell.fill.clone())
-        };
-        let (fa, fb) = (fill(ta, r, c), fill(tb, s, d));
         let same_text = x == y;
-        // A cell's fill, like the formatting of its text, is a format change
+        let (cell_a, cell_b) = (ta.rows[r].get(c), tb.rows[s].get(d));
+        let none: &[Paragraph] = &[];
+        let (pa, pb) = (cell_a.map_or(none, |c| &c.text), cell_b.map_or(none, |c| &c.text));
+        // The cell stands for its paragraphs: what differs in them besides
+        // the words joins its own change.
+        let (words, pairs) = paragraph_changes(Kind::Table, (pa, ai, Some(ra)), (pb, bi, Some(rb)), work);
+        props.extend(words.into_iter().flat_map(|c| c.properties));
+        // A cell's look, like the formatting of its text, is a format change
         // located at the cell, so the report's formatting toggle hides it.
-        let fill_change = (props.is_empty() && fa != fb).then(|| {
-            let p = Property { name: "fill", base: opt(fa.as_deref()), other: opt(fb.as_deref()) };
-            changed(
-                Kind::Format,
-                at(ai, ra, Some(r), Some(c), x.clone()),
-                at(bi, rb, Some(s), Some(d), y.clone()),
-                vec![p],
-            )
-        });
+        let look =
+            if merged(ta, r, c) == merged(tb, s, d) { cell_properties(cell_a, cell_b, work) } else { Vec::new() };
+        let (base, other) = (at(ai, ra, Some(r), Some(c), x), at(bi, rb, Some(s), Some(d), y));
+        let look = (!look.is_empty()).then(|| changed(Kind::Format, base.clone(), other.clone(), look));
+        let formats = format_changes((pa, ai, ra), (pb, bi, rb), &pairs, (None, None), work.inherited, &work.names);
         if !same_text || !props.is_empty() {
-            changes.push(changed(Kind::Table, at(ai, ra, Some(r), Some(c), x), at(bi, rb, Some(s), Some(d), y), props));
+            changes.push(changed(Kind::Table, base, other, props));
         }
-        changes.extend(fill_change);
-        if same_text && let (Some(ca), Some(cb)) = (ta.rows[r].get(c), tb.rows[s].get(d)) {
-            // Unchanged text: its formatting, located at the cell.
-            for mut f in
-                text::text_format_changes(&ca.text, (ai, ra), &cb.text, (bi, rb), (None, None), work.inherited, work)
-            {
-                for (side, (row, col)) in [(&mut f.base, (r, c)), (&mut f.other, (s, d))] {
-                    if let Some(side) = side {
-                        side.row = Some(row + 1);
-                        side.column = Some(col + 1);
-                    }
+        changes.extend(look);
+        for mut f in formats {
+            for (side, (row, col)) in [(&mut f.base, (r, c)), (&mut f.other, (s, d))] {
+                if let Some(side) = side {
+                    side.row = Some(row + 1);
+                    side.column = Some(col + 1);
                 }
-                changes.push(f);
             }
+            changes.push(f);
         }
     }
     changes
@@ -364,19 +503,45 @@ fn unique<'a>(s: &'a Series, n: &HashMap<&str, usize>) -> Option<&'a str> {
     s.name.as_deref().filter(|x| n.get(x) == Some(&1))
 }
 
+/// `barChart, 3 series, 12,288 bytes, 5f3a90c1`.
+fn chart_shown(chart: &ChartRef) -> String {
+    let data = chart.data.iter().map(|d| format!("{}, {} series", d.kinds.join(" and "), d.series.len()));
+    let content = chart.content.iter().map(|&(size, hash)| size_and_hash(size, hash));
+    data.chain(content).collect::<Vec<_>>().join(", ")
+}
+
 /// Series pair by name where it is unique on both sides, the rest by
 /// position; each paired series reports its changed categories and values.
-fn chart_changes(a: &Chart, (ai, ra): (usize, &ShapeRef), b: &Chart, (bi, rb): (usize, &ShapeRef)) -> Vec<Change> {
+/// What else differs about a chart is reported as one change where its data
+/// is the same.
+fn chart_changes(
+    ca: &ChartRef,
+    (ai, ra): (usize, &ShapeRef),
+    cb: &ChartRef,
+    (bi, rb): (usize, &ShapeRef),
+) -> Vec<Change> {
+    let changes = match (&ca.data, &cb.data) {
+        (Some(a), Some(b)) => data_changes(a, (ai, ra), b, (bi, rb)),
+        _ => Vec::new(),
+    };
+    if changes.is_empty() && ca.content != cb.content {
+        let p = Property::new("chart", chart_shown(ca), chart_shown(cb));
+        return vec![changed(Kind::Chart, Side::shape(ai, ra), Side::shape(bi, rb), vec![p])];
+    }
+    changes
+}
+
+fn data_changes(a: &Chart, (ai, ra): (usize, &ShapeRef), b: &Chart, (bi, rb): (usize, &ShapeRef)) -> Vec<Change> {
     let mut changes = Vec::new();
     let mut props = Vec::new();
     if a.kinds != b.kinds {
-        props.push(Property { name: "kinds", base: json!(a.kinds), other: json!(b.kinds) });
+        props.push(Property::new("kinds", json!(a.kinds), json!(b.kinds)));
     }
     if a.title != b.title {
-        props.push(Property { name: "title", base: opt(a.title.as_deref()), other: opt(b.title.as_deref()) });
+        props.push(Property::new("title", a.title.as_deref(), b.title.as_deref()));
     }
     if !props.is_empty() {
-        changes.push(changed(Kind::Chart, side(ai, ra), side(bi, rb), props));
+        changes.push(changed(Kind::Chart, Side::shape(ai, ra), Side::shape(bi, rb), props));
     }
     let (na, nb) = (name_counts(&a.series), name_counts(&b.series));
     let mut pairs: Vec<(usize, usize)> = Vec::new();
@@ -395,7 +560,7 @@ fn chart_changes(a: &Chart, (ai, ra): (usize, &ShapeRef), b: &Chart, (bi, rb): (
     let (used_a, used_b): (HashSet<usize>, HashSet<usize>) =
         (pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect());
     pairs.sort_unstable();
-    let named = |slide, r: &ShapeRef, s: &Series| Side { text: s.name.clone(), ..side(slide, r) };
+    let named = |slide, r: &ShapeRef, s: &Series| Side { text: s.name.clone(), ..Side::shape(slide, r) };
     for (i, s) in a.series.iter().enumerate().filter(|(i, _)| !used_a.contains(i)) {
         changes.push(Change::new(Kind::Chart, Status::OnlyBase, Some(named(ai, ra, s)), None));
         let _ = i;
@@ -405,22 +570,18 @@ fn chart_changes(a: &Chart, (ai, ra): (usize, &ShapeRef), b: &Chart, (bi, rb): (
         let _ = j;
     }
     // Plot order: paired series outside the longest run kept in order.
-    let order: Vec<usize> = pairs.iter().map(|p| p.1).collect();
-    let in_order: HashSet<usize> = longest_increasing(&order).into_iter().collect();
-    for (k, (i, j)) in pairs.into_iter().enumerate() {
+    let mut moved = out_of_order("order", &pairs);
+    for (i, j) in pairs {
         let (x, y) = (&a.series[i], &b.series[j]);
-        let mut props = Vec::new();
-        if !in_order.contains(&k) {
-            props.push(Property { name: "order", base: json!(i + 1), other: json!(j + 1) });
-        }
+        let mut props: Vec<Property> = moved.remove(&(i, j)).into_iter().collect();
         if x.name != y.name {
-            props.push(Property { name: "name", base: opt(x.name.as_deref()), other: opt(y.name.as_deref()) });
+            props.push(Property::new("name", x.name.as_deref(), y.name.as_deref()));
         }
         if x.categories != y.categories {
-            props.push(Property { name: "categories", base: json!(x.categories), other: json!(y.categories) });
+            props.push(Property::new("categories", json!(x.categories), json!(y.categories)));
         }
         if x.values != y.values {
-            props.push(Property { name: "values", base: values(x), other: values(y) });
+            props.push(Property::new("values", values(x), values(y)));
         }
         if !props.is_empty() {
             changes.push(changed(Kind::Chart, named(ai, ra, x), named(bi, rb, y), props));
@@ -432,30 +593,53 @@ fn chart_changes(a: &Chart, (ai, ra): (usize, &ShapeRef), b: &Chart, (bi, rb): (
 // ---------------------------------------------------------------------------
 // Z-order and groups
 
-/// Paired shapes outside the longest run that keeps its stacking order
-/// moved forward or back; a shape that changed groups names both. Returns
-/// the properties by shape pair, for the caller to add to that pair's
-/// shape change.
-pub(super) fn arrangement_properties(
-    ga: &[(Option<String>, Vec<Option<u32>>)],
-    gb: &[(Option<String>, Vec<Option<u32>>)],
-    pairs: &[(usize, usize)],
-) -> Vec<((usize, usize), Vec<Property>)> {
-    let mut out = Vec::new();
+/// Of pairs in base order, those outside the longest run that keeps its
+/// order, each with its two places as the property `name`. A place counts
+/// what is on one side only, so the two may be one number; then the places
+/// among the pairs are told. One whose places there are the same too moved
+/// only because the others did.
+pub(super) fn out_of_order(name: &'static str, pairs: &[(usize, usize)]) -> HashMap<(usize, usize), Property> {
     let order: Vec<usize> = pairs.iter().map(|p| p.1).collect();
     let in_order: HashSet<usize> = longest_increasing(&order).into_iter().collect();
-    for (k, &(i, j)) in pairs.iter().enumerate() {
-        let mut props = Vec::new();
-        if !in_order.contains(&k) {
-            props.push(Property { name: "zOrder", base: json!(i + 1), other: json!(j + 1) });
+    let mut sorted = order;
+    sorted.sort_unstable();
+    let moved = pairs.iter().enumerate().filter(|(k, _)| !in_order.contains(k));
+    let places = moved.map(|(k, &(i, j))| {
+        let among = (k, sorted.binary_search(&j).unwrap_or(k));
+        ((i, j), if i == j { among } else { (i, j) })
+    });
+    places.filter(|(_, (x, y))| x != y).map(|(pair, (x, y))| (pair, Property::new(name, x + 1, y + 1))).collect()
+}
+
+/// Paired shapes that moved forward or back in the stacking order, and
+/// those that changed groups, by pair.
+pub(super) fn arrangement_properties(paired: &Paired<'_>) -> HashMap<(usize, usize), Vec<Property>> {
+    let mut out: HashMap<(usize, usize), Vec<Property>> = HashMap::new();
+    for (pair, property) in out_of_order("zOrder", &paired.pairs) {
+        out.entry(pair).or_default().push(property);
+    }
+    let group_pairs: HashSet<(usize, usize)> = paired.group_pairs.iter().copied().collect();
+    let [ga, gb] = &paired.groups;
+    let same = |(&x, &y): (&usize, &usize)| {
+        group_pairs.contains(&(x, y)) || (ga[x].id == gb[y].id && ga[x].name == gb[y].name)
+    };
+    for &(i, j) in &paired.pairs {
+        let (x, y) = (&paired.paths[0][i], &paired.paths[1][j]);
+        if x.len() == y.len() && x.iter().zip(y).all(same) {
+            continue;
         }
-        // Groups compare by their ids where written, so moving between two
-        // groups of one name still shows; the names are what is reported.
-        if ga[i] != gb[j] {
-            props.push(Property { name: "group", base: opt(ga[i].0.as_deref()), other: opt(gb[j].0.as_deref()) });
-        }
-        if !props.is_empty() {
-            out.push(((i, j), props));
+        // Names tell groups apart, or else ids.
+        let path = |groups: &[&Shape], path: &[usize], ids: bool| {
+            let one = |&g: &usize| match groups[g].id.filter(|_| ids) {
+                Some(id) => format!("{} (id {id})", groups[g].name),
+                None => groups[g].name.clone(),
+            };
+            (!path.is_empty()).then(|| path.iter().map(one).collect::<Vec<_>>().join(" / "))
+        };
+        let ids = path(ga, x, false) == path(gb, y, false);
+        let property = Property::new("group", path(ga, x, ids), path(gb, y, ids));
+        if property.base != property.other {
+            out.entry((i, j)).or_default().push(property);
         }
     }
     out
@@ -502,14 +686,7 @@ pub(super) fn comment_changes(a: &[Comment], ai: usize, b: &[Comment], bi: usize
     pairs.sort_unstable();
     let (used_a, used_b): (HashSet<usize>, HashSet<usize>) =
         (pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect());
-    let at = |slide, c: &Comment| Side {
-        slide,
-        shape: None,
-        paragraph: None,
-        text: Some(comment_text(c)),
-        row: None,
-        column: None,
-    };
+    let at = |slide, c: &Comment| Side { text: Some(comment_text(c)), ..Side::slide(slide) };
     let mut changes = Vec::new();
     for (i, c) in a.iter().enumerate().filter(|(i, _)| !used_a.contains(i)) {
         changes.push(Change::new(Kind::Comment, Status::OnlyBase, Some(at(ai, c)), None));
@@ -523,25 +700,33 @@ pub(super) fn comment_changes(a: &[Comment], ai: usize, b: &[Comment], bi: usize
         let (x, y) = (&a[i], &b[j]);
         let mut props = Vec::new();
         if x.author != y.author {
-            props.push(Property { name: "author", base: opt(x.author.as_deref()), other: opt(y.author.as_deref()) });
+            props.push(Property::new("author", x.author.as_deref(), y.author.as_deref()));
         }
         if x.replies != y.replies {
-            props.push(Property { name: "replies", base: json!(x.replies), other: json!(y.replies) });
+            props.push(Property::new("replies", json!(x.replies), json!(y.replies)));
         }
+        if x.resolved != y.resolved {
+            props.push(Property::new("resolved", x.resolved, y.resolved));
+        }
+        props.extend(work.names.differences(&x.about, &y.about));
         if x.text != y.text || !props.is_empty() {
-            let mut c = Change::new(Kind::Comment, Status::Changed, Some(at(ai, x)), Some(at(bi, y)));
-            c.properties = props;
-            changes.push(c);
+            changes.push(changed(Kind::Comment, at(ai, x), at(bi, y), props));
         }
     }
     changes
 }
 
+// ---------------------------------------------------------------------------
+// Styles
+
+/// Where a shape's look has effects of its own.
+const EFFECTS: [&str; 2] = ["effects", "effectDag"];
+
 /// What two shapes' styles (`p:style`) give them differently, by part,
 /// leaving out a part neither shape shows: a fill both write themselves, a
 /// line both leave out or write in full, and the fill of a connector or
-/// the font of a shape without text. An effect always counts: a shape's
-/// own (`a:effectLst`), which would hide it, is not read (TODO.md).
+/// the font of a shape without text, and an effect where both write their
+/// own.
 fn style_properties(a: &Shape, b: &Shape) -> Vec<Property> {
     let none = ShapeStyle::default();
     let (x, y) = (a.style.as_ref().unwrap_or(&none), b.style.as_ref().unwrap_or(&none));
@@ -554,11 +739,11 @@ fn style_properties(a: &Shape, b: &Shape) -> Vec<Property> {
     for (name, p, q, hidden) in [
         ("lineStyle", &x.line, &y.line, both(&own_line)),
         ("fillStyle", &x.fill, &y.fill, both(&|s| s.fill.is_some() || s.kind == ShapeKind::Connector)),
-        ("effectStyle", &x.effect, &y.effect, false),
+        ("effectStyle", &x.effect, &y.effect, both(&|s| EFFECTS.iter().any(|e| below(&s.look, e).next().is_some()))),
         ("fontStyle", &x.font, &y.font, both(&textless)),
     ] {
         if p != q && !hidden {
-            props.push(Property { name, base: opt(p.as_deref()), other: opt(q.as_deref()) });
+            props.push(Property::new(name, p.as_deref(), q.as_deref()));
         }
     }
     props
@@ -572,33 +757,16 @@ fn table_properties(a: &Table, b: &Table) -> Vec<Property> {
     let mut props = Vec::new();
     if a.style != b.style {
         let named = a.style_name != b.style_name;
-        let shown = |t: &Table| opt(t.style_name.as_deref().filter(|_| named).or(t.style.as_deref()));
-        props.push(Property { name: "style", base: shown(a), other: shown(b) });
+        let shown = |t: &Table| t.style_name.clone().filter(|_| named).or_else(|| t.style.clone());
+        props.push(Property::new("style", shown(a), shown(b)));
     }
     for ((name, x), y) in TABLE_OPTIONS.into_iter().zip(a.options).zip(b.options) {
         if x != y {
-            props.push(Property { name, base: json!(x), other: json!(y) });
+            props.push(Property::new(name, x, y));
         }
     }
     if a.fill != b.fill {
-        props.push(Property { name: "fill", base: opt(a.fill.as_deref()), other: opt(b.fill.as_deref()) });
+        props.push(Property::new("fill", a.fill.as_deref(), b.fill.as_deref()));
     }
     props
-}
-
-/// A paired group's own geometry, where what it writes differs.
-pub(super) fn group_changes(
-    ga: &Shape,
-    (ai, ra): (usize, &ShapeRef),
-    gb: &Shape,
-    (bi, rb): (usize, &ShapeRef),
-    tolerance: i64,
-) -> Vec<Change> {
-    match (&ga.geometry, &gb.geometry) {
-        (Some(x), Some(y)) if x != y => {
-            let props = geometry_properties(x, y, tolerance);
-            if props.is_empty() { Vec::new() } else { vec![changed(Kind::Geometry, side(ai, ra), side(bi, rb), props)] }
-        }
-        _ => Vec::new(),
-    }
 }

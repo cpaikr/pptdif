@@ -5,11 +5,13 @@
 //! `pptdif-cli` crate adapts it to the process contract. See
 //! `ARCHITECTURE.md` for the module map and `PLAN.md` for the milestones.
 
+mod animation;
 mod chart;
 pub mod diff;
 pub mod html;
 mod inherit;
 pub mod model;
+mod node;
 pub mod reader;
 pub mod views;
 
