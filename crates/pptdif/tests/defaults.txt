@@ -1,0 +1,73 @@
+# What attributes say when they are left out, by element, as the schemas of
+# ECMA-376 (transitional) have it: for the elements that the decks of the
+# tests and some public ones hold. `lvlNpPr` stands for all nine levels.
+audio: isNarration=false
+bevelT: prst=circle
+bg: bwMode=white
+bgPr: shadeToTitle=false
+bldP: advAuto=indefinite animBg=false autoUpdateAnimBg=true bldLvl=1 build=whole rev=false uiExpand=false
+blip: cstate=none
+bodyPr: upright=false
+buAutoNum: startAt=1
+buFont cs ea font latin sym: charset=1 pitchFamily=0
+cMediaNode: mute=false numSld=1 showWhenStopped=true
+cNvPicPr: preferRelativeResize=true
+cNvPr: descr= hidden=false title=
+cNvSpPr: txBox=false
+cSld fmtScheme theme: name=
+cTn: accel=0% autoRev=false decel=0% repeatCount=1000 spd=100%
+camera: zoom=100%
+comb randomBar: dir=horz
+control oleObj: showAsIcon=false
+cxnSpLocks: noAdjustHandles=false noChangeArrowheads=false noChangeAspect=false noChangeShapeType=false noEditPoints=false noGrp=false noResize=false noRot=false noSelect=false
+defRPr endParaRPr rPr: dirty=true err=false smtClean=true smtId=0
+embed: followColorScheme=none
+extLst: mod=false
+fillRect srcRect tileRect: b=0% l=0% r=0% t=0%
+fillToRect: r=0% t=0%
+graphicFrameLocks: noChangeAspect=false noDrilldown=false noGrp=false noMove=false noResize=false noSelect=false
+grpSpLocks: noGrp=false noMove=false noResize=false noRot=false noSelect=false noUngrp=false
+hf: dt=true ftr=true sldNum=true
+hlinkClick hlinkHover hlinkMouseOver: action= endSnd=false highlightClick=false history=true invalidUrl= tgtFrame= tooltip=
+innerShdw: dir=0 dist=0
+normAutofit: fontScale=100% lnSpcReduction=0%
+nvPr: isPhoto=false userDrawn=false
+outerShdw: algn=b blurRad=0 dir=0 kx=0 ky=0 rotWithShape=true sx=100% sy=100%
+path: extrusionOk=true fill=norm stroke=true
+ph: hasCustomPrompt=false idx=0 orient=horz sz=full type=obj
+picLocks: noAdjustHandles=false noChangeArrowheads=false noChangeAspect=false noChangeShapeType=false noCrop=false noEditPoints=false noGrp=false noMove=false noResize=false noRot=false noSelect=false
+presentation: autoCompressPictures=true bookmarkIdSeed=1 compatMode=false embedTrueTypeFonts=false firstSlideNum=1 removePersonalInfoOnSave=false rtl=false saveSubsetFonts=false serverZoom=50% showSpecialPlsOnTitleSld=true strictFirstAndLastChars=true
+push: dir=l
+reflection: dist=0 fadeDir=5400000 kx=0 ky=0 stPos=0% sx=100%
+sld: show=true showMasterPhAnim=true showMasterSp=true
+sldLayout: matchingName= preserve=false showMasterPhAnim=true showMasterSp=true type=cust userDrawn=false
+sldMaster: preserve=false
+sldSz: type=custom
+sp: useBgFill=false
+sp3d: contourW=0 extrusionH=0 prstMaterial=warmMatte z=0
+spLocks: noAdjustHandles=false noChangeArrowheads=false noChangeAspect=false noChangeShapeType=false noEditPoints=false noGrp=false noMove=false noResize=false noRot=false noSelect=false noTextEdit=false
+strips: dir=lu
+tav: fmla=
+tblPr: bandCol=false bandRow=false firstCol=false firstRow=false lastCol=false lastRow=false rtl=false
+tc: gridSpan=1 hMerge=false rowSpan=1 vMerge=false
+tcPr: anchor=t anchorCtr=false horzOverflow=clip marB=45720 marL=91440 marR=91440 marT=45720 vert=horz
+tcTxStyle: b=def i=def
+transition: advClick=true spd=fast
+video: fullScrn=false
+xfrm: flipH=false flipV=false rot=0
+zoom: dir=out
+
+# Attributes without a default that are true or false.
+blipFill gradFill reflection: rotWithShape
+bodyPr: anchorCtr compatLnSpc forceAA fromWordArt rtlCol spcFirstLastPara
+cTn: display
+cxnSpLocks: noMove
+defPPr lvlNpPr pPr: eaLnBrk hangingPunct latinLnBrk rtl
+defRPr: b i kumimoji normalizeH
+endParaRPr rPr: b i kumimoji noProof
+grpSpLocks: noChangeAspect
+hf: hdr
+lin: scaled
+link: updateAutomatic
+seq: concurrent
+stSnd: loop

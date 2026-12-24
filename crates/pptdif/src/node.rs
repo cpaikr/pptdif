@@ -148,6 +148,150 @@ pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// What attributes say where they are left out, by element, as ECMA-376 has
+/// it (part 1, and the schemas of part 4). One written out like this says
+/// nothing, so [`settled_attribute`] leaves it out. Only what nothing else in
+/// the file could give is here: an attribute that a layout, a list style, or
+/// the theme may give as well has its default in `inherit.rs`, where it comes
+/// last. An outline's own adjustments have defaults too, which are in no part
+/// of a deck: writing one out counts.
+const DEFAULTS: &[(&str, &str)] = &[
+    // The deck, its pages, and their shapes.
+    ("presentation", "conformance=transitional showSpecialPlsOnTitleSld=1 strictFirstAndLastChars=1"),
+    ("photoAlbum", "bw=0 showCaptions=0 layout=fitToSlide frame=frameStyle1"),
+    ("hf", "sldNum=1 hdr=1 ftr=1 dt=1"),
+    ("bgPr", "shadeToTitle=0"),
+    ("sld sldLayout", "showMasterPhAnim=1"),
+    ("cNvPr", "descr= title="),
+    ("nvPr", "isPhoto=0"),
+    ("ph", "orient=horz hasCustomPrompt=0"),
+    ("sp", "useBgFill=0 macro= textlink="),
+    ("graphicFrame pic cxnSp", "macro="),
+    ("oleObj control", "showAsIcon=0"),
+    ("embed", "followColorScheme=none"),
+    ("link", "updateAutomatic=0"),
+    (
+        "hlinkClick hlinkHover hlinkMouseOver",
+        "invalidUrl= action= tgtFrame= tooltip= history=1 highlightClick=0 endSnd=0",
+    ),
+    ("snd wavAudioFile", "name="),
+    ("buAutoNum", "startAt=1"),
+    ("tblPr", "rtl=0"),
+    ("tcTxStyle", "b=def i=def"),
+    // Outlines, fills, pictures, and effects.
+    ("path", "w=0 h=0 fill=norm stroke=1 extrusionOk=1"),
+    ("headEnd tailEnd", "type=none w=med len=med"),
+    ("srcRect fillRect tileRect fillToRect", "l=0 t=0 r=0 b=0"),
+    ("alphaModFix", "amt=100000"),
+    ("alphaOutset glow", "rad=0"),
+    ("blur", "rad=0 grow=1"),
+    ("clrChange", "useA=1"),
+    ("hsl", "hue=0 sat=0 lum=0"),
+    ("lum", "bright=0 contrast=0"),
+    ("tint", "hue=0 amt=0"),
+    ("relOff", "tx=0 ty=0"),
+    ("innerShdw", "blurRad=0 dist=0 dir=0"),
+    ("outerShdw", "blurRad=0 dist=0 dir=0 sx=100000 sy=100000 kx=0 ky=0 algn=b rotWithShape=1"),
+    ("prstShdw", "dist=0 dir=0"),
+    (
+        "reflection",
+        "blurRad=0 stA=100000 stPos=0 endA=0 endPos=100000 dist=0 dir=0 fadeDir=5400000 sx=100000 sy=100000 kx=0 \
+         ky=0 algn=b rotWithShape=1",
+    ),
+    ("camera", "zoom=100000"),
+    ("sp3d", "z=0 extrusionH=0 contourW=0 prstMaterial=warmMatte"),
+    ("cell3D", "prstMaterial=plastic"),
+    ("bevel bevelT bevelB", "w=76200 h=76200 prst=circle"),
+    ("flatTx", "z=0"),
+    // Transitions and animations.
+    ("transition", "spd=fast advClick=1"),
+    ("stSnd", "loop=0"),
+    ("blinds checker comb randomBar", "dir=horz"),
+    ("cover pull push wipe", "dir=l"),
+    ("strips", "dir=lu"),
+    ("cut fade", "thruBlk=0"),
+    ("split", "orient=horz dir=out"),
+    ("wheel", "spokes=4"),
+    ("zoom", "dir=out"),
+    ("cTn", "repeatCount=1000 spd=100000 accel=0 decel=0 autoRev=0"),
+    ("iterate", "type=el backwards=0"),
+    ("tav", "tm=indefinite fmla="),
+    ("tmpl", "lvl=0"),
+    ("cMediaNode", "vol=50000 mute=0 numSld=1 showWhenStopped=1"),
+    ("audio", "isNarration=0"),
+    ("video", "fullScrn=0"),
+    ("bldP", "build=whole bldLvl=1 animBg=0 autoUpdateAnimBg=1 rev=0 advAuto=indefinite uiExpand=0"),
+    ("bldDgm bldGraphic bldOleChart", "uiExpand=0"),
+    ("bldOleChart bldChart", "bld=allAtOnce animBg=1"),
+    ("chart", "seriesIdx=-1 categoryIdx=-1"),
+    ("dgm", "bldStep=sp"),
+];
+
+/// [`DEFAULTS`] by attribute: the elements it is on, and the value there.
+static DEFAULT_VALUES: LazyLock<HashMap<&'static str, Vec<(&'static str, &'static str)>>> = LazyLock::new(|| {
+    let mut out: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
+    for (elements, attributes) in DEFAULTS {
+        for (name, value) in attributes.split_whitespace().filter_map(|a| a.split_once('=')) {
+            out.entry(name).or_default().extend(elements.split_whitespace().map(|element| (element, value)));
+        }
+    }
+    out
+});
+
+/// Attributes that hold what somebody typed, or a program's text: they are
+/// what they are, `true` or `50%` too.
+const TYPED: &[&str] = &[
+    "action",
+    "by",
+    "char",
+    "descr",
+    "fmla",
+    "from",
+    "invalEndChars",
+    "invalidUrl",
+    "invalStChars",
+    "macro",
+    "matchingName",
+    "name",
+    "phldrT",
+    "progId",
+    "styleName",
+    "tgtFrame",
+    "title",
+    "to",
+    "tooltip",
+    "typeface",
+];
+/// Elements whose `val` does.
+const TYPED_VALUES: &[&str] = &["desc", "strVal", "tag", "title"];
+
+/// The value of an attribute without a namespace in the one way it compares:
+/// `1` and `0` for yes and no, percentages in thousandths of a percent,
+/// colours in capitals. `None` where it says what the attribute says when it
+/// is left out.
+pub(crate) fn settled_attribute(element: &str, name: &str, mut value: String) -> Option<String> {
+    let typed = || TYPED.contains(&name) || (name == "val" && TYPED_VALUES.contains(&element));
+    match value.as_str() {
+        "true" if !typed() => "1".clone_into(&mut value),
+        "false" if !typed() => "0".clone_into(&mut value),
+        _ if value.ends_with('%') && !typed() => {
+            // A chart's gaps and sizes are in whole percent, which its own
+            // elements write without the sign.
+            let thousandths = value.trim_end_matches('%').parse::<f64>().map(|n| (n * 1000.0).round());
+            if let Ok(n) = thousandths
+                && n.abs() < 1e12
+            {
+                value = format!("{n}");
+            }
+        }
+        _ if matches!((element, name), ("srgbClr", "val") | ("sysClr", "lastClr")) => value.make_ascii_uppercase(),
+        _ => {}
+    }
+    let defaults = DEFAULT_VALUES.get(name);
+    let is_default = defaults.is_some_and(|all| all.iter().any(|&(on, default)| on == element && default == value));
+    (!is_default).then_some(value)
+}
+
 /// The entries by what they name, elements and attributes apart, each with
 /// the elements it is limited to (`""` for none).
 struct Lookup {

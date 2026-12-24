@@ -15,7 +15,7 @@ const P15: &str = r#"xmlns:p15="http://schemas.microsoft.com/office/powerpoint/2
 const MV: &str = r#"xmlns:mv="urn:schemas-microsoft-com:mac:vml""#;
 const DGM: &str = r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram""#;
 
-const TEXT_STYLE: &str = r#"<a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPct val="0"/></a:spcBef><a:buFont typeface="Arial" panose="020B0604020202020204" pitchFamily="34" charset="0"/><a:buChar char="•"/><a:defRPr sz="1800" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr>"#;
+const TEXT_STYLE: &str = r#"<a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:lnSpc><a:spcPct val="90000"/></a:lnSpc><a:spcBef><a:spcPct val="20000"/></a:spcBef><a:buFont typeface="Arial" panose="020B0604020202020204" pitchFamily="34" charset="0"/><a:buChar char="•"/><a:defRPr sz="1800" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr>"#;
 
 fn theme() -> String {
     let color = |slot: &str, rgb: &str| format!(r#"<a:{slot}><a:srgbClr val="{rgb}"/></a:{slot}>"#);
@@ -68,7 +68,7 @@ fn shape(id: u32, name: &str, described: &str, properties: &str, body: &str) -> 
 fn shapes_slide() -> RawSlide {
     let effects = r#"<a:effectLst><a:glow rad="63500"><a:schemeClr val="accent2"><a:alpha val="40000"/></a:schemeClr></a:glow><a:innerShdw blurRad="63500" dist="50800" dir="13500000"><a:prstClr val="black"><a:alpha val="50000"/></a:prstClr></a:innerShdw><a:reflection blurRad="6350" stA="50000" endA="300" endPos="55000" dir="5400000" sy="-100000" algn="bl" rotWithShape="0"/><a:softEdge rad="12700"/></a:effectLst>"#;
     let depth = r#"<a:scene3d><a:camera prst="perspectiveFront" fov="2700000"><a:rot lat="300000" lon="600000" rev="0"/></a:camera><a:lightRig rig="threePt" dir="t"><a:rot lat="0" lon="0" rev="1200000"/></a:lightRig></a:scene3d><a:sp3d extrusionH="76200" contourW="12700" prstMaterial="metal"><a:bevelT w="114300" h="38100" prst="artDeco"/><a:extrusionClr><a:schemeClr val="accent1"/></a:extrusionClr><a:contourClr><a:srgbClr val="00FF00"/></a:contourClr></a:sp3d>"#;
-    let line = r#"<a:ln w="28575" cap="rnd" cmpd="dbl"><a:solidFill><a:srgbClr val="1F3864"/></a:solidFill><a:prstDash val="dash"/><a:round/><a:headEnd type="oval" w="lg" len="lg"/><a:tailEnd type="triangle"/></a:ln>"#;
+    let line = r#"<a:ln w="28575" cap="rnd" cmpd="dbl"><a:solidFill><a:srgbClr val="1F3864"/></a:solidFill><a:prstDash val="dash"/><a:bevel/><a:headEnd type="oval" w="lg" len="lg"/><a:tailEnd type="triangle"/></a:ln>"#;
     let gradient = r#"<a:gradFill flip="none" rotWithShape="1"><a:gsLst><a:gs pos="0"><a:srgbClr val="FFFFFF"/></a:gs><a:gs pos="100000"><a:srgbClr val="336699"/></a:gs></a:gsLst><a:lin ang="2700000" scaled="1"/><a:tileRect/></a:gradFill>"#;
     let style = r#"<p:style><a:lnRef idx="1"><a:schemeClr val="accent1"/></a:lnRef><a:fillRef idx="2"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="3"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></p:style>"#;
     let hidden = format!(
@@ -120,7 +120,7 @@ fn shapes_slide() -> RawSlide {
 fn table() -> String {
     let border = |side: &str, w: u32| {
         format!(
-            r#"<a:{side} w="{w}" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="808080"/></a:solidFill><a:prstDash val="solid"/></a:{side}>"#
+            r#"<a:{side} w="{w}" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:srgbClr val="808080"/></a:solidFill><a:prstDash val="sysDash"/></a:{side}>"#
         )
     };
     let sides: String = ["lnL", "lnR", "lnT", "lnB", "lnTlToBr", "lnBlToTr"].iter().map(|s| border(s, 12700)).collect();

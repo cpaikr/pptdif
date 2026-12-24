@@ -184,12 +184,17 @@ fn look_properties(sa: &Shape, sb: &Shape, inherited: bool, work: &Work<'_>) -> 
     // would inherit.
     let inherited_paint = inherited || sa.style.is_some() != sb.style.is_some();
     let (fa, fb) = (&sa.effective_fill, &sb.effective_fill);
-    if (sa.fill != sb.fill || inherited_paint) && fa != fb {
+    let (painted_a, painted_b) = (&sa.painted, &sb.painted);
+    if (sa.fill != sb.fill || inherited_paint) && fa != fb && painted_a.0 != painted_b.0 {
         props.push(Property::new("fill", fa.as_deref(), fb.as_deref()));
     }
     let (la, lb) = (&sa.effective_line, &sb.effective_line);
     let invisible = |l: &Option<Line>| l.as_ref().is_some_and(Line::is_none) && !work.template;
-    if (sa.line != sb.line || inherited_paint) && la != lb && !(invisible(la) && invisible(lb)) {
+    if (sa.line != sb.line || inherited_paint)
+        && la != lb
+        && painted_a.1 != painted_b.1
+        && !(invisible(la) && invisible(lb))
+    {
         props.push(Property::new("line", line_json(la.as_ref()), line_json(lb.as_ref())));
     }
     props.extend(work.names.differences(&sa.look, &sb.look));

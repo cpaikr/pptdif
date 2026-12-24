@@ -243,7 +243,7 @@ fn the_formatting_of_replaced_words_is_compared() {
     let bold = r#"b="1" sz="2000""#;
     assert_eq!(
         formatting(&written(&[&run("", "3")]), &written(&[&run(bold, "5")])),
-        [r#"3 => 5: bold null => "1", size null => "20pt""#]
+        [r#"3 => 5: bold "0" => "1", size null => "20pt""#]
     );
     // In a sentence, joined with what follows and differs in the same way.
     let sentence = |figure: &str, tail: &str, format: &str| {
@@ -253,7 +253,7 @@ fn the_formatting_of_replaced_words_is_compared() {
     };
     assert_eq!(
         formatting(&sentence("40", " metres", ""), &sentence("55", " metres", bold)),
-        [r#"40 metres => 55 metres: bold null => "1", size null => "20pt""#]
+        [r#"40 metres => 55 metres: bold "0" => "1", size null => "20pt""#]
     );
     // What differs in the words around them goes on over them where they
     // say nothing: here the old ones don't agree.
@@ -263,13 +263,13 @@ fn the_formatting_of_replaced_words_is_compared() {
     let old = [run(r#"i="1""#, "forty"), run("", " odd"), run("", " metres")].concat();
     assert_eq!(
         formatting(&mixed(&old, ""), &mixed(&run(r#"i="1""#, "fifty feet"), r#"i="1""#)),
-        [r#"The tower stands … above ground today => The tower stands … above ground today: italic null => "1""#]
+        [r#"The tower stands … above ground today => The tower stands … above ground today: italic "0" => "1""#]
     );
     // A property counts where the words of each side agree on it.
     let old = [run(r#"b="1" sz="2000""#, "forty"), run(r#"b="1" sz="1200""#, " metres")].concat();
     assert_eq!(
         formatting(&written(&[&old]), &written(&[&run("", "nothing")])),
-        [r#"forty metres => nothing: bold "1" => null"#]
+        [r#"forty metres => nothing: bold "1" => "0""#]
     );
     // Words that only one side has are held against nothing.
     let added = [run("", "The tower stands above ground"), run(bold, " today")].concat();
@@ -283,7 +283,7 @@ fn a_formatted_field_reads_as_its_kind() {
             .replace("<a:rPr/>", &format!("<a:rPr {format}/>"));
         written(&[&[run(format, "Page "), number].concat()])
     };
-    assert_eq!(formatting(&field(""), &field(r#"b="1""#)), [r#"Page [slidenum] => Page [slidenum]: bold null => "1""#]);
+    assert_eq!(formatting(&field(""), &field(r#"b="1""#)), [r#"Page [slidenum] => Page [slidenum]: bold "0" => "1""#]);
 }
 
 /// A line to sign on is blank text that is underlined.
@@ -429,9 +429,7 @@ fn a_tables_grid_and_its_cells_borders_and_margins_are_compared() {
     );
     // Within the tolerance a width is the same.
     assert_eq!(said_of(&[(FRAMES, r#"<a:gridCol w="1828800"/>"#, r#"<a:gridCol w="1828900"/>"#)]), [""; 0]);
-    let border = |w: u32| {
-        format!("ln(algn=ctr,cap=flat,cmpd=sng,w={w}){{solidFill{{srgbClr(val=808080){{}}}}prstDash(val=solid){{}}}}")
-    };
+    let border = |w: u32| format!("ln(w={w}){{solidFill{{srgbClr(val=808080){{}}}}prstDash(val=sysDash){{}}}}");
     let looks = [
         (FRAMES, r#"<a:lnL w="12700""#, r#"<a:lnL w="38100""#),
         (FRAMES, r#"marL="45720""#, r#"marL="0""#),
@@ -643,7 +641,7 @@ fn formatting_compares_where_a_changed_paragraph_still_says_the_same() {
     assert_mirrors(&base, &other);
     let [format] = of(&c, Kind::Format)[..] else { panic!("{:?}", said(&c)) };
     assert_eq!(format.base.as_ref().unwrap().text.as_deref(), Some("year to June"));
-    assert_eq!((of(&c, Kind::Text).len(), said(&c)), (1, vec![r#"format bold: null => "1""#.to_owned()]));
+    assert_eq!((of(&c, Kind::Text).len(), said(&c)), (1, vec![r#"format bold: "0" => "1""#.to_owned()]));
 }
 
 #[test]

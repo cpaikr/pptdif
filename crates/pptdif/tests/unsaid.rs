@@ -166,6 +166,10 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "minorFont/cs",
         ],
     ),
+    (
+        "what a shape and its text are without being told so, where nothing says otherwise",
+        &["slide: spPr/noFill/", "slide: lvl2pPr/buNone/", "slide: buClrTx/"],
+    ),
     ("0, 0 is where something without a position is", &["xfrm/off", "xfrm/chOff"]),
     ("the group around all shapes of a slide", &["spTree/nvGrpSpPr/*", "spTree/grpSpPr/*"]),
     ("the position its placeholder has as well", &["slide: spPr/xfrm"]),

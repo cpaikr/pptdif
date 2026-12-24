@@ -523,7 +523,7 @@ fn a_cells_own_list_style_formats_its_text() {
     let bare = base.replace("<a:lstStyle/>", "");
     let styled = bare.replacen("<a:bodyPr/>", &format!("<a:bodyPr/>{list}"), 1);
     let (a, b) = (deck(vec![one(&bare)]), deck(vec![one(&styled)]));
-    let expected = [r#"format align: null => "ctr""#, r#"format bold: null => "1""#, r#"format size: null => "32pt""#];
+    let expected = [r#"format align: "l" => "ctr""#, r#"format bold: null => "1""#, r#"format size: null => "32pt""#];
     assert_eq!(said(&compare(&a, &b)), expected);
     assert_mirrors(&a, &b);
     let first = of(&compare(&a, &b), Kind::Format)[0].base.clone().unwrap();

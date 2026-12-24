@@ -164,6 +164,9 @@ pub struct Geometry {
     pub child: Option<(i64, i64, i64, i64)>,
 }
 
+/// How a fill that isn't there is described.
+pub(crate) const NO_FILL: &str = "noFill{}";
+
 /// A shape's line (`a:ln`), by part: a placeholder that writes only the
 /// colour keeps the width its layout gives it. `Display` is the canonical
 /// description.
@@ -190,8 +193,30 @@ impl Line {
 
     /// Written as no line, whatever its width.
     pub(crate) fn is_none(&self) -> bool {
-        self.parts.get(&0).is_some_and(|fill| fill.starts_with("noFill"))
+        self.parts.get(&0).is_some_and(|fill| fill == NO_FILL)
     }
+
+    pub(crate) fn has_fill(&self) -> bool {
+        self.parts.contains_key(&0)
+    }
+
+    /// Takes out what a line is without being told so: solid, single, flat at
+    /// its ends and round at its corners, centred on the outline, without
+    /// arrowheads, and not drawn at all. Only for a line that has taken what
+    /// it leaves out from wherever it does.
+    pub(crate) fn leave_out_defaults(&mut self) {
+        self.attributes.retain(|name, value| !Self::DEFAULTS.contains(&(name, value)));
+        self.parts.retain(|&part, value| match part {
+            0 => value != NO_FILL,
+            1 => value != "prstDash(val=solid){}",
+            2 => value != "round{}",
+            // The length and width of no arrowhead.
+            3 | 4 => value.contains("type="),
+            _ => true,
+        });
+    }
+
+    const DEFAULTS: [(&str, &str); 3] = [("algn", "ctr"), ("cap", "flat"), ("cmpd", "sng")];
 
     /// Fills in what `from` has that this line lacks.
     pub(crate) fn inherit(&mut self, from: &Self) {
@@ -222,6 +247,8 @@ impl std::fmt::Display for Line {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShapeStyle {
     pub line: Option<String>,
+    /// Which of the theme's lines `line` is, from 1.
+    pub line_index: Option<usize>,
     pub fill: Option<String>,
     pub effect: Option<String>,
     pub font: Option<String>,
@@ -383,6 +410,9 @@ pub struct Shape {
     /// a `style`, which comes first. What a style gives is in `style`.
     pub effective_fill: Option<String>,
     pub effective_line: Option<Line>,
+    /// The fill and the line in effect without what says nothing: two shapes
+    /// that have the same here look the same, however they write it.
+    pub(crate) painted: (Option<String>, Line),
     /// The text body of an autoshape or text box, when it has one.
     pub text: Option<Vec<Paragraph>>,
     /// The box around that text (`a:bodyPr`) as written: anchoring, insets,
@@ -418,6 +448,7 @@ impl Shape {
             style: None,
             effective_fill: None,
             effective_line: None,
+            painted: (None, Line::default()),
             text: None,
             text_box: Arc::default(),
             effective_text_box: Arc::default(),
@@ -540,6 +571,8 @@ pub struct Theme {
     /// Fonts by script (`majorFont.Hang`), and the line, fill, and effect
     /// styles.
     pub styles: Format,
+    /// The line styles by part, for the shapes whose style names one.
+    pub(crate) lines: Vec<Line>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

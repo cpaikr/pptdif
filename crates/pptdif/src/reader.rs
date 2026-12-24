@@ -17,10 +17,11 @@ use dif_core::align::fnv;
 use dif_core::package::{self, Package, Relationship, Relationships};
 use dif_core::xml::{Element, Event, Parser};
 
+use crate::inherit::{NO_SPACE, TEXT_BOX_DEFAULTS};
 use crate::model::{
     CUSTOM_SHOWS, Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line,
-    Master, MasterDef, Page, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, ShapeStyle,
-    Size, Slide, TABLE_OPTIONS, THEME_COLORS, Table, TableStyle, Template, Theme, Warning,
+    Master, MasterDef, NO_FILL, Page, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind,
+    ShapeStyle, Size, Slide, TABLE_OPTIONS, THEME_COLORS, Table, TableStyle, Template, Theme, Warning,
 };
 use crate::node::{self, Attribute, File, FileContent, Hash, Node, Reference, Source, Target, settled};
 use crate::{Error, ErrorCode, animation};
@@ -151,6 +152,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         files: HashMap::new(),
         drawings: HashMap::new(),
         authors: HashMap::new(),
+        ornate_styles: HashSet::new(),
         unread: Vec::new(),
     };
     let mut presentation = reader.presentation(&main, format)?;
@@ -271,6 +273,9 @@ struct Reader<'p, R> {
     drawings: HashMap<String, Arc<HashMap<String, String>>>,
     /// Comment authors: `m:<guid>` for modern comments, `l:<id>` for legacy.
     authors: HashMap<String, String>,
+    /// The table styles, by GUID in upper case, that dash a border, double it,
+    /// or give it anything else that a cell can turn off.
+    ornate_styles: HashSet<String>,
     /// Files that are there and could not be read.
     unread: Vec<String>,
 }
@@ -284,7 +289,7 @@ impl<R: Read + Seek> Reader<'_, R> {
     }
 
     /// An element's attributes, each relationship id with what it stands
-    /// for.
+    /// for, and without a default that is written out.
     fn start(&mut self, rels: &Relationships, e: Element) -> Result<Node, Error> {
         let mut attrs = Vec::with_capacity(e.attrs.len());
         for a in e.attrs {
@@ -293,7 +298,8 @@ impl<R: Read + Seek> Reader<'_, R> {
                 Some(rel) => Some(self.target(rel)?),
                 None => self.named(&e.name, &a.name, &a.value),
             };
-            attrs.push(Attribute { name: a.name, value: a.value, prefixed: a.prefixed, target });
+            let value = if a.prefixed { Some(a.value) } else { node::settled_attribute(&e.name, &a.name, a.value) };
+            attrs.extend(value.map(|value| Attribute { name: a.name, value, prefixed: a.prefixed, target }));
         }
         Ok(Node { name: e.name, attrs, ..Node::default() })
     }
@@ -553,6 +559,10 @@ impl<R: Read + Seek> Reader<'_, R> {
         self.template.default_style = std::mem::take(&mut listing.default_style);
         self.read_authors(&rels)?;
 
+        let table_styles = match rels.part("tableStyles") {
+            Some(rel) => self.table_styles(&rel.target)?,
+            None => BTreeMap::new(),
+        };
         let mut masters = Vec::new();
         // A master listed twice is read once.
         let mut seen = HashSet::new();
@@ -562,10 +572,6 @@ impl<R: Read + Seek> Reader<'_, R> {
             let Some(rel) = rels.get(rid).filter(|r| r.kind == "slideMaster" && !r.external) else { continue };
             masters.push(self.master(&rel.target)?);
         }
-        let table_styles = match rels.part("tableStyles") {
-            Some(rel) => self.table_styles(&rel.target)?,
-            None => BTreeMap::new(),
-        };
         let mut slides = Vec::new();
         for (id, part) in &listing.slides {
             let mut slide = self.slide(part, *id)?;
@@ -774,6 +780,9 @@ impl<R: Read + Seek> Reader<'_, R> {
             // Without an id no table has it.
             let Some(id) = style.attr("styleId") else { continue };
             let name = style.attr("styleName").unwrap_or_default();
+            if !plain_borders(&style) {
+                self.ornate_styles.insert(id.to_uppercase());
+            }
             let mut look = Format::new();
             node::rest(&mut look, "", style);
             self.budget.take_n(1 + look.len())?;
@@ -1056,6 +1065,9 @@ impl<R: Read + Seek> Reader<'_, R> {
                 ("bgFillStyleLst", "backgroundStyle"),
             ] {
                 for (i, style) in scheme.child(list).into_iter().flat_map(|l| l.children).enumerate() {
+                    if name == "lineStyle" {
+                        theme.lines.push(line(&style));
+                    }
                     theme.styles.insert(format!("{name}[{}]", i + 1).into(), settled(style.describe()));
                 }
             }
@@ -1415,6 +1427,7 @@ impl<R: Read + Seek> Reader<'_, R> {
     fn table(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Table, Error> {
         let mut table = Table::default();
         let mut look = Format::new();
+        let mut plain = true;
         let mut left = self.start(xml.rels, e)?;
         while let Some(e) = xml.child()? {
             if e.name == "tr" {
@@ -1424,7 +1437,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                 let mut cells = Vec::new();
                 while let Some(e) = xml.child()? {
                     if e.name == "tc" {
-                        cells.push(self.cell(xml, e)?);
+                        cells.push(self.cell(xml, e, plain)?);
                     } else {
                         let node = self.node(xml, e)?;
                         row.children.push(node);
@@ -1439,6 +1452,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                 "tblPr" => {
                     table.options = TABLE_OPTIONS.map(|name| node.flag(name).unwrap_or(false));
                     table.style = node.child("tableStyleId").map(|id| id.text.trim().to_uppercase());
+                    plain = table.style.as_ref().is_none_or(|id| !self.ornate_styles.contains(id));
                     table.fill = node.one_of(FILLS).map(|fill| settled(fill.describe()));
                     node::rest(&mut look, "", node);
                 }
@@ -1457,7 +1471,8 @@ impl<R: Read + Seek> Reader<'_, R> {
         Ok(table)
     }
 
-    fn cell(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Cell, Error> {
+    /// A cell of a table whose style has `plain` borders.
+    fn cell(&mut self, xml: &mut Source<'_>, e: Element, plain: bool) -> Result<Cell, Error> {
         self.budget.take()?;
         let mut left = self.start(xml.rels, e)?;
         // Both flags are taken, whatever the first one says.
@@ -1481,13 +1496,14 @@ impl<R: Read + Seek> Reader<'_, R> {
                 left.put(body.left);
                 // `tcPr` decides on the box around a cell's text; what is
                 // written here all the same counts like everything else.
-                look.extend(body.text_box.into_iter().map(|(k, v)| (format!("textBox.{k}").into(), v)));
+                let said = body.text_box.into_iter().filter(|(k, v)| !TEXT_BOX_DEFAULTS.contains(&(k, v)));
+                look.extend(said.map(|(k, v)| (format!("textBox.{k}").into(), v)));
                 continue;
             }
             let mut node = self.node(xml, e)?;
             if node.name == "tcPr" {
                 cell.fill = node.one_of(FILLS).map(|fill| settled(fill.describe()));
-                cell_look(&mut node, &mut look);
+                cell_look(&mut node, plain, &mut look);
                 node::rest(&mut look, "", node);
             } else {
                 left.children.push(node);
@@ -1724,7 +1740,7 @@ fn frame_kind(uri: &str) -> ShapeKind {
 }
 
 /// Fill elements of a shape's properties.
-const FILLS: &[&str] = &["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"];
+pub(crate) const FILLS: &[&str] = &["noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"];
 
 /// What names a shape (`nvSpPr` and its like): its id, name, placeholder,
 /// alternative text, links, and media.
@@ -1855,12 +1871,17 @@ fn line(node: &Node) -> Line {
 
 /// Takes the references of a shape style (`p:style`).
 fn shape_style(node: &mut Node) -> ShapeStyle {
+    let mut line_index = None;
     let mut slot = |name: &str| {
         let own = node.child(name)?;
+        if name == "lnRef" {
+            line_index = own.attrs.iter().find(|a| a.name == "idx").and_then(|a| a.value.parse().ok());
+        }
         let nothing = own.attrs.iter().any(|a| a.name == "idx" && a.value == "0");
         (!nothing).then(|| own.describe())
     };
-    ShapeStyle { line: slot("lnRef"), fill: slot("fillRef"), effect: slot("effectRef"), font: slot("fontRef") }
+    let (line, fill, effect, font) = (slot("lnRef"), slot("fillRef"), slot("effectRef"), slot("fontRef"));
+    ShapeStyle { line_index: line_index.filter(|_| line.is_some()), line, fill, effect, font }
 }
 
 /// Takes the guides that adjust a preset (`a:avLst`), by their names.
@@ -1885,8 +1906,8 @@ fn text_box(mut node: Node) -> Format {
         node.put(fit);
     }
     if let Some(mut warp) = node.child("prstTxWarp") {
-        // PowerPoint writes `textNoShape` for text that is not bent.
-        format.extend(warp.attr("prst").filter(|w| w != "textNoShape").map(|w| ("warp".into(), w)));
+        // `textNoShape` for text that is not bent, whatever the layout says.
+        format.extend(warp.attr("prst").map(|w| ("warp".into(), w)));
         adjustments(&mut warp, "warp", &mut format);
         node.put(warp);
     }
@@ -1906,10 +1927,28 @@ const CELL_DEFAULTS: [(&str, &str); 8] = [
     ("horzOverflow", "clip"),
 ];
 
+/// Whether the borders of a table's style say nothing of their ends, their
+/// dashes, and the like. One taken from the theme may.
+fn plain_borders(style: &Node) -> bool {
+    if style.name == "lnRef" {
+        return false;
+    }
+    let mut plain = true;
+    if style.name == "ln" {
+        let mut own = line(style);
+        own.parts.remove(&0);
+        own.attributes.remove("w");
+        own.leave_out_defaults();
+        plain = own == Line::default();
+    }
+    plain && style.children.iter().all(plain_borders)
+}
+
 /// Takes a cell's borders, margins, anchoring, and text direction. One that
 /// is written as it would be anyway is left out (borders and the default
-/// margins are unverified; TODO.md).
-fn cell_look(node: &mut Node, look: &mut Format) {
+/// margins are unverified; TODO.md): a border's own defaults only where the
+/// table's style has `plain` ones, which it would take otherwise.
+fn cell_look(node: &mut Node, plain: bool, look: &mut Format) {
     for (name, key) in [
         ("lnL", "borderLeft"),
         ("lnR", "borderRight"),
@@ -1919,7 +1958,16 @@ fn cell_look(node: &mut Node, look: &mut Format) {
         ("lnBlToTr", "borderDiagonalUp"),
     ] {
         if let Some(border) = node.child(name) {
-            look.insert(key.into(), line(&border).to_string());
+            let mut border = line(&border);
+            if plain {
+                let hidden = border.is_none();
+                border.leave_out_defaults();
+                // No border is something to say: the style may have one.
+                if hidden {
+                    border.parts.insert(0, NO_FILL.to_owned());
+                }
+            }
+            look.insert(key.into(), border.to_string());
         }
     }
     for (name, key) in [
@@ -1940,6 +1988,14 @@ fn cell_look(node: &mut Node, look: &mut Format) {
     }
 }
 
+/// The space before or after a paragraph. None is none in percent as in
+/// points.
+fn spacing(node: &Node) -> String {
+    let nothing = |c: &Node| c.attrs.iter().all(|a| a.name == "val" && a.value == "0");
+    let nothing = !node.children.is_empty() && node.children.iter().all(nothing);
+    if nothing { NO_SPACE.to_owned() } else { node.describe_inside() }
+}
+
 /// Paragraph properties (`a:pPr`, a level of a list style) and the run
 /// properties they hold.
 fn paragraph_format(mut node: Node) -> LevelStyle {
@@ -1955,8 +2011,8 @@ fn paragraph_format(mut node: Node) -> LevelStyle {
                 continue;
             }
             "lnSpc" => ("lineSpacing", child.describe_inside()),
-            "spcBef" => ("spaceBefore", child.describe_inside()),
-            "spcAft" => ("spaceAfter", child.describe_inside()),
+            "spcBef" => ("spaceBefore", spacing(&child)),
+            "spcAft" => ("spaceAfter", spacing(&child)),
             "buClr" => ("bulletColor", child.describe_inside()),
             "buClrTx" => ("bulletColor", "text".to_owned()),
             "buSzTx" => ("bulletSize", "text".to_owned()),
