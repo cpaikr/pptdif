@@ -37,7 +37,10 @@ Start broad, then narrow:
    On Windows with PowerPoint installed it draws the changed
    slides as PowerPoint renders them, which takes about a minute; add
    `--no-images` for a quick schematic report. Without PowerPoint the report
-   is schematic and carries an `images_unavailable` warning.
+   is schematic and carries an `images_unavailable` warning, which names the
+   slides where PowerPoint drew only some. `copy_left_behind` names a folder
+   with copies of both decks that could not be removed: have the user close
+   PowerPoint and delete it.
 
 `--tolerance PT` (default 0.5) ignores smaller nudges of position and size.
 `--align position` pairs slide n with slide n when the user explicitly wants

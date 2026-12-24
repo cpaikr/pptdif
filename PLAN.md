@@ -164,6 +164,22 @@ order. What is said here on how to fix them is decided, but not yet tried.
   ([TODO.md](TODO.md#verification)). Nothing is tagged: the owner pushes the
   tag.
 - That slide export through COM renders hidden slides and honours the slide size.
+- PowerPoint drawing a report's slides, whose script was rewritten without a
+  Windows to run it on. What to try with `compare A B --format html -o FILE`, and
+  what should come of it:
+  - two ordinary decks: every changed slide has its image, PowerPoint is gone
+    afterwards, and `%TEMP%` holds no `pptdif-images-` folder;
+  - a `.pptm`, a `.potx`, and a `.ppsx`: the same, no macro ran, and PowerPoint's
+    own macro setting (File > Options > Trust Center) is as before;
+  - another presentation open in PowerPoint meanwhile, and one of the two decks
+    itself: both stay open, unsaved work included;
+  - a deck that PowerPoint offers to repair: `images_unavailable` names its
+    slides, and the other deck keeps its images;
+  - a dialog left open in PowerPoint: the command ends after some minutes, and
+    either the copies are closed and the folder is gone, or `copy_left_behind`
+    names it;
+  - decks saved from an e-mail or from the web, which PowerPoint opens protected;
+  - more than 100 changed slides, for the time it takes.
 
 ## Decisions
 
@@ -412,7 +428,8 @@ exit codes are `dif-cli`'s.
 xldif's contract version 1: one newline-terminated stdout document (the
 envelope `{ok, command, result, warnings, error, metadata}`, or plain text
 for help, `--version`, and `--format text`), stderr empty, exit 0/1/2, and
-the same error codes, with `powerpoint_failed` in place of `excel_failed`.
+the same error codes without `excel_failed`: a report doesn't fail for want of
+PowerPoint, it is schematic and has a warning.
 `metadata` is `{tool: "pptdif", version, contract}`.
 
 ## Update checks
@@ -574,8 +591,9 @@ only the releases after v0.0.18.
   shapes are outlined over them, placed from their geometry scaled by the
   slide size. Outlines need the resolved geometry: inherited placeholder
   positions and group transforms (`chOff`, `chExt`) applied.
-- **Without PowerPoint:** a schematic slide, shape outlines at their
-  positions with their text, with a warning naming the fallback.
+- **Without PowerPoint,** or where it gave no image of a slide: a schematic
+  slide, shape outlines at their positions with their text, with a warning that
+  names the slides.
 - **Differences on the slides:** there is no separate change list. Every
   change is drawn where it sits on both slides: a changed shape, paragraph
   (changed words marked), or table cell (the table is drawn as a grid from
@@ -661,7 +679,6 @@ pedantic, tests, and a CLI smoke run.
 - **Overlay accuracy.** Rotated shapes, nested groups, and inherited
   positions all move outlines; check them against exported images.
 - **PowerPoint automation.** Protected View, modal dialogs, a deck already
-  open, and export speed. Each failure is `powerpoint_failed` with a hint,
-  never a hang.
+  open, and export speed. Each failure is a warning, never a hang.
 - **Report size.** Slide images embedded as data URIs can make a large
   deck's report heavy.

@@ -5,7 +5,6 @@ use std::path::Path;
 
 use dif_cli::{Failure, Output, release_check, upgrade};
 use pptdif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Property, Side, Status, Summary};
-use pptdif::html::Images;
 use pptdif::model::Presentation;
 use pptdif::views::{self, Inspection, TextListing};
 use pptdif::{Error, ErrorCode};
@@ -133,14 +132,11 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                     };
                     // PowerPoint draws the changed slides unless --no-images
                     // asks for the schematic.
-                    let images = (!no_images).then(|| {
-                        powerpoint::slide_images(&base, &other, &selected, &a, &b)
-                            .unwrap_or_else(|why| Images { why: Some(why), ..Images::default() })
-                    });
-                    if let Some(images) = &images {
-                        warnings.extend(warnings::of_images(images, &selected, &names));
+                    let drawn = (!no_images).then(|| powerpoint::slide_images(decks, [&a, &b], &selected));
+                    if let Some(drawn) = &drawn {
+                        warnings.extend(warnings::of_images(&drawn.images, drawn.left.as_deref(), &selected, &names));
                     }
-                    pptdif::html::render(&selected, &a, &b, images.as_ref())
+                    pptdif::html::render(&selected, &a, &b, drawn.as_ref().map(|drawn| &drawn.images))
                 }
             };
             output::write(&path, decks, force, &document)?;

@@ -95,7 +95,7 @@ the CLI. See [PLAN.md](PLAN.md).
   positions and row and column sizes PowerPoint reports after rendering.
   Grouped tables and tables without matching measurements use the saved
   layout. With `--no-images`, or without PowerPoint, slides are drawn
-  schematically. The report never
+  schematically, and so is a single slide that PowerPoint gives no image of. The report never
   replaces a compared deck, and replaces another file only with `--force`,
   which leaves the old one where writing fails. Its folder has to exist.
 

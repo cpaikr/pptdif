@@ -98,9 +98,13 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   version before it replaces this one.
 
   PowerPoint ([powerpoint.rs](crates/pptdif-cli/src/powerpoint.rs)) draws the
-  HTML report's slides (unless `--no-images`): hidden, it opens both decks
-  read-only in one session and exports the changed slides as PNG into a
-  scratch folder removed before the command returns. After each export it
+  HTML report's slides (unless `--no-images`): hidden and with macros off, it
+  opens a copy of each deck read-only in one session and exports the changed
+  slides as PNG into a scratch folder removed before the command returns. The
+  time it gets grows with the number of slides. Where that runs out, a second
+  script closes the copies, and a warning names the scratch folder if it still
+  can't be removed. A slide without an image is drawn schematically and named in
+  a warning; the others keep theirs. After each export PowerPoint
   measures top-level tables in EMU. The HTML renderer matches these
   measurements by deck, slide and shape id and uses them only when the grid
   dimensions agree. The comparison and schematic views always use the saved

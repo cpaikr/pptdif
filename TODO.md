@@ -84,14 +84,6 @@ missing one has landed.
 
 ### Found by reading only
 
-47. PowerPoint opens a copy named `deck.pptx` whatever the deck was. It may
-    refuse a `.pptm`, a template, or a show under that name.
-48. The script that drives PowerPoint doesn't turn macros off
-    (`AutomationSecurity`), so a deck's own code may run while it is drawn.
-49. When the time limit ends PowerShell, PowerPoint may keep the copied deck
-    open, so the copy stays in the temporary folder without a word.
-50. The limit is 300 s whatever the number of slides, and one missing image
-    drops all of them.
 51. Members of a rotated or flipped group are drawn as if it were not.
 53. Comments in the code describe an older state: `model.rs`'s header, the note
     on equations in `read_text_body`.

@@ -77,8 +77,9 @@ pub fn of_comparison(comparison: &Comparison, decks: [&Presentation; 2], names: 
     out
 }
 
-/// Of the slide images of a report.
-pub fn of_images(images: &Images, comparison: &Comparison, names: &[String; 2]) -> Vec<Warning> {
+/// Of the slide images of a report, and of the folder that `left` names, where
+/// the copies of the decks that were made for them could not be removed.
+pub fn of_images(images: &Images, left: Option<&Path>, comparison: &Comparison, names: &[String; 2]) -> Vec<Warning> {
     let mut out = Vec::new();
     if !(images.base.is_empty() && images.other.is_empty()) {
         out.push(Warning::new("rendered_by_powerpoint", "changed slides are drawn as PowerPoint renders them"));
@@ -95,6 +96,13 @@ pub fn of_images(images: &Images, comparison: &Comparison, names: &[String; 2]) 
             let message = format!("{noun} {} of {name} {verb} drawn schematically: {why}", numbers(slides));
             out.push(Warning { deck: Some(side), ..Warning::new("images_unavailable", message) });
         }
+    }
+    if let Some(folder) = left {
+        let message = format!(
+            "copies of the compared decks could not be removed: close PowerPoint and delete the folder {}",
+            folder.display()
+        );
+        out.push(Warning::new("copy_left_behind", message));
     }
     out
 }
@@ -117,25 +125,28 @@ mod tests {
         };
         let comparison = diff::compare("a", &deck("Old"), "b", &deck("New"), CompareOptions::default());
         let names = deck_names(["v1.pptx", "v2.pptx"]);
-        let said = |base: &[usize], other: &[usize]| {
+        let said = |base: &[usize], other: &[usize], left: Option<&Path>| {
             let images = |slides: &[usize]| slides.iter().map(|&n| (n, SlideImage::default())).collect();
             let why = Some("PowerPoint is busy".to_owned());
             let images = Images { base: images(base), other: images(other), why };
-            let warnings = of_images(&images, &comparison, &names);
+            let warnings = of_images(&images, left, &comparison, &names);
             warnings.into_iter().map(|w| (w.code, w.message, w.deck)).collect::<Vec<_>>()
         };
         let drawn =
             || ("rendered_by_powerpoint", "changed slides are drawn as PowerPoint renders them".to_owned(), None);
         let without = |message: &str, deck| ("images_unavailable", format!("{message}: PowerPoint is busy"), deck);
-        assert_eq!(said(&[1, 2, 3, 4], &[1, 2, 3, 4]), [drawn()]);
-        assert_eq!(said(&[], &[]), [without("slides are drawn schematically", None)]);
+        assert_eq!(said(&[1, 2, 3, 4], &[1, 2, 3, 4], None), [drawn()]);
+        assert_eq!(said(&[], &[], None), [without("slides are drawn schematically", None)]);
         assert_eq!(
-            said(&[1], &[1, 2, 4]),
+            said(&[1], &[1, 2, 4], None),
             [
                 drawn(),
                 without("slides 2-4 of v1.pptx are drawn schematically", Some("base")),
                 without("slide 3 of v2.pptx is drawn schematically", Some("other")),
             ]
         );
+        let left = said(&[1, 2, 3, 4], &[1, 2, 3, 4], Some(Path::new("/tmp/pptdif-images-1")));
+        assert_eq!((left.len(), left[1].0), (2, "copy_left_behind"));
+        assert!(left[1].1.ends_with("delete the folder /tmp/pptdif-images-1"), "{}", left[1].1);
     }
 }
