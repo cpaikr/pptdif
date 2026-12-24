@@ -1,6 +1,6 @@
 //! Nothing that differs between two decks goes unsaid.
 //!
-//! Each distinct place in the XML of three decks is changed on its own: an
+//! Each distinct place in the XML of four decks is changed on its own: an
 //! attribute, a text, an element taken out. A comparison with the deck as it
 //! was must say something, both ways round. What may stay unsaid is in
 //! [`EXCUSED`], which is written apart from the list the reader goes by, so
@@ -9,13 +9,11 @@
 mod common;
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{assert_mirrored, compare, count};
 use pptdif::diff::SlidePair;
 use pptdif::model::Presentation;
-use pptdif_fixtures::{everything, members, stored};
+use pptdif_fixtures::{charts, everything, members, stored};
 
 /// The kinds of parts whose places all count but for [`EXCUSED`], by what
 /// their names hold.
@@ -30,17 +28,13 @@ const COUNTED: &[(&str, &str)] = &[
     ("ppt/authors.xml", "authors"),
     ("ppt/commentAuthors.xml", "authors"),
     ("ppt/tableStyles.xml", "tableStyles"),
+    ("ppt/charts/", "chart"),
+    ("ppt/drawings/drawing", "chartDrawing"),
+    ("ppt/theme/themeOverride", "themeOverride"),
 ];
 
 /// Parts that are compared as a whole so far: one change in each is enough.
-const WHOLE: &[&str] = &[
-    "ppt/charts/chart",
-    "ppt/drawings/",
-    "ppt/theme/themeOverride",
-    "ppt/diagrams/",
-    "ppt/ink/",
-    "ppt/activeX/activeX",
-];
+const WHOLE: &[&str] = &["ppt/diagrams/", "ppt/ink/", "ppt/activeX/activeX"];
 
 /// Parts that don't count at all, each with the reason.
 const UNCOUNTED_PARTS: &[(&str, &str)] = &[
@@ -48,8 +42,8 @@ const UNCOUNTED_PARTS: &[(&str, &str)] = &[
     ("ppt/notesMasters/", "how the notes pages look"),
     ("ppt/handoutMasters/", "how handouts look"),
     ("ppt/tags/", "what an add-in noted for itself"),
-    ("ppt/charts/style", "how a part added to the chart later would look"),
-    ("ppt/charts/colors", "how a part added to the chart later would look"),
+    ("ppt/charts/style", "the preset of the gallery that the chart's look was picked from"),
+    ("ppt/charts/colors", "the preset of the gallery that the chart's look was picked from"),
     ("ppt/presProps.xml", "how the show runs and prints"),
     ("ppt/viewProps.xml", "how the window looked"),
     ("docProps/", "properties of the document"),
@@ -64,7 +58,6 @@ const UNCOUNTED_FILES: &[(&str, &str)] = &[
         "ppt/drawings/vmlDrawing",
         "what PowerPoint 2007 draws; the picture of an object, or the picture and place of a control, that is there alone counts",
     ),
-    ("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", "the workbook behind a chart; the chart holds its figures"),
 ];
 
 /// What may stay unsaid, and why. An entry is the end of a place:
@@ -167,6 +160,12 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "majorFont/cs",
             "minorFont/ea",
             "minorFont/cs",
+            "themeElements/",
+            "txStyles/",
+            "cNvCxnSpPr/",
+            "chart: layout/",
+            "chart: txPr/p/pPr/defRPr/",
+            "chart: valScaling/",
         ],
     ),
     (
@@ -258,6 +257,43 @@ const EXCUSED: &[(&str, &[&str])] = &[
         "the number, date, and picture of a notes page",
         &["notes: spTree/sp", "notes: sp/txBody", "notes: txBody/p", "notes: p/fld/*"],
     ),
+    (
+        "a number that only the chart itself uses",
+        &[
+            "axId/*",
+            "crossAx/*",
+            "ser/idx/*",
+            "uniqueId/*",
+            "txfldGUID/*",
+            "axisId/*",
+            "chart: axis@id",
+            "series@uniqueId",
+            "series@formatIdx",
+        ],
+    ),
+    (
+        "where in the workbook a chart has its figures from",
+        &["chart: f/*", "chart: nf/*", "fullRef/*", "formulaRef/*", "levelRef/*"],
+    ),
+    ("how a chart prints", &["printSettings/*"]),
+    ("the language of a chart's program", &["chartSpace/lang/*"]),
+    ("only the rank of a series counts, and the last may have any number", &["ser/order", "ser/order@val"]),
+    (
+        "the points say how many there are, unless the last ones are empty",
+        &["ptCount", "tx/strRef/strCache/ptCount@val", "dlblFieldTableCache/ptCount@val"],
+    ),
+    ("the cells of a name are in the order of the file", &["tx/strRef/strCache/pt@idx"]),
+    ("dates count from 1900 where a chart doesn't say", &["chartSpace/date1904"]),
+    (
+        "labels that show nothing, as those of a plot without any, and the size that only a bubble has",
+        &["barChart/dLbls", "barChart/dLbls/showBubbleSize"],
+    ),
+    ("the style that older versions get is the same by another number", &["chartSpace/AlternateContent/Choice"]),
+    ("a title's text has it itself", &["title/tx/rich/p/pPr/defRPr@sz"]),
+    (
+        "the place on a chart that a shape's anchor gives in other units",
+        &["chartDrawing: sp/spPr/xfrm/off/*", "chartDrawing: sp/spPr/xfrm/ext/*"],
+    ),
 ];
 
 /// A place in a part, and what stands there: the bytes of an attribute's
@@ -303,9 +339,13 @@ fn spots(xml: &str) -> Vec<Spot> {
         let name = tag.split([' ', '/', '\n', '\r', '\t']).next().expect("a tag has a name");
         // A paragraph without text, a reference to no style, and what
         // PowerPoint takes of a block with a choice for PowerPoint 2007 have
-        // names of their own here.
+        // names of their own here. The paragraph that only says how a text of
+        // a chart is formatted is no such one, nor is its mark, where the
+        // newer charts have the formatting.
+        let formats = open.iter().any(|(name, _)| name == "txPr");
         let name_here = match local(name) {
-            "p" if !empty => {
+            "endParaRPr" if formats && xml.contains("<cx:chartSpace") => "markRPr",
+            "p" if !empty && !formats => {
                 let inside = &xml[end..end + xml[end..].find("</a:p>").expect("a paragraph ends")];
                 let says = inside.contains("<a:fld ") || inside.split("<a:t>").skip(1).any(|t| !t.starts_with('<'));
                 if says { "p" } else { "blank" }
@@ -405,6 +445,12 @@ struct Deck {
     read: Presentation,
 }
 
+/// The places of the decks in [`decks`].
+const SAVED: usize = 0;
+const STYLED: usize = 1;
+const EVERYTHING: usize = 2;
+const CHARTS: usize = 3;
+
 fn decks() -> Vec<Deck> {
     let saved = |name: &str| std::fs::read(format!("{}/../../fixtures/powerpoint/{name}", env!("CARGO_MANIFEST_DIR")));
     let one = |name, bytes: Vec<u8>| Deck { name, members: members(&bytes), read: pptdif::read_bytes(bytes).unwrap() };
@@ -412,6 +458,7 @@ fn decks() -> Vec<Deck> {
         one("powerpoint-saved.pptx", saved("powerpoint-saved.pptx").unwrap()),
         one("powerpoint-styled.pptx", saved("powerpoint-styled.pptx").unwrap()),
         one("everything", everything().to_bytes()),
+        one("charts", charts().to_bytes()),
     ]
 }
 
@@ -466,16 +513,9 @@ fn tries(decks: &[Deck]) -> Vec<Try> {
     out
 }
 
-/// A place whose edit went unsaid.
-struct Unsaid {
-    /// The leaves inside an element that was taken out.
-    inside: Vec<String>,
-    /// What stands there.
-    shown: String,
-}
-
 /// The slide that a part belongs to, by its place in the show: the slide's
-/// own part, or one that its relationships name (notes, comments, a chart).
+/// own part, or one that its relationships name (notes, comments, a chart), or
+/// those of such a part (a drawing on a chart).
 /// The files of these decks are numbered in the order of the show.
 fn slide_of(deck: &Deck, part: &str) -> Option<usize> {
     if part.starts_with("ppt/slideLayouts/") {
@@ -488,9 +528,11 @@ fn slide_of(deck: &Deck, part: &str) -> Option<usize> {
             let rels = std::str::from_utf8(bytes).unwrap();
             rels.contains(&format!("/{file}\""))
         };
-        let (rels, _) =
-            deck.members.iter().find(|(name, bytes)| name.starts_with("ppt/slides/_rels/") && names(bytes))?;
-        number(&rels.replace("_rels/", "").replace(".rels", ""))
+        let holders = ["ppt/slides/_rels/", "ppt/charts/_rels/"];
+        let (rels, _) = holders
+            .iter()
+            .find_map(|folder| deck.members.iter().find(|(name, bytes)| name.starts_with(folder) && names(bytes)))?;
+        slide_of(deck, &rels.replace("_rels/", "").replace(".rels", ""))
     })
 }
 
@@ -512,63 +554,85 @@ fn is_said(deck: &Deck, member: usize, content: Vec<u8>) -> bool {
     }
 }
 
-#[test]
-fn everything_that_differs_is_said_or_excused() {
+/// Walks the edits to one deck in parts of these kinds. The walks are tests of
+/// their own, so that they run at the same time.
+fn walk(deck: usize, kinds: impl Fn(&str) -> bool) {
     let decks = decks();
-    let tries = tries(&decks);
-    let next = AtomicUsize::new(0);
-    let unsaid: Mutex<BTreeMap<(&str, &str), Unsaid>> = Mutex::new(BTreeMap::new());
-    let broken: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..3 {
-            scope.spawn(|| {
-                while let Some(t) = tries.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let deck = &decks[t.deck];
-                    let xml = std::str::from_utf8(&deck.members[t.member].1).unwrap();
-                    let said = std::panic::catch_unwind(|| is_said(deck, t.member, edited(xml, &t.spot).into_bytes()));
-                    match said {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            let here: String = xml[t.spot.span.start..].chars().take(120).collect();
-                            let shown = format!("{}, {}: {here}", deck.name, deck.members[t.member].0);
-                            let mut inside = Vec::new();
-                            if t.spot.is_element() && !t.spot.is_leaf() {
-                                let within = |s: &Spot| {
-                                    s.is_leaf() && s.span.start >= t.spot.span.start && s.span.end <= t.spot.span.end
-                                };
-                                inside.extend(spots(xml).into_iter().filter(within).map(|s| s.place));
-                            }
-                            unsaid.lock().unwrap().insert((t.kind, t.spot.place.as_str()), Unsaid { inside, shown });
-                        }
-                        Err(_) => broken.lock().unwrap().push(format!("{} {}", deck.name, t.spot.place)),
-                    }
-                }
-            });
+    let tries: Vec<Try> = tries(&decks).into_iter().filter(|t| t.deck == deck && kinds(t.kind)).collect();
+    assert!(!tries.is_empty(), "there is nothing to edit");
+    let deck = &decks[deck];
+    let entries: Vec<&str> = EXCUSED.iter().flat_map(|(_, entries)| *entries).copied().collect();
+    let (mut unsaid, mut left, mut broken) = (0, Vec::new(), Vec::new());
+    for t in &tries {
+        let xml = std::str::from_utf8(&deck.members[t.member].1).unwrap();
+        let (kind, place) = (t.kind, &t.spot.place);
+        match std::panic::catch_unwind(|| is_said(deck, t.member, edited(xml, &t.spot).into_bytes())) {
+            Ok(true) => continue,
+            Ok(false) => unsaid += 1,
+            Err(_) => broken.push(place.as_str()),
         }
-    });
+        // Or it holds nothing but what may stay unsaid.
+        let within = |s: &Spot| s.is_leaf() && s.span.start >= t.spot.span.start && s.span.end <= t.spot.span.end;
+        let mut inside = spots(xml).into_iter().filter(|s| t.spot.is_element() && !t.spot.is_leaf() && within(s));
+        let is_excused = |place: &str| entries.iter().any(|entry| excuses(entry, kind, place));
+        let holds_nothing = inside.next().is_some_and(|s| is_excused(&s.place) && inside.all(|s| is_excused(&s.place)));
+        if !is_excused(place) && !holds_nothing {
+            let here: String = xml[t.spot.span.start..].chars().take(120).collect();
+            left.push(format!("{kind}: {place} ({}, {}: {here})", deck.name, deck.members[t.member].0));
+        }
+    }
+    println!("{} edits, {unsaid} unsaid", tries.len());
+    assert!(broken.is_empty(), "the comparison breaks a rule (see above) at:\n{}", broken.join("\n"));
+    left.dedup();
+    assert!(left.is_empty(), "{} places go unsaid:\n{}", left.len(), left.join("\n"));
+}
+
+fn is_chart(kind: &str) -> bool {
+    matches!(kind, "chart" | "chartDrawing" | "themeOverride")
+}
+
+#[test]
+fn what_differs_in_the_saved_deck_is_said_or_excused() {
+    walk(SAVED, |kind| !is_chart(kind));
+}
+
+#[test]
+fn what_differs_in_the_saved_chart_is_said_or_excused() {
+    walk(SAVED, is_chart);
+}
+
+#[test]
+fn what_differs_in_the_styled_deck_is_said_or_excused() {
+    walk(STYLED, |_| true);
+}
+
+#[test]
+fn what_differs_in_the_deck_of_everything_is_said_or_excused() {
+    walk(EVERYTHING, |_| true);
+}
+
+#[test]
+fn what_differs_in_the_deck_of_charts_is_said_or_excused() {
+    walk(CHARTS, |_| true);
+}
+
+/// An entry that excuses nothing would hide what goes missing later.
+#[test]
+fn every_excuse_is_needed() {
+    let decks = decks();
     let parts: Vec<&str> = decks.iter().flat_map(|d| d.members.iter().map(|(name, _)| name.as_str())).collect();
     for (part, _) in UNCOUNTED_PARTS.iter().chain(UNCOUNTED_FILES) {
         assert!(parts.iter().any(|name| name.starts_with(part)), "no deck has {part}");
     }
-    let unsaid = unsaid.into_inner().unwrap();
-    let entries: Vec<&str> = EXCUSED.iter().flat_map(|(_, entries)| *entries).copied().collect();
-    let mut used: HashSet<&str> = HashSet::new();
-    let mut left: Vec<String> = Vec::new();
-    for ((kind, place), Unsaid { inside, shown }) in &unsaid {
-        let excused: Vec<&str> = entries.iter().copied().filter(|e| excuses(e, kind, place)).collect();
-        // Or it holds nothing but what may stay unsaid.
-        let holds = |leaf: &String| entries.iter().any(|e| excuses(e, kind, leaf));
-        if excused.is_empty() && (inside.is_empty() || !inside.iter().all(holds)) {
-            left.push(format!("{kind}: {place} ({shown})"));
-        }
-        used.extend(excused);
-    }
-    let idle: Vec<&&str> = entries.iter().filter(|e| !used.contains(*e)).collect();
-    println!("{} edits, {} places unsaid", tries.len(), unsaid.len());
-    println!("LEFT\n{}\nEND", left.join("\n"));
-    let broken = broken.into_inner().unwrap();
-    assert!(broken.is_empty(), "the comparison breaks a rule (see above) at:\n{}", broken.join("\n"));
-    assert!(left.is_empty(), "{} places go unsaid:\n{}", left.len(), left.join("\n"));
+    let tries = tries(&decks);
+    let is_unsaid = |t: &&Try| {
+        let deck = &decks[t.deck];
+        let xml = std::str::from_utf8(&deck.members[t.member].1).unwrap();
+        !is_said(deck, t.member, edited(xml, &t.spot).into_bytes())
+    };
+    let needed = |entry: &str| tries.iter().filter(|t| excuses(entry, t.kind, &t.spot.place)).any(|t| is_unsaid(&t));
+    let entries = EXCUSED.iter().flat_map(|(_, entries)| *entries);
+    let idle: Vec<&&str> = entries.filter(|entry| !needed(entry)).collect();
     assert!(idle.is_empty(), "these entries excuse nothing: {idle:?}");
 }
 

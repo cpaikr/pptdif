@@ -20,12 +20,14 @@ use dif_core::xml::{Element, Event, Parser};
 
 use crate::inherit::{NO_SPACE, TEXT_BOX_DEFAULTS};
 use crate::model::{
-    CUSTOM_SHOWS, Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line,
+    CUSTOM_SHOWS, Cell, Chart, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line,
     Master, MasterDef, NO_FILL, Page, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind,
     ShapeStyle, Size, Slide, TABLE_OPTIONS, THEME_COLORS, Table, TableStyle, Template, Theme, Warning,
 };
 use crate::node::{self, Attribute, File, FileContent, Hash, Node, Reference, Source, Target, settled};
 use crate::{Error, ErrorCode, animation};
+
+mod chart;
 
 /// The files pptdif reads, as its messages name them.
 const PRESENTATION: package::Format =
@@ -226,6 +228,10 @@ const UNREAD: &[(&str, &[&str])] = &[
     // The picture of an object or a control that is there alone is read, by
     // the shape id that the object names ([`Reader::drawing`]).
     ("what PowerPoint 2007 draws in place of newer content", &["vmlDrawing"]),
+    (
+        "the presets of the gallery that a chart's look was picked from; what they gave stands in the chart",
+        &["chartStyle", "chartColorStyle"],
+    ),
 ];
 
 /// The most elements and attributes one element is read whole with. A
@@ -284,7 +290,7 @@ struct Reader<'p, R> {
     /// what a diagram's part names in turn (by the `r:` attribute that led to
     /// it), and a theme override's settings.
     contents: HashMap<String, u64>,
-    charts: HashMap<String, (ChartRef, usize)>,
+    charts: HashMap<String, (Arc<Chart>, usize)>,
     diagrams: HashMap<(String, &'static str), Option<String>>,
     overrides: HashMap<String, Format>,
     /// Comment authors: `m:<guid>` for modern comments, `l:<id>` for legacy.
@@ -377,9 +383,9 @@ impl<R: Read + Seek> Reader<'_, R> {
                 Some(&n) => Target::Slide(n),
                 None => Target::Part(rel.target.clone()),
             },
-            "chart" | "chartEx" | "diagramData" | "diagramLayout" | "diagramQuickStyle" | "diagramColors"
-            | "diagramDrawing" | "font" | "handoutMaster" | "notesMaster" | "slideLayout" | "slideMaster" | "tags"
-            | "theme" => Target::Part(rel.target.clone()),
+            "chart" | "chartEx" | "chartUserShapes" | "diagramData" | "diagramLayout" | "diagramQuickStyle"
+            | "diagramColors" | "diagramDrawing" | "font" | "handoutMaster" | "notesMaster" | "slideLayout"
+            | "slideMaster" | "tags" | "theme" => Target::Part(rel.target.clone()),
             "image" => Target::File(self.file(&rel.target, FileKind::Image)?),
             "control" => Target::File(self.file(&rel.target, FileKind::Control)?),
             _ => Target::File(self.file(&rel.target, FileKind::Other)?),
@@ -1042,22 +1048,28 @@ impl<R: Read + Seek> Reader<'_, R> {
 
     fn finish_page(&mut self, rels: &Relationships, parts: &mut PageParts) -> Result<(), Error> {
         for part in theme_overrides(rels) {
-            if !self.overrides.contains_key(part) {
-                let text = self.text(part)?;
-                let own = self.pkg.relationships(part)?;
-                let (mut xml, root) = Source::open(&text, part, &own, &["themeOverride"])?;
-                let node = self.node(&mut xml, root)?;
-                let mut settings = Format::new();
-                node::rest(&mut settings, "themeOverride", node);
-                self.overrides.insert(part.to_owned(), settings);
-            }
-            for (path, value) in &self.overrides[part] {
-                node::file(&mut parts.page.properties, path.to_string(), value.clone());
-            }
+            self.theme_override(part, &mut parts.page.properties)?;
         }
         self.other_parts(rels, &mut parts.page.properties)?;
         node::rest(&mut parts.page.properties, "", std::mem::take(&mut parts.left));
         self.budget.take_n(parts.page.properties.len() + parts.page.timeline.len())
+    }
+
+    /// Files what changes the theme for a page or a chart.
+    fn theme_override(&mut self, part: &str, into: &mut Format) -> Result<(), Error> {
+        if !self.overrides.contains_key(part) {
+            let text = self.text(part)?;
+            let own = self.pkg.relationships(part)?;
+            let (mut xml, root) = Source::open(&text, part, &own, &["themeOverride"])?;
+            let node = self.node(&mut xml, root)?;
+            let mut settings = Format::new();
+            node::rest(&mut settings, "themeOverride", node);
+            self.overrides.insert(part.to_owned(), settings);
+        }
+        for (path, value) in &self.overrides[part] {
+            node::file(into, path.to_string(), value.clone());
+        }
+        Ok(())
     }
 
     /// A theme part: its name, fonts, colours, and the line, fill, and
@@ -1342,7 +1354,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                 let mut node = self.node(xml, e)?;
                 match node.name.as_str() {
                     "chart" if shape.chart.is_none() => {
-                        shape.chart = Some(self.chart(xml.rels, &mut node)?);
+                        shape.chart = self.chart(xml.rels, &mut node)?;
                         data.put(node);
                     }
                     "relIds" => {
@@ -1371,34 +1383,22 @@ impl<R: Read + Seek> Reader<'_, R> {
     /// The chart a frame names. A frame without a relationship to one holds
     /// none; a relationship to a part that is missing is an error, since
     /// nothing can be said about such a chart.
-    fn chart(&mut self, rels: &Relationships, node: &mut Node) -> Result<ChartRef, Error> {
-        let rel = node.target("id").and_then(|(rid, _)| rels.get(&rid)).filter(|r| !r.external);
-        let Some(rel) = rel else { return Ok(ChartRef { data: None, content: None }) };
+    fn chart(&mut self, rels: &Relationships, node: &mut Node) -> Result<Option<Arc<Chart>>, Error> {
+        let named = node.attrs.iter().find(|a| a.name == "id" && a.prefixed).and_then(|a| rels.get(&a.value));
+        let Some(rel) = named.filter(|r| !r.external && matches!(r.kind.as_str(), "chart" | "chartEx")) else {
+            return Ok(None);
+        };
+        node.target("id");
         // One that many frames show costs its records for each of them, since
         // it compares in each.
         if let Some((chart, cost)) = self.charts.get(&rel.target) {
             self.budget.take_n(*cost)?;
-            return Ok(chart.clone());
+            return Ok(Some(Arc::clone(chart)));
         }
         let left = self.budget.left;
-        // The newer kinds (`chartEx`) hold their data another way.
-        let data = if rel.kind == "chart" {
-            let text = self.text(&rel.target)?;
-            Some(Arc::new(crate::chart::read_chart(&text, &rel.target, &mut self.budget)?))
-        } else {
-            None
-        };
-        let mut hash = self.part_content(&rel.target)?;
-        // A chart pasted with its colours has a theme of its own, which
-        // nothing in it names.
-        let own = self.pkg.relationships(&rel.target)?;
-        for part in theme_overrides(&own) {
-            let content = self.part_content(part)?;
-            hash = fnv(&[&hash.to_le_bytes(), &content.to_le_bytes()]);
-        }
-        let chart = ChartRef { data, content: Some(hash) };
-        self.charts.insert(rel.target.clone(), (chart.clone(), left - self.budget.left));
-        Ok(chart)
+        let chart = Arc::new(self.chart_part(rel)?);
+        self.charts.insert(rel.target.clone(), (Arc::clone(&chart), left - self.budget.left));
+        Ok(Some(chart))
     }
 
     /// A `SmartArt` diagram by a hash over its parts: the data, layout, style,

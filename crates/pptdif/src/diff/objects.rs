@@ -12,6 +12,7 @@ use std::sync::Arc;
 use dif_core::align::{self, Item, Options, longest_increasing};
 use serde_json::{Value, json};
 
+use super::charts::{chart_changes, chart_shown};
 use super::text::{format_changes, local_differences};
 use super::values::{Names, below};
 use super::{
@@ -19,8 +20,7 @@ use super::{
     paragraph_changes, placeholder_key, words,
 };
 use crate::model::{
-    Cell, Chart, ChartRef, Comment, Geometry, Image, Line, Paragraph, Series, Shape, ShapeKind, ShapeStyle,
-    TABLE_OPTIONS, Table,
+    Cell, Chart, Comment, Geometry, Image, Line, Paragraph, Shape, ShapeKind, ShapeStyle, TABLE_OPTIONS, Table,
 };
 use crate::node::{Hash, short, size_and_hash};
 
@@ -141,10 +141,11 @@ pub(super) fn shape_changes(
         }
     }
     match (&sa.chart, &sb.chart) {
-        (Some(x), Some(y)) => changes.extend(chart_changes(x, (ai, ra), y, (bi, rb))),
+        (Some(x), Some(y)) => changes.extend(chart_changes(x, (ai, ra), y, (bi, rb), work)),
         (None, None) => {}
         (x, y) => {
-            let p = Property::new("chart", x.as_ref().map(chart_shown), y.as_ref().map(chart_shown));
+            let shown = |c: &Arc<Chart>| chart_shown(c);
+            let p = Property::new("chart", x.as_ref().map(shown), y.as_ref().map(shown));
             changes.extend(own(Kind::Chart, vec![p]));
         }
     }
@@ -492,113 +493,6 @@ fn table_changes(
                 }
             }
             changes.push(f);
-        }
-    }
-    changes
-}
-
-// ---------------------------------------------------------------------------
-// Charts
-
-fn values(series: &Series) -> Value {
-    json!(series.values)
-}
-
-/// How many series carry each name.
-fn name_counts(s: &[Series]) -> HashMap<&str, usize> {
-    let mut n: HashMap<&str, usize> = HashMap::new();
-    for x in s {
-        *n.entry(x.name.as_deref().unwrap_or_default()).or_default() += 1;
-    }
-    n
-}
-
-/// The series' name, when no other series on its side shares it.
-fn unique<'a>(s: &'a Series, n: &HashMap<&str, usize>) -> Option<&'a str> {
-    s.name.as_deref().filter(|x| n.get(x) == Some(&1))
-}
-
-/// `barChart, 3 series, 5f3a90c1`.
-fn chart_shown(chart: &ChartRef) -> String {
-    let data = chart.data.iter().map(|d| format!("{}, {} series", d.kinds.join(" and "), d.series.len()));
-    data.chain(chart.content.map(short)).collect::<Vec<_>>().join(", ")
-}
-
-/// Series pair by name where it is unique on both sides, the rest by
-/// position; each paired series reports its changed categories and values.
-/// What else differs about a chart is reported as one change where its data
-/// is the same.
-fn chart_changes(
-    ca: &ChartRef,
-    (ai, ra): (usize, &ShapeRef),
-    cb: &ChartRef,
-    (bi, rb): (usize, &ShapeRef),
-) -> Vec<Change> {
-    let changes = match (&ca.data, &cb.data) {
-        (Some(a), Some(b)) => data_changes(a, (ai, ra), b, (bi, rb)),
-        _ => Vec::new(),
-    };
-    if changes.is_empty() && ca.content != cb.content {
-        let p = Property::new("chart", chart_shown(ca), chart_shown(cb));
-        return vec![changed(Kind::Chart, Side::shape(ai, ra), Side::shape(bi, rb), vec![p])];
-    }
-    changes
-}
-
-fn data_changes(a: &Chart, (ai, ra): (usize, &ShapeRef), b: &Chart, (bi, rb): (usize, &ShapeRef)) -> Vec<Change> {
-    let mut changes = Vec::new();
-    let mut props = Vec::new();
-    if a.kinds != b.kinds {
-        props.push(Property::new("kinds", json!(a.kinds), json!(b.kinds)));
-    }
-    if a.title != b.title {
-        props.push(Property::new("title", a.title.as_deref(), b.title.as_deref()));
-    }
-    if !props.is_empty() {
-        changes.push(changed(Kind::Chart, Side::shape(ai, ra), Side::shape(bi, rb), props));
-    }
-    let (na, nb) = (name_counts(&a.series), name_counts(&b.series));
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for (i, s) in a.series.iter().enumerate() {
-        if let Some(name) = unique(s, &na)
-            && let Some(j) = b.series.iter().position(|t| unique(t, &nb) == Some(name))
-        {
-            pairs.push((i, j));
-        }
-    }
-    let (used_a, used_b): (HashSet<usize>, HashSet<usize>) =
-        (pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect());
-    let free_a: Vec<usize> = (0..a.series.len()).filter(|i| !used_a.contains(i)).collect();
-    let free_b: Vec<usize> = (0..b.series.len()).filter(|j| !used_b.contains(j)).collect();
-    pairs.extend(free_a.iter().zip(&free_b).map(|(&i, &j)| (i, j)));
-    let (used_a, used_b): (HashSet<usize>, HashSet<usize>) =
-        (pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect());
-    pairs.sort_unstable();
-    let named = |slide, r: &ShapeRef, s: &Series| Side { text: s.name.clone(), ..Side::shape(slide, r) };
-    for (i, s) in a.series.iter().enumerate().filter(|(i, _)| !used_a.contains(i)) {
-        changes.push(Change::new(Kind::Chart, Status::OnlyBase, Some(named(ai, ra, s)), None));
-        let _ = i;
-    }
-    for (j, s) in b.series.iter().enumerate().filter(|(j, _)| !used_b.contains(j)) {
-        changes.push(Change::new(Kind::Chart, Status::OnlyOther, None, Some(named(bi, rb, s))));
-        let _ = j;
-    }
-    // Plot order: paired series outside the longest run kept in order.
-    let mut moved = out_of_order("order", &pairs);
-    for (i, j) in pairs {
-        let (x, y) = (&a.series[i], &b.series[j]);
-        let mut props: Vec<Property> = moved.remove(&(i, j)).into_iter().collect();
-        if x.name != y.name {
-            props.push(Property::new("name", x.name.as_deref(), y.name.as_deref()));
-        }
-        if x.categories != y.categories {
-            props.push(Property::new("categories", json!(x.categories), json!(y.categories)));
-        }
-        if x.values != y.values {
-            props.push(Property::new("values", values(x), values(y)));
-        }
-        if !props.is_empty() {
-            changes.push(changed(Kind::Chart, named(ai, ra, x), named(bi, rb, y), props));
         }
     }
     changes

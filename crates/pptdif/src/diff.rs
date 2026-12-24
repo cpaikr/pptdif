@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::model::{Key, Paragraph, Presentation, RunKind, Shape, ShapeKind, Slide, Table};
 use crate::node::Hash;
 
+mod charts;
 mod deck;
 mod grid;
 mod objects;
@@ -59,14 +60,16 @@ pub enum Kind {
     /// A shape's position, size, rotation, or flip, or a table's column
     /// widths and row heights, beyond the tolerance.
     Geometry,
-    /// Formatting as written: a run's or paragraph's, or a shape's outline,
-    /// fill, line, effects, and text box.
+    /// Formatting as written: a run's or paragraph's, a shape's outline,
+    /// fill, line, effects, and text box, or what only changes how a chart
+    /// looks.
     Format,
     /// A table's rows, columns, or cells.
     Table,
     /// A picture's image, crop, or recolouring.
     Picture,
-    /// A chart's kinds, title, or series data, or anything else about it.
+    /// What one reads off a chart: its kinds, titles, series, and figures,
+    /// its axes, labels, and legend, and the workbook behind it.
     Chart,
     /// A slide's comments and their replies.
     Comment,
@@ -434,7 +437,7 @@ fn content_tokens(shape: &Shape) -> Vec<u64> {
     if let Some((_, h)) = shape.image.as_ref().and_then(|i| i.content) {
         tokens.push(fnv(&[b"image", &h.to_le_bytes()]));
     }
-    if let Some(chart) = shape.chart.as_ref().and_then(|c| c.data.as_ref()) {
+    if let Some(chart) = &shape.chart {
         for name in chart.title.iter().chain(chart.series.iter().filter_map(|s| s.name.as_ref())) {
             tokens.push(fnv(&[b"chart", normalize(name).as_bytes()]));
         }

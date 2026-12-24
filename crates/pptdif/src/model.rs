@@ -327,13 +327,20 @@ impl std::fmt::Debug for Table {
     }
 }
 
-/// `Debug` leaves out the number formats: comparison fingerprints hash it,
-/// and they are for reading, not compared.
-#[derive(Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Series {
     pub name: Option<String>,
-    /// Category labels (or x values) as cached in the chart part.
-    pub categories: Vec<String>,
+    /// The kind of plot it is in, or its own in the newer charts.
+    pub kind: String,
+    /// It goes by the secondary value axis.
+    pub secondary: bool,
+    /// Filtered out: PowerPoint keeps it and doesn't draw it.
+    pub hidden: bool,
+    /// Category labels (or x values) as cached in the chart part, a date as
+    /// `2023-12-31`. Series that have the same ones share them.
+    pub categories: Arc<Vec<String>>,
+    /// The number format of the categories, and what else there is to them.
+    pub category_format: Arc<Format>,
     /// Values as cached; `None` for a point with no value.
     pub values: Vec<Option<f64>>,
     /// The number format cached with the values (`c:formatCode`): the source
@@ -342,35 +349,29 @@ pub struct Series {
     /// Points with a number format of their own (`c:pt` `formatCode`), by
     /// index.
     pub point_formats: BTreeMap<usize, String>,
+    /// Values that are no numbers (`#N/A`), by point.
+    pub no_numbers: BTreeMap<usize, String>,
+    /// What else it says: its number formats, labels, trendlines, error bars.
+    pub about: Arc<Format>,
+    /// What it looks like: its fill, line, markers, and those of its points.
+    pub look: Arc<Format>,
 }
 
-impl std::fmt::Debug for Series {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Series")
-            .field("name", &self.name)
-            .field("categories", &self.categories)
-            .field("values", &self.values)
-            .finish_non_exhaustive()
-    }
-}
-
-/// A chart's cached data: what PowerPoint last drew, not its workbook.
+/// A chart as PowerPoint last drew it, not its workbook.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Chart {
-    /// The plot kinds, such as `barChart` or `lineChart`.
+    /// The kinds of its plots, such as `barChart` or `lineChart`, or of the
+    /// series of a newer chart, such as `waterfall`.
     pub kinds: Vec<String>,
+    /// Its paragraphs joined by a line break.
     pub title: Option<String>,
+    /// In the order PowerPoint draws and lists them.
     pub series: Vec<Series>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChartRef {
-    /// The chart part's data, when it could be read (`chartex` charts are
-    /// not). Frames that show one part share it.
-    pub data: Option<Arc<Chart>>,
-    /// A hash of all in the chart part that counts, for what the data doesn't
-    /// say.
-    pub content: Option<u64>,
+    /// What else changes what one reads off it: its axes, stacking, legend,
+    /// and labels, the workbook behind it, and shapes drawn on it.
+    pub about: Arc<Format>,
+    /// What only changes how it looks.
+    pub look: Arc<Format>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -423,7 +424,8 @@ pub struct Shape {
     pub effective_text_box: Arc<Format>,
     pub image: Option<Image>,
     pub table: Option<Table>,
-    pub chart: Option<ChartRef>,
+    /// Frames that show one part share it. A frame that names none has none.
+    pub chart: Option<Arc<Chart>>,
     /// A group's members, in z-order.
     pub children: Vec<Shape>,
 }

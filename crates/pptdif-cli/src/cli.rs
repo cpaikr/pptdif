@@ -152,10 +152,11 @@ Reading the result:
   points, rotation, flips, a table's column widths and row heights; beyond
   --tolerance), format (run and paragraph formatting of unchanged text, a
   shape's outline, fill, line, effects, style, and text box, a cell's fill,
-  borders, and margins), table (rows, columns, cells, the table's style,
+  borders, and margins, how a chart looks), table (rows, columns, cells, the table's style,
   style options, and background), picture (image content, crop,
-  recolouring), chart (kinds, title, series categories and values as
-  cached), comment (text, author, replies, resolved), and, under objects,
+  recolouring), chart (kinds, titles, series, categories, and values as
+  last drawn, axes, legend, data labels, and the workbook behind it),
+  comment (text, author, replies, resolved), and, under objects,
   deck (slide size, custom shows, embedded fonts, macros), section, layout
   and master (shapes, background, text styles), and theme (fonts, colours,
   line, fill, and effect styles). Whatever else differs is listed under the

@@ -25,7 +25,8 @@ the CLI. See [PLAN.md](PLAN.md).
   (`rows` of cells, each with its `text`, `paragraphs`, `span` as
   `[columns, rows]`, and whether it is `merged` into a neighbour) and a
   chart `chart` (its `title` and each series' `name`, `formatCode`, and
-  `points` of `category` and `value`). `formatCode` is the number format
+  `points` of `category` and `value`, with `hidden` on a series that is
+  filtered out). `formatCode` is the number format
   saved with the values, on a point only where it has its own; an axis or
   data label may show another.
 - `pptdif compare BASE OTHER [--slide N] [--kind KIND,...] [--limit N]
@@ -59,7 +60,8 @@ the CLI. See [PLAN.md](PLAN.md).
   and rows aligned, then cells; a cell's fill, borders, and margins and the
   formatting of its text are `format` changes located at the cell; a table's
   style, style options, and background are one change on the table), pictures
-  by image content, charts' cached series, comments with their authors and
+  by image content, charts (series and figures as last drawn, axes, labels,
+  legend, looks, and whether the workbook behind them is the same), comments with their authors and
   replies, a slide's background, transition, and animations, and the deck's
   size, sections, and custom shows. SmartArt, embedded objects, media, ink,
   and macros are compared by their content and listed as different, not by

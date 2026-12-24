@@ -14,8 +14,10 @@ use std::io::{Cursor, Read as _, Write as _};
 
 use zip::write::SimpleFileOptions;
 
+mod charts;
 mod everything;
 
+pub use charts::{charts, newer_chart_frame};
 pub use everything::everything;
 
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -696,6 +698,7 @@ pub fn fade_in(shape: u32) -> String {
 pub mod uri {
     pub const TABLE: &str = "http://schemas.openxmlformats.org/drawingml/2006/table";
     pub const CHART: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+    pub const NEWER_CHART: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
     pub const DIAGRAM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
     pub const OLE: &str = "http://schemas.openxmlformats.org/presentationml/2006/ole";
 }

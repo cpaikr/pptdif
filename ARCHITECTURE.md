@@ -43,7 +43,10 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   and has no process I/O:
   - [reader.rs](crates/pptdif/src/reader.rs): `presentation.xml`, masters,
     layouts, and each slide's shape tree, notes, and comments, into the
-    model;
+    model, and [reader/chart.rs](crates/pptdif/src/reader/chart.rs) a chart
+    of the older or the newer kind (`c:chartSpace`, `cx:chartSpace`): its
+    kinds, title, and series, and everything else by path, apart by whether it
+    changes what one reads off the chart or only its looks;
   - [node.rs](crates/pptdif/src/node.rs): an element read whole, the one
     function that files what the reader has no field for by its path and
     value, the list of what in it doesn't count, and what attributes say
@@ -65,8 +68,6 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     the layout placeholder, the master placeholder and text styles, the
     default style, theme fonts, and last what holds where none of them says
     anything;
-  - [chart.rs](crates/pptdif/src/chart.rs): a chart part's cached data
-    (kinds, title, series names, categories, values);
   - [diff.rs](crates/pptdif/src/diff.rs): the comparison: slide pairing
     (alignment, order-free pairing, then a bounded pass for rewrites in
     [diff/rewrite.rs](crates/pptdif/src/diff/rewrite.rs)), shape pairing,
@@ -75,7 +76,9 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     [diff/axes.rs](crates/pptdif/src/diff/axes.rs),
     paragraph changes, ids, and the `compare` listing, over
     [diff/objects.rs](crates/pptdif/src/diff/objects.rs) (geometry, looks,
-    pictures, tables, charts, z-order and groups, comments),
+    pictures, tables, z-order and groups, comments),
+    [diff/charts.rs](crates/pptdif/src/diff/charts.rs) (the series of two charts
+    paired, and what follows from another kind of chart left out),
     [diff/text.rs](crates/pptdif/src/diff/text.rs) (links on text, and the
     formatting of what two paragraphs both say and of words that gave way to
     others),
@@ -138,7 +141,7 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   is inside the parts the reader opens, and `UNREAD` in reader.rs for parts it
   doesn't open, by the kind of the relationship that leads to them. A kind that
   is neither there nor in `FOLLOWED`, the kinds the reader does know, compares as
-  a file. Apart from these the reader skips only the five things that
+  a file, whether the deck, a page, a chart, or the drawing on one leads to it. Apart from these the reader skips only the five things that
   `UNCOUNTED`'s comment names, such as the rest of a markup-compatibility
   block, and what the package names beside the deck (document properties, a
   thumbnail).
@@ -247,16 +250,20 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   (markup-compatibility blocks, OLE previews, nested groups).
 - [`crates/pptdif/tests/unsaid.rs`](crates/pptdif/tests/unsaid.rs) changes
   every distinct attribute, text, and element of the two decks PowerPoint
-  saved and of one that holds what they lack
-  ([`everything.rs`](crates/pptdif-fixtures/src/everything.rs)), about 6,000
-  edits, each on its own, and expects a change both ways round. Its list of
-  what may go unsaid is written apart from the reader's, with a reason for each
-  entry, and an entry that excuses nothing fails.
+  saved and of those that hold what they lack
+  ([`everything.rs`](crates/pptdif-fixtures/src/everything.rs),
+  [`charts.rs`](crates/pptdif-fixtures/src/charts.rs)), about 8,000 edits, each
+  on its own, and expects a change both ways round. Its list of what may go
+  unsaid is written apart from the reader's, with a reason for each entry, and
+  an entry that excuses nothing fails.
 - [`crates/pptdif/tests/defaults.rs`](crates/pptdif/tests/defaults.rs) writes
   every default of its own table
-  ([`defaults.txt`](crates/pptdif/tests/defaults.txt)) out in the same three
-  decks and expects no change, and checks that one that turns something off is a
-  change.
+  ([`defaults.txt`](crates/pptdif/tests/defaults.txt)) out in the same decks,
+  then leaves out each that they write, and expects no change. It checks that one
+  that turns something off is a change.
+- [`crates/pptdif/tests/charts.rs`](crates/pptdif/tests/charts.rs) has what is
+  said of each kind of edit to a chart, what doesn't count in one, and how series
+  pair across the plots of a combined chart.
 - [`crates/pptdif/tests/embedded.rs`](crates/pptdif/tests/embedded.rs) covers
   embedded objects and controls as PowerPoint 2010 and 2007 write them, what is
   named by a number of its own (zooms, sections, custom shows), and that a part

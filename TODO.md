@@ -23,17 +23,6 @@ was found by reading and needs reproducing before it is fixed. Each fix gets a
 regression test, or a note here on why it waits. Numbers are never reused; a
 missing one has landed.
 
-### Reproduced: differences listed without what differs
-
-`compare` lists the chart as changed, by the size and hash of its part, and
-says no more.
-
-3. The newer chart kinds (waterfall, treemap, histogram: `cx:chartSpace`):
-   nothing of them is described, not even a figure that went from 140 to 90.
-12. In a chart: axis scale, stacking, bar direction, data labels, legend, series
-    colours, and the number format of its values. Where the chart's data
-    changed too, only the data is listed.
-
 ### Reproduced: wrong or noisy results
 
 20. **One box put in a deck that a program wrote** (ids and names counted from 1)
@@ -49,10 +38,6 @@ says no more.
     theme's name tells them apart.
 24. **Blank cells** count as something two table rows share, so a line that
     replaced another reads as that line changed (`Travel => Training`).
-26. **Charts.** A changed category is listed once for each series, dates in the
-    categories show as serial numbers, a series that moved to another plot of a
-    combined chart reads as a changed kind or as a wrong place, and the
-    paragraphs of a title are joined without a space.
 28. **A renamed section** reads as one removed and one added.
 31. **A long slide without a title, every paragraph of it edited,** reads as one
     removed and one added. Only the pass for rewritten slides pairs it, and that
@@ -160,7 +145,13 @@ Facts the code relies on that no PowerPoint-saved deck has shown yet:
 - when PowerPoint rewrites the autofit values (`fontScale`,
   `lnSpcReduction`);
 - the content type of a macro-enabled template (`.potm`);
-- newer charts other than the funnel and the waterfall.
+- newer charts other than the funnel and the waterfall: a treemap, sunburst,
+  histogram, Pareto, box and whisker, or map follows Microsoft's schema for
+  them (MS-ODRAWXML);
+- how PowerPoint reads a chart that leaves out a setting for which the standard
+  gives no answer (`autoTitleDeleted`, `plotVisOnly`, what a label shows).
+  Writing one out is listed. When PowerPoint saved charts that python-pptx had
+  written, it added some of these.
 
 Observed in decks that PowerPoint saved:
 

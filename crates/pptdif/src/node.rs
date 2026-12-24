@@ -110,9 +110,28 @@ pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
          name of a control, which has no frame",
         &["oleObj/pic", "oleObj@imgW", "oleObj@imgH", "control/pic", "control@imgW", "control@imgH"],
     ),
+    ("how a chart prints", &["printSettings"]),
     (
-        "the workbook behind a chart, whose figures the chart holds, and how it prints",
-        &["externalData", "printSettings"],
+        "the numbers that a chart's axes, series, and labels go by, which only the part itself uses",
+        &["axId", "crossAx", "ser/idx", "axis@id", "axisId", "series@uniqueId", "series@formatIdx", "txfldGUID"],
+    ),
+    (
+        "where in its workbook a chart has its figures from, which compare themselves",
+        &[
+            "strRef/f",
+            "numRef/f",
+            "multiLvlStrRef/f",
+            "datalabelsRange/f",
+            "dlblFTEntry/f",
+            "txData/f",
+            "strDim/f",
+            "numDim/f",
+            "strDim/nf",
+            "numDim/nf",
+            "fullRef",
+            "formulaRef",
+            "levelRef",
+        ],
     ),
     ("a field's copy of paragraph properties, which its paragraph has itself", &["fld/pPr"]),
     ("what PowerPoint computes", &["normAutofit@fontScale", "normAutofit@lnSpcReduction"]),
@@ -183,6 +202,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("tblPr", "rtl=0"),
     ("tcTxStyle", "b=def i=def"),
     // Outlines, fills, pictures, and effects.
+    ("xfrm", "rot=0 flipH=0 flipV=0"),
     ("path", "w=0 h=0 fill=norm stroke=1 extrusionOk=1"),
     ("headEnd tailEnd", "type=none w=med len=med"),
     ("srcRect fillRect tileRect fillToRect", "l=0 t=0 r=0 b=0"),
@@ -229,6 +249,78 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("bldOleChart bldChart", "bld=allAtOnce animBg=1"),
     ("chart", "seriesIdx=-1 categoryIdx=-1"),
     ("dgm", "bldStep=sp"),
+    // Charts, in the attributes that the newer ones have, and shapes on them.
+    ("chartSpace", "version=0.0 featureList= fallbackImg="),
+    ("title", "pos=t align=ctr overlay=0"),
+    ("legend", "pos=r align=ctr overlay=0"),
+    ("series axis", "hidden=0"),
+    ("valueColorPositions", "count=2"),
+    ("sp", "fLocksText=1"),
+    ("sp cxnSp pic graphicFrame", "fPublished=0"),
+];
+
+/// What the `val` of a chart's element is where it is left out, by the
+/// elements it is on (part 1, 21.2.2). It is most of what such an element
+/// says, so [`default_value`] has it filled in. An element that is not there
+/// at all is another matter, which the standard leaves open.
+const VALUES: &[(&str, &str)] = &[
+    (
+        "1",
+        "applyToEnd applyToFront applyToSides auto autoCat autoTitleDeleted autoUpdate bubble3D chartObject data date1904 \
+         delete dispEq dispNaAsBlank dispRSqr formatting invertIfNegative marker noEndCap noMultiLvlLbl overlay \
+         plotVisOnly rAngAx roundedCorners selection showBubbleSize showCatName showDLblsOverMax showDataLabelsRange \
+         showHorzBorder showKeys showLeaderLines showLegendKey showNegBubbles showOutline showPercent showSerName \
+         showVal showVertBorder smooth userInterface varyColors wireframe",
+    ),
+    ("outer", "layoutTarget"),
+    ("factor", "hMode wMode xMode yMode"),
+    ("0", "firstSliceAng overlap rotX rotY"),
+    ("100", "bubbleScale depthPercent hPercent lblOffset"),
+    ("30", "perspective"),
+    ("150", "gapDepth gapWidth"),
+    ("area", "sizeRepresents"),
+    ("10", "holeSize"),
+    ("auto", "splitType"),
+    ("75", "secondPieSize"),
+    ("5", "size"),
+    ("linear", "trendlineType"),
+    ("2", "trendline/order period"),
+    ("both", "errBarType"),
+    ("fixedVal", "errValType"),
+    ("clustered", "barChart/grouping bar3DChart/grouping"),
+    ("standard", "grouping radarStyle"),
+    ("marker", "scatterStyle"),
+    ("col", "barDir"),
+    ("box", "shape"),
+    ("pie", "ofPieType"),
+    ("cross", "majorTickMark minorTickMark"),
+    ("nextTo", "tickLblPos"),
+    ("days", "baseTimeUnit majorTimeUnit minorTimeUnit"),
+    ("thousands", "builtInUnit"),
+    ("minMax", "orientation"),
+    ("r", "legendPos"),
+    ("zero", "dispBlanksAs"),
+];
+
+/// What a chart's element inside `parent` says without a `val`.
+pub(crate) fn default_value(parent: &str, element: &str) -> Option<&'static str> {
+    static BY_ELEMENT: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+        VALUES.iter().flat_map(|(value, elements)| elements.split_whitespace().map(|e| (e, *value))).collect()
+    });
+    BY_ELEMENT.get(format!("{parent}/{element}").as_str()).or_else(|| BY_ELEMENT.get(element)).copied()
+}
+
+/// Sizes in a chart, which are whole percent with the sign and without it.
+const WHOLE_PERCENT: &[&str] = &[
+    "bubbleScale",
+    "depthPercent",
+    "gapDepth",
+    "gapWidth",
+    "hPercent",
+    "holeSize",
+    "lblOffset",
+    "overlap",
+    "secondPieSize",
 ];
 
 /// [`DEFAULTS`] by attribute: the elements it is on, and the value there.
@@ -278,9 +370,8 @@ pub(crate) fn settled_attribute(element: &str, name: &str, mut value: String) ->
     match value.as_str() {
         "true" if !typed() => "1".clone_into(&mut value),
         "false" if !typed() => "0".clone_into(&mut value),
+        _ if value.ends_with('%') && WHOLE_PERCENT.contains(&element) => value.truncate(value.len() - 1),
         _ if value.ends_with('%') && !typed() => {
-            // A chart's gaps and sizes are in whole percent, which its own
-            // elements write without the sign.
             let thousandths = value.trim_end_matches('%').parse::<f64>().map(|n| (n * 1000.0).round());
             if let Ok(n) = thousandths
                 && n.abs() < 1e12
@@ -677,6 +768,26 @@ pub(crate) struct Node {
 }
 
 impl Node {
+    pub(crate) fn named(name: &str) -> Self {
+        Self { name: name.to_owned(), ..Self::default() }
+    }
+
+    /// An attribute that the reader makes of something else.
+    pub(crate) fn attribute(name: &str, value: String) -> Attribute {
+        Attribute { name: name.to_owned(), value, prefixed: false, target: None }
+    }
+
+    /// An element that [`rest`] files as this one value under its name.
+    pub(crate) fn said(name: &str, value: &str) -> Self {
+        Self { attrs: vec![Self::attribute("val", value.to_owned())], ..Self::named(name) }
+    }
+
+    /// Gives the element a value of its own, which [`rest`] files right under
+    /// its path. That goes first: once something is below a path, it is taken.
+    pub(crate) fn says(&mut self, value: &str) {
+        self.attrs.insert(0, Self::attribute("val", value.to_owned()));
+    }
+
     /// Takes an attribute without a namespace.
     pub(crate) fn attr(&mut self, name: &str) -> Option<String> {
         let at = self.attrs.iter().position(|a| a.name == name && !a.prefixed)?;
@@ -962,8 +1073,12 @@ mod tests {
             let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/powerpoint");
             std::fs::read(format!("{folder}/{name}")).unwrap()
         };
-        let decks =
-            [saved("powerpoint-saved.pptx"), saved("powerpoint-styled.pptx"), pptdif_fixtures::everything().to_bytes()];
+        let decks = [
+            saved("powerpoint-saved.pptx"),
+            saved("powerpoint-styled.pptx"),
+            pptdif_fixtures::everything().to_bytes(),
+            pptdif_fixtures::charts().to_bytes(),
+        ];
         let unread = ["ppt/notesMasters/", "ppt/presProps", "ppt/viewProps", "ppt/theme/theme2", "docProps/"];
         let mut left: Vec<&str> = UNCOUNTED.iter().flat_map(|(_, entries)| *entries).copied().collect();
         for (name, bytes) in decks.iter().flat_map(|deck| pptdif_fixtures::members(deck)) {

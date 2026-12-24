@@ -96,11 +96,11 @@ fn pictures_tables_charts_and_comments() {
 
     // AddChart2's default data: three series over four categories, cached
     // in the chart part.
-    let chart = deck.slides[2].shapes[2].chart.as_ref().unwrap().data.as_ref().unwrap();
+    let chart = deck.slides[2].shapes[2].chart.as_ref().unwrap();
     assert_eq!(chart.kinds, ["barChart"]);
     assert_eq!(chart.series.len(), 3);
     assert_eq!(chart.series[0].name.as_deref(), Some("Series 1"));
-    assert_eq!(chart.series[0].categories, ["Category 1", "Category 2", "Category 3", "Category 4"]);
+    assert_eq!(*chart.series[0].categories, ["Category 1", "Category 2", "Category 3", "Category 4"]);
     assert_eq!(chart.series[0].values, [Some(4.3), Some(2.5), Some(3.5), Some(4.5)]);
     // The number format sits in the value cache, not on its points.
     assert_eq!(chart.series[0].format_code.as_deref(), Some("General"));

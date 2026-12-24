@@ -178,9 +178,8 @@ fn what_a_control_was_set_to_is_compared() {
 /// A drawing for PowerPoint 2007 that cannot be read leaves an object
 /// without its picture, which a warning says.
 /// Frames, relationships, and slides may name one part again and again, and
-/// a small file could take minutes. The reader gets three times the size of
-/// all parts here, and takes up more than half of them twice: a chart for its
-/// data and for the rest.
+/// a small file could take minutes. The reader gets twice the size of all
+/// parts here.
 #[test]
 fn a_part_that_is_named_often_is_read_once() {
     let mut deck = members(&everything().to_bytes());
@@ -206,7 +205,7 @@ fn a_part_that_is_named_often_is_read_once() {
         *content = text.into_bytes();
     }
     let mut limits = pptdif::Limits::default();
-    limits.package.max_total_bytes = 3 * deck.iter().map(|(_, content)| content.len() as u64).sum::<u64>();
+    limits.package.max_total_bytes = 2 * deck.iter().map(|(_, content)| content.len() as u64).sum::<u64>();
     let deck = pptdif::read_bytes_with(stored(&deck), &limits).unwrap();
     assert!(deck.slides.iter().any(|s| s.shapes.len() > 200));
 }

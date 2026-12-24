@@ -65,10 +65,10 @@ One that moved may have changed too, so read both texts.
 | `text` | a paragraph of a shape's text changed, added, removed, or moved, or a `link` on it; `fields` where a number or date that was typed is now filled in by PowerPoint, or the other way round |
 | `notes` | a paragraph of the speaker notes |
 | `geometry` | position, size (points), rotation, or flip changed beyond `--tolerance`; on a table, its `columnWidths` and `rowHeights` |
-| `format` | formatting of text that both sides say, and of words that gave way to others (bold, size, font, colour, alignment, bullets, spacing), in a table cell too; a shape's `outline`, `adjustments`, `fill`, `line`, `effects`, 3-D (`scene3d`, `sp3d`), and `textBox` (margins, anchoring, columns, direction); a table cell's fill, borders, margins, and anchoring (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle` |
+| `format` | formatting of text that both sides say, and of words that gave way to others (bold, size, font, colour, alignment, bullets, spacing), in a table cell too; a shape's `outline`, `adjustments`, `fill`, `line`, `effects`, 3-D (`scene3d`, `sp3d`), and `textBox` (margins, anchoring, columns, direction); a table cell's fill, borders, margins, and anchoring (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle`; how a chart looks: its colours, lines, fonts, layout, gridlines, and markers, on the chart or on the series that the change names |
 | `table` | a table's row or column added, removed, or moved, a cell's text, merge state, or `span` (how many columns and rows it covers); on the table itself, its style (by name), style options (`firstRow`, `bandRow`, ...), or background `fill` |
 | `picture` | a picture's `image` (compared by content), crop, recolouring, or transparency |
-| `chart` | a chart's kinds or title, or a series added, removed, reordered, or its categories or values (as the chart last drew them); `chart` where none of these differ and something else in the chart does |
+| `chart` | what one reads off a chart as it was last drawn: its `kinds`, `title`, axes (`valueAxis.max`, `categoryAxis.title`), stacking (`grouping`), `direction`, `legend`, data `labels`, and number formats, the `workbook` behind it, and shapes drawn on it (`drawing[1].text`). A series, which the change names as its text, is added, removed, renamed, or reordered, or differs in `values`, `secondaryAxis`, `hidden` (filtered out), `labels`, `trendline`, or `errorBars`. `categories` are one change where all series share them. `point[3]` is the third of the figures |
 | `comment` | a comment added, removed, or edited, or its author, replies, or `resolved` |
 
 Deck-level changes are under `objects`, not slides: `deck` (`slideSize`,
@@ -112,8 +112,10 @@ these, say that pptdif does not report it.
   the names of colour, font, and effect schemes, whose content compares.
 - **When and where a comment was made**: its date and the place of its marker,
   and any formatting in it.
-- **The workbook behind a chart**, and how the chart prints. The chart holds the
-  figures it draws, and they compare.
+- **What a chart keeps for itself**: the numbers its axes and series go by, which
+  cells of its workbook the figures come from, the language it was made in, how it
+  prints, and the style and colour files that the chart gallery put beside it. What
+  these gave the chart is written in the chart, and compares.
 - **What isn't on a slide**: how speaker notes are formatted, pictures and shapes
   on a notes page, how notes pages and handouts look otherwise, document
   properties, how the show runs, view and print settings, how a shape prints in
@@ -141,9 +143,13 @@ these, say that pptdif does not report it.
   (positions, sizes) as well as the layout change.
 - Slide numbers and dates in fields compare by kind, so renumbered footers
   are not changes.
-- Chart values are what the chart last drew; the chart's own workbook is not
-  compared. When the figures behind a chart matter, the user can compare
-  that workbook with xldif.
+- Chart values are what the chart last drew. `workbook` says that the workbook
+  behind the chart is another file. That follows from any edit in it, of cells
+  the chart doesn't show too, and from a program writing the deck again. When
+  its figures matter, the user can compare the two workbooks with xldif.
+- `labels.shows` lists what data labels show (`value, percent`), or `nothing`.
+  `labels.unset` lists what the file leaves open, which programs read
+  differently.
 - Pairing is by content: two slides that share a title and most text pair
   even when one was rewritten. When a pairing looks wrong, compare with
   `--align position` or read both slides with `pptdif text`.

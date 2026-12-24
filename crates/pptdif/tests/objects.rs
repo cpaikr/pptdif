@@ -67,6 +67,22 @@ fn paragraph_alignment_and_shape_fill_are_format_changes() {
     assert_eq!(names, ["align", "fill"]);
 }
 
+/// A fraction has the element name of a chart's formula, which doesn't count.
+#[test]
+fn an_equation_compares_with_its_fractions() {
+    let fraction = |bar: &str, below: &str| {
+        let xml = format!(
+            r#"<a14:m xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath><m:f><m:fPr><m:type m:val="{bar}"/></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>{below}</m:t></m:r></m:den></m:f></m:oMath></a14:m>"#
+        );
+        deck(vec![one(&paragraphs_shape(3, "Body", Some(("body", 1)), &[&xml]))])
+    };
+    let base = fraction("bar", "b");
+    assert_eq!(base.slides[0].shapes[1].text.as_ref().unwrap()[0].text(), "ab");
+    assert_eq!(of(&compare(&base, &fraction("bar", "c")), Kind::Text).len(), 1);
+    let c = compare(&base, &fraction("lin", "b"));
+    assert_eq!((of(&c, Kind::Text).len(), of(&c, Kind::Format).len()), (0, 1), "{:?}", changes(&c));
+}
+
 #[test]
 fn a_namespace_declared_on_a_fill_is_no_formatting() {
     let fill = |declared: &str| {
@@ -202,10 +218,9 @@ fn a_charts_number_format_is_no_change_of_its_data() {
     };
     let (a, b) = (deck(vec![slide("0.0")]), deck(vec![slide("0.00")]));
     assert_eq!(chart_of(&a).series[0].format_code.as_deref(), Some("0.0"));
-    // What differs about a chart beyond its data is one property so far.
     let c = compare(&a, &b);
     let names: Vec<_> = changes(&c).iter().flat_map(|c| c.properties.iter().map(|p| p.name.clone())).collect();
-    assert_eq!((changes(&c)[0].kind, names), (Kind::Chart, vec!["chart".into()]));
+    assert_eq!((changes(&c)[0].kind, names), (Kind::Chart, vec!["numberFormat".into()]));
 }
 
 #[test]
@@ -338,7 +353,7 @@ fn chart_deck(xml: &str) -> Presentation {
 }
 
 fn chart_of(d: &Presentation) -> &pptdif::model::Chart {
-    d.slides[0].shapes[1].chart.as_ref().unwrap().data.as_ref().unwrap()
+    d.slides[0].shapes[1].chart.as_ref().unwrap()
 }
 
 const C: &str = r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart""#;
@@ -384,7 +399,7 @@ fn multi_level_categories_join_their_levels() {
     let xml = format!(
         r#"<c:chartSpace {C}><c:chart><c:plotArea><c:barChart><c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:lvl><c:pt idx="0"><c:v>Q1</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>2026</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#
     );
-    assert_eq!(chart_of(&chart_deck(&xml)).series[0].categories, ["Q1 / 2026"]);
+    assert_eq!(*chart_of(&chart_deck(&xml)).series[0].categories, ["Q1 / 2026"]);
 }
 
 #[test]

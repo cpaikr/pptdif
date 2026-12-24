@@ -180,6 +180,25 @@ fn text_lists_paragraphs_by_shape() {
     assert_eq!((bad.code, envelope(&bad)["error"]["code"].clone()), (1, Value::from("invalid_argument")));
 }
 
+/// A series has no place of its own to say, so the listing says its name.
+#[test]
+fn the_listing_names_the_series_a_change_is_on() {
+    use pptdif_fixtures::{RawDeck, RawSlide, chart_frame, chart_part};
+    let work = Work::new();
+    let with = |name: &str, spend: f64| {
+        let part = chart_part(&["Q1", "Q2"], &[("Spend", &[spend, 12.0]), ("Budget", &[11.0, 11.0])]);
+        let slide = RawSlide::new(1, &chart_frame(4, "Costs", "rIdC"));
+        work.file(
+            name,
+            &RawDeck::new().slide(slide.part("rIdC", "chart", "charts/chart1.xml", part.as_bytes())).to_bytes(),
+        )
+    };
+    let (base, other) = (with("a.pptx", 10.0), with("b.pptx", 10.5));
+    let run = pptdif(["compare", s(&base), s(&other), "--format", "text"]);
+    let line = run.stdout.lines().find(|line| line.contains("values: ")).unwrap_or_default();
+    assert!(line.contains("\tSpend\t") && line.ends_with("values: [10.0,12.0] => [10.5,12.0]"), "{}", run.stdout);
+}
+
 #[test]
 fn text_gives_tables_and_charts_their_structure() {
     use pptdif_fixtures::{RawDeck, RawSlide, chart_frame, frame, uri};

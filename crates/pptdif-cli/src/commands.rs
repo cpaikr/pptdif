@@ -351,6 +351,12 @@ fn property_text(p: &Property) -> String {
     format!("\t{}: {} => {}", escape(&p.name), escape(&p.base.to_string()), escape(&p.other.to_string()))
 }
 
+/// A side of what a series of a chart differs in, which goes by its name: it
+/// has no place of its own to say.
+fn is_series(side: &Side) -> bool {
+    side.shape.is_some() && side.paragraph.is_none() && side.row.is_none() && side.column.is_none()
+}
+
 fn change_line(c: &Change) -> String {
     let status = match c.status {
         Status::Changed => "changed",
@@ -369,6 +375,9 @@ fn change_line(c: &Change) -> String {
     match (c.base.as_ref().and_then(|s| s.text.as_ref()), c.other.as_ref().and_then(|s| s.text.as_ref())) {
         (Some(a), Some(b)) if a != b => {
             let _ = write!(line, "\t{} => {}", escape(a), escape(b));
+        }
+        (Some(t), Some(_)) if c.base.as_ref().is_some_and(is_series) => {
+            let _ = write!(line, "\t{}", escape(t));
         }
         (Some(t), None) | (None, Some(t)) => {
             let _ = write!(line, "\t{}", escape(t));

@@ -200,6 +200,9 @@ pub struct ChartView {
 #[serde(rename_all = "camelCase")]
 pub struct SeriesView {
     pub name: Option<String>,
+    /// Filtered out, so not drawn.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     pub format_code: Option<String>,
     pub points: Vec<PointView>,
 }
@@ -246,6 +249,7 @@ fn table_view(table: &Table) -> TableView {
 fn chart_view(chart: &Chart) -> ChartView {
     let series = chart.series.iter().map(|s| SeriesView {
         name: s.name.clone(),
+        hidden: s.hidden,
         format_code: s.format_code.clone(),
         points: (0..s.values.len().max(s.categories.len()))
             .map(|i| PointView {
@@ -276,7 +280,7 @@ fn shape_lines(shape: &crate::model::Shape) -> Vec<ParagraphView> {
             })
             .collect();
     }
-    if let Some(chart) = shape.chart.as_ref().and_then(|c| c.data.as_ref()) {
+    if let Some(chart) = &shape.chart {
         let mut out: Vec<ParagraphView> = chart.title.iter().map(|t| line(t.clone())).collect();
         for s in &chart.series {
             let points: Vec<String> = s
@@ -288,7 +292,8 @@ fn shape_lines(shape: &crate::model::Shape) -> Vec<ParagraphView> {
                     format!("{category} {}", v.map_or_else(|| "-".to_owned(), |v| v.to_string()))
                 })
                 .collect();
-            out.push(line(format!("{}: {}", s.name.as_deref().unwrap_or("series"), points.join(", "))));
+            let hidden = if s.hidden { " (hidden)" } else { "" };
+            out.push(line(format!("{}{hidden}: {}", s.name.as_deref().unwrap_or("series"), points.join(", "))));
         }
         return out;
     }
@@ -323,7 +328,7 @@ pub fn text(file: &str, deck: &Presentation, slide: Option<usize>) -> TextListin
                             .map(|p| if p.index == 0 { p.kind.clone() } else { format!("{}:{}", p.kind, p.index) }),
                         paragraphs: lines,
                         table: shape.table.as_ref().map(table_view),
-                        chart: shape.chart.as_ref().and_then(|c| c.data.as_deref()).map(chart_view),
+                        chart: shape.chart.as_deref().map(chart_view),
                     })
                 })
                 .collect(),

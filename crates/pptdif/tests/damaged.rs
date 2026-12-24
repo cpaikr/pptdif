@@ -5,8 +5,8 @@
 use pptdif::model::Presentation;
 use pptdif::{Error, ErrorCode, read_bytes};
 use pptdif_fixtures::{
-    Edit, NAMESPACES, RawDeck, RawSlide, chart_frame, chart_part, content_slide, picture, renamed_member, table,
-    text_shape,
+    Edit, NAMESPACES, RawDeck, RawSlide, chart_frame, chart_part, charts, content_slide, everything, picture,
+    renamed_member, table, text_shape,
 };
 
 const P188: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
@@ -28,6 +28,16 @@ const PARTS: [&str; 15] = [
     "ppt/comments/comment1.xml",
     "ppt/comments/modernComment2.xml",
     "ppt/charts/chart1.xml",
+];
+
+type Deck = fn() -> RawDeck;
+
+/// Those that only the decks with more in them have.
+const MORE_PARTS: [(&str, Deck); 4] = [
+    ("ppt/charts/combined.xml", charts),
+    ("ppt/charts/waterfall.xml", charts),
+    ("ppt/drawings/drawing1.xml", charts),
+    ("ppt/theme/themeOverride1.xml", everything),
 ];
 
 /// A deck with all of [`PARTS`].
@@ -90,7 +100,7 @@ fn a_whole_deck_reads() {
     let authors: Vec<_> = deck.slides.iter().map(|s| s.comments[0].author.as_deref()).collect();
     assert_eq!(authors, [Some("Reviewer"), Some("Planner")]);
     assert_eq!(deck.slides[0].notes.as_ref().map(Vec::len), Some(1));
-    assert!(deck.slides[0].shapes[2].chart.as_ref().is_some_and(|c| c.data.is_some()));
+    assert!(deck.slides[0].shapes[2].chart.is_some());
 }
 
 #[test]
@@ -104,9 +114,10 @@ fn a_part_that_is_empty_foreign_or_goes_on_is_refused() {
         ("cut short", |xml| xml[..xml.len() - 3].to_owned()),
     ];
     let mut wrong = Vec::new();
-    for part in PARTS {
+    let parts = PARTS.map(|part| (part, whole as Deck)).into_iter().chain(MORE_PARTS);
+    for (part, deck) in parts {
         for (damage, edit) in damages {
-            match read(&whole().edit_part(part, edit)) {
+            match read(&deck().edit_part(part, edit)) {
                 Err(e) if e.code == ErrorCode::InvalidXml => {}
                 Err(e) => wrong.push(format!("{part}, {damage}: {:?} {e}", e.code)),
                 Ok(deck) => wrong.push(format!("{part}, {damage}: read as {} slides", deck.slides.len())),

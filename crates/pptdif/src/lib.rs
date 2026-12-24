@@ -6,7 +6,6 @@
 //! `ARCHITECTURE.md` for the module map and `PLAN.md` for the milestones.
 
 mod animation;
-mod chart;
 pub mod diff;
 pub mod html;
 mod inherit;
