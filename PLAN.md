@@ -57,8 +57,50 @@ Status:
 - `pptdif upgrade` (2026-12-07; see "Upgrade") also first ships in
   v0.0.2, whose archive has the layout it expects. Its first real
   replacement, v0.0.2 to v0.0.3 on Windows, succeeded (2026-12-14).
-- Next action: broaden checks of slide pairing and inheritance on diverse
-  templates ([TODO.md](TODO.md)).
+
+## Unattended run, 2026-12-24
+
+An audit of the whole project, due by 2026-12-25 14:30 KST. All of it has been
+read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
+
+**Landed:**
+
+- What xldif, pptdif, and docdif had copied from one another comes from xldif's
+  repository now, at one commit ("Relation to xldif" below). A part that is
+  empty, foreign, or goes on after its end is an error: before, an empty
+  `presentation.xml` read as a deck of no slides. A paragraph that moved and was
+  edited is one change with its words marked. `inspect` and `text` print what
+  they did for the fixtures, the examples, and 500 random pairs, and no slide
+  pairs differently in them. The release workflow links in the C runtime,
+  checks the tag and the executable, and packs the notices of the 74 crates in
+  it, which `check.py` tests with every commit.
+
+**Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
+order:
+
+1. No difference goes unsaid (1, 2, 4 to 11, 13 to 19, 25, 27, 29, 30, 33, 54):
+   the reader keeps what it has no field for and compares it, and a test changes
+   each attribute, text, and element of the fixtures on its own.
+2. Charts and SmartArt by the same rule (3, 12, 26).
+3. Pairing (20 to 24, 28, 31, 32, 35).
+4. The report (36, 37, 42 to 46, 51, 52).
+5. The command line, deep nesting, and PowerPoint (34, 38 to 41, 47 to 50).
+6. Tests that would pass while the feature is broken, and docs (53).
+
+**Assumed for the owner** (tell the next run to change any of these):
+
+- Where two slides, shapes, or columns changed places, either one may be called
+  moved, by the rule xldif and docdif use. Alternative: always the one that
+  moved up.
+- The archive of a release keeps its three files, with all notices in
+  `LICENSE.md`, because v0.0.2 to v0.0.18 upgrade to nothing else. Alternative: a
+  file of its own, once nobody runs those versions.
+
+**Waiting for Windows:**
+
+- The release after v0.0.18 and an upgrade to it and from it
+  ([TODO.md](TODO.md#verification)). Nothing is tagged: the owner pushes the
+  tag.
 
 ## Decisions
 
