@@ -27,9 +27,11 @@ use serde_json::Value;
 
 use crate::model::{Paragraph, Presentation, Shape, ShapeKind, Slide, Table};
 
+mod deck;
 mod grid;
 mod objects;
 mod rewrite;
+mod text;
 
 /// One vocabulary for `--kind` and the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -1117,7 +1119,7 @@ pub fn compare(
         marker: Marker::default(),
         inherited: false,
     };
-    let (layout_a, layout_b) = (objects::layout_keys(base), objects::layout_keys(other));
+    let (layout_a, layout_b) = (deck::layout_keys(base), deck::layout_keys(other));
     let matched = match_slides((base, other), &ia, &ib, options.align, &mut work);
     let by_base: HashMap<usize, usize> = matched.pairs.iter().copied().collect();
     let paired_other: HashSet<usize> = matched.pairs.iter().map(|p| p.1).collect();
@@ -1194,8 +1196,8 @@ pub fn compare(
         pair.related.sort_unstable();
         assign_ids(pair);
     }
-    let mut objects = objects::section_changes(base, other, &matched.pairs);
-    objects.extend(objects::template_changes(base, other, options.tolerance));
+    let mut objects = deck::section_changes(base, other, &matched.pairs);
+    objects.extend(deck::template_changes(base, other, options.tolerance));
     Comparison {
         base: DeckRef { file: base_file.to_owned(), slides: base.slides.len() },
         other: DeckRef { file: other_file.to_owned(), slides: other.slides.len() },
