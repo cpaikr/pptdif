@@ -3,7 +3,7 @@
 //! others.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use dif_core::textdiff::{Marks, Part};
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::values::{Names, below};
 use super::{Change, Kind, Property, ShapeRef, Side, changed};
-use crate::model::{Format, LevelStyle, Levels, Paragraph, Run, RunKind};
+use crate::model::{DiagramBox, Format, LevelStyle, Levels, ON_BLANKS, Paragraph, Run, RunKind};
 
 /// The names of links on text. They belong to what a paragraph says, not to
 /// how it looks.
@@ -21,6 +21,8 @@ const LINKS: [&str; 2] = ["link", "hoverLink"];
 pub(super) struct ParagraphPair {
     pub(super) base: usize,
     pub(super) other: usize,
+    /// It came to another place among the others.
+    pub(super) moved: bool,
     pub(super) shared: Shared,
 }
 
@@ -376,16 +378,43 @@ impl Formats<'_> {
     }
 }
 
-/// What shows on blank text: a line drawn through or under it, or behind.
-const ON_BLANKS: [&str; 3] = ["underline", "strike", "highlight"];
-
-/// A blank paragraph that shows all the same.
-pub(super) fn shows_blank(paragraph: &Paragraph) -> bool {
-    let shows = |run: &Run| {
-        let on = |name: &&str| run.effective.get(*name).is_some_and(|v| v != "none" && v != "noStrike");
-        run.kind != RunKind::Break && !run.text.is_empty() && ON_BLANKS.iter().any(on)
-    };
-    paragraph.runs.iter().any(shows)
+/// What the boxes of a `SmartArt` differ in, by the index of the pair of
+/// paragraphs that shows it: what is said of two boxes with the first text that
+/// is in both, and with any text whether it is in one box with others.
+fn box_properties(
+    a: &[Paragraph],
+    b: &[Paragraph],
+    pairs: &[ParagraphPair],
+    names: &Names<'_>,
+) -> HashMap<usize, Vec<Property>> {
+    let mut out: HashMap<usize, Vec<Property>> = HashMap::new();
+    if a.iter().chain(b).all(|p| p.within.is_none()) {
+        return out;
+    }
+    let nothing = Format::new();
+    let mut told = HashSet::new();
+    let mut seen = [HashSet::new(), HashSet::new()];
+    // What moved comes last, so that a line that moved within its box, or
+    // away from it, is told apart from those that stayed.
+    let (moved, stayed): (Vec<usize>, Vec<usize>) = (0..pairs.len()).partition(|&n| pairs[n].moved);
+    for n in stayed.into_iter().chain(moved) {
+        let [x, y] = [&a[pairs[n].base], &b[pairs[n].other]].map(|p| p.within.as_deref());
+        let mut props = Vec::new();
+        if told.insert([x, y].map(|b| b.map(|b| b.number))) {
+            let [x, y] = [x, y].map(|b| b.map_or(&nothing, |b| &b.says));
+            let named = |p: Property| Property { name: format!("box.{}", p.name).into(), ..p };
+            props.extend(names.differences(x, y).into_iter().map(named));
+        }
+        let mut with_others = |side: usize, b: Option<&DiagramBox>| b.is_some_and(|b| !seen[side].insert(b.number));
+        let (x, y) = (with_others(0, x), with_others(1, y));
+        if x != y {
+            props.push(Property::new("box.withPrevious", x.then_some("1"), y.then_some("1")));
+        }
+        if !props.is_empty() {
+            out.insert(n, props);
+        }
+    }
+    out
 }
 
 /// Characters whose formatting differs in the same way.
@@ -399,7 +428,7 @@ struct Formatted {
 
 /// Formatting changes on paired paragraphs, where what the slide writes
 /// differs, with the values in effect: the paragraph's own (level,
-/// alignment, bullet), then each stretch of characters whose formatting
+/// alignment, bullet, and the box it is in), then each stretch of characters whose formatting
 /// differs in the same way. Words that gave way to others are held against
 /// those. A stretch goes on over other words that changed, which read `…`.
 pub(super) fn format_changes(
@@ -411,8 +440,9 @@ pub(super) fn format_changes(
     names: &Names<'_>,
 ) -> Vec<Change> {
     let mut formats = Formats { styles, inherited, names, known: HashMap::new(), differences: Vec::new() };
+    let mut boxes = box_properties(a, b, pairs, names);
     let mut changes = Vec::new();
-    for pair in pairs {
+    for (n, pair) in pairs.iter().enumerate() {
         let (pa, pb) = (&a[pair.base], &b[pair.other]);
         let at = |slide, shape: &ShapeRef, n: usize, text: String| Side {
             paragraph: Some(n + 1),
@@ -423,7 +453,8 @@ pub(super) fn format_changes(
             let (x, y) = (at(ai, ra, pair.base, x), at(bi, rb, pair.other, y));
             changes.push(changed(Kind::Format, x, y, props));
         };
-        let props = formats.paragraphs(pa, pb);
+        let mut props = formats.paragraphs(pa, pb);
+        props.extend(boxes.remove(&n).into_iter().flatten());
         if !props.is_empty() {
             change([pa.text(), pb.text()], props);
         }

@@ -1573,7 +1573,7 @@ impl<R: Read + Seek> Reader<'_, R> {
     fn paragraph(&mut self, xml: &mut Source<'_>, e: Element) -> Result<Paragraph, Error> {
         self.budget.take()?;
         let mut left = self.start(xml.rels, e)?;
-        let mut paragraph = Paragraph { level: 0, format: Arc::default(), effective: Arc::default(), runs: Vec::new() };
+        let mut paragraph = Paragraph::default();
         let mut format = Format::new();
         // The paragraph's own `a:defRPr`, which its runs take after what they
         // write and before the shape's list style (observed in PowerPoint on

@@ -6,8 +6,8 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{assert_mirrors, assert_same, changes, compare, edited, read};
-use pptdif::diff::{Change, Comparison, Side, Status};
+use common::{assert_mirrors, assert_same, changes, compare, edited, of, read};
+use pptdif::diff::{Change, Comparison, Kind, Side, Status};
 use pptdif::model::{Presentation, Shape};
 use pptdif::{read_bytes, views};
 use pptdif_fixtures::{RawDeck, RawSlide, frame, members, smartart, stored, text_shape, uri};
@@ -48,11 +48,16 @@ const NAMES: &str = r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/20
 
 /// A slide with a `SmartArt` that has no part but its data.
 fn slide_of(points: &str, connections: &str) -> RawSlide {
+    slide_beside(points, connections, "")
+}
+
+/// The same with other shapes beside it.
+fn slide_beside(points: &str, connections: &str, shapes: &str) -> RawSlide {
     let data = format!(
         "<dgm:dataModel {NAMES}><dgm:ptLst>{points}</dgm:ptLst><dgm:cxnLst>{connections}</dgm:cxnLst></dgm:dataModel>"
     );
     let ids = format!(r#"<dgm:relIds {NAMES} r:dm="rIdDm" r:lo="rIdLo" r:qs="rIdQs" r:cs="rIdCs"/>"#);
-    RawSlide::new(1, &frame(4, "Plan", uri::DIAGRAM, &ids)).part(
+    RawSlide::new(1, &(frame(4, "Plan", uri::DIAGRAM, &ids) + shapes)).part(
         "rIdDm",
         "diagramData",
         "diagrams/data1.xml",
@@ -74,6 +79,44 @@ fn connection(from: &str, to: &str, order: usize) -> String {
 }
 
 const WHOLE: &str = r#"<dgm:pt modelId="w" type="doc"/>"#;
+
+/// The lines in a box, and its colour, if it has one.
+type Lines<'a> = (&'a [&'a str], &'a str);
+
+/// Boxes in a row.
+fn row(boxes: &[Lines<'_>]) -> Presentation {
+    let one = |(n, (lines, color)): (usize, &Lines<'_>)| {
+        let line = |line: &&str| format!("<a:p><a:r><a:t>{line}</a:t></a:r></a:p>");
+        let text: String = if lines.is_empty() { "<a:p/>".to_owned() } else { lines.iter().map(line).collect() };
+        let fill = format!(r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#);
+        let fill = if color.is_empty() { String::new() } else { fill };
+        format!(r#"<dgm:pt modelId="{n}"><dgm:spPr>{fill}</dgm:spPr><dgm:t>{text}</dgm:t></dgm:pt>"#)
+    };
+    let points: String = boxes.iter().enumerate().map(one).collect();
+    let connections: String = (0..boxes.len()).map(|n| connection("w", &n.to_string(), n)).collect();
+    // The slide says something else as well, so that it stays one slide.
+    let note = text_shape(9, "Note", None, "The harbour as planned");
+    read(&RawDeck::new().slide(slide_beside(&(WHOLE.to_owned() + &points), &connections, &note)))
+}
+
+/// What is said of two rows of boxes, sorted.
+fn between(a: &[Lines<'_>], b: &[Lines<'_>]) -> Vec<String> {
+    let (a, b) = (row(a), row(b));
+    assert_same(&a);
+    assert_mirrors(&a, &b);
+    let mut said = lines(&compare(&a, &b));
+    said.sort();
+    said
+}
+
+/// `format [Dredge] box.fill: red => blue`, as [`lines`] has it.
+fn recolored(words: &str, from: &str, to: &str) -> String {
+    let fill = |color: &str| match color {
+        "" => "null".to_owned(),
+        color => format!(r#""solidFill{{srgbClr(val={color}){{}}}}""#),
+    };
+    format!("format [{words}] box.fill: {} => {}", fill(from), fill(to))
+}
 
 /// The text as an outline: `Master > Crew >> Divers`.
 fn outline(shape: &Shape) -> String {
@@ -234,33 +277,165 @@ fn what_was_done_to_a_box_names_it() {
             "CCCCDD",
             r#"format [then] box.fill: "solidFill{srgbClr(val=CCCCCC){}}" => "solidFill{srgbClr(val=CCCCDD){}}""#,
         ),
-        // An empty box goes by its number.
+        // An empty box too.
         (
             r#"custScaleX="150000""#,
             r#"custScaleX="50000""#,
-            r#"format box[6].rootText.custScaleX: "150000" => "50000""#,
+            r#"format [] box.rootText.custScaleX: "150000" => "50000""#,
         ),
     ] {
         assert_eq!(said_of(&[(DATA, from, to)]), [expected]);
     }
 }
 
-/// A box without a text is there all the same.
+const RED: &str = "FF0000";
+const BLUE: &str = "0000FF";
+
+/// Two boxes that became one hold the same words as before, and so do the
+/// halves of one.
 #[test]
-fn an_empty_box_is_counted() {
-    let base = of_data(&format!("{WHOLE}{}", point("Survey")), &connection("w", "Survey", 0));
-    let empty = r#"<dgm:pt modelId="e"><dgm:t><a:p/></dgm:t></dgm:pt>"#;
-    let connections = connection("w", "Survey", 0) + &connection("w", "e", 1);
-    let other = of_data(&format!("{WHOLE}{}{empty}", point("Survey")), &connections);
-    assert_mirrors(&base, &other);
-    assert_eq!(lines(&compare(&base, &other)), [r#"shape diagram.emptyBoxes: null => "1""#]);
-    // And where it hangs.
-    let below = of_data(
-        &format!("{WHOLE}{}{empty}", point("Survey")),
-        &(connection("w", "Survey", 0) + &connection("Survey", "e", 0)),
+fn boxes_that_merge_or_split_are_said() {
+    let shares = r#"format [Dredge] box.withPrevious: null => "1""#;
+    let parts = r#"format [Dredge] box.withPrevious: "1" => null"#;
+    assert_eq!(between(&[(&["Survey"], ""), (&["Dredge"], "")], &[(&["Survey", "Dredge"], "")]), [shares]);
+    assert_eq!(between(&[(&["Survey", "Dredge"], "")], &[(&["Survey"], ""), (&["Dredge"], "")]), [parts]);
+    // From one box to the next.
+    assert_eq!(
+        between(&[(&["Survey", "Dredge"], ""), (&["Build"], "")], &[(&["Survey"], ""), (&["Dredge", "Build"], "")]),
+        [r#"format [Build] box.withPrevious: null => "1""#, parts]
     );
-    assert_mirrors(&other, &below);
-    assert_eq!(lines(&compare(&other, &below)), [r#"shape diagram.emptyBoxes: "1" => "1 (1 at level 1)""#]);
+    // A box takes its colour with it into another.
+    assert_eq!(
+        between(&[(&["Survey"], RED), (&["Dredge"], BLUE)], &[(&["Survey", "Dredge"], RED)]),
+        [recolored("Dredge", BLUE, RED), shares.to_owned()]
+    );
+    // An indented line in the box, and a box below it.
+    let survey = r#"<dgm:pt modelId="Survey"><dgm:t><a:p><a:r><a:t>Survey</a:t></a:r></a:p><a:p><a:pPr lvl="1"/><a:r><a:t>Dredge</a:t></a:r></a:p></dgm:t></dgm:pt>"#;
+    let inside = of_data(&(WHOLE.to_owned() + survey), &connection("w", "Survey", 0));
+    let below = of_data(
+        &[WHOLE, &point("Survey"), &point("Dredge")].concat(),
+        &(connection("w", "Survey", 0) + &connection("Survey", "Dredge", 0)),
+    );
+    assert_mirrors(&inside, &below);
+    assert_eq!(lines(&compare(&inside, &below)), [parts]);
+}
+
+/// A line that comes, goes, or moves within its box leaves the others in one.
+#[test]
+fn a_line_in_a_box_is_no_other_box() {
+    let one = |lines: &[&str]| between(&[(&["Survey", "Dredge", "Build"], "")], &[(lines, "")]);
+    assert_eq!(one(&["Plan", "Survey", "Dredge", "Build"]), ["text  => [Plan]"]);
+    assert_eq!(one(&["Survey", "Dredge", "Plan", "Build"]), ["text  => [Plan]"]);
+    assert_eq!(one(&["Dredge", "Build"]), ["text [Survey] => "]);
+    assert_eq!(one(&["Survey", "Build"]), ["text [Dredge] => "]);
+    assert_eq!(one(&["Build", "Survey", "Dredge"]), ["text moved [Build] => [Build]"]);
+    assert_eq!(one(&["Survey", "Dredge the basin", "Build"]), ["text [Dredge] => [Dredge the basin]"]);
+    // Away from its box, into the next and into one of its own.
+    let two: [Lines<'_>; 2] = [(&["Survey", "Dredge"], ""), (&["Build"], "")];
+    assert_eq!(between(&two, &[(&["Dredge"], ""), (&["Build", "Survey"], "")]), ["text moved [Survey] => [Survey]"]);
+    assert_eq!(
+        between(&two, &[(&["Dredge"], ""), (&["Build"], ""), (&["Survey"], "")]),
+        [r#"format [Survey] box.withPrevious: "1" => null"#, "text moved [Survey] => [Survey]"]
+    );
+}
+
+/// What is said of a box holds for all that is in it: it stays as it was when
+/// a line is put before the others, and is said once.
+#[test]
+fn what_is_said_of_a_box_is_said_of_all_its_lines() {
+    let first = "text  => [Plan]".to_owned();
+    assert_eq!(between(&[(&["Dredge"], RED)], &[(&["Plan", "Dredge"], RED)]), [first.as_str()]);
+    assert_eq!(between(&[(&["Dredge"], RED)], &[(&["Plan", "Dredge"], BLUE)]), [recolored("Dredge", RED, BLUE), first]);
+    assert_eq!(between(&[(&["Plan", "Dredge"], RED)], &[(&["Dredge"], RED)]), ["text [Plan] => "]);
+    let three: &[&str] = &["Survey", "Dredge", "Build"];
+    assert_eq!(between(&[(three, "")], &[(three, BLUE)]), [recolored("Survey", "", BLUE)]);
+}
+
+/// A box without a text is there all the same: it comes and goes, is filled
+/// and emptied, and has its own look and place.
+#[test]
+fn an_empty_box_is_a_paragraph_without_a_text() {
+    const EMPTY: &[&str] = &[];
+    let (survey, dredge): (Lines<'_>, Lines<'_>) = ((&["Survey"], ""), (&["Dredge"], RED));
+    assert_eq!(between(&[survey], &[survey, (EMPTY, "")]), ["text  => []"]);
+    assert_eq!(between(&[survey, (EMPTY, "")], &[(EMPTY, ""), survey]), ["text  => []", "text [] => "]);
+    assert_eq!(between(&[survey, (EMPTY, RED)], &[survey, (EMPTY, BLUE)]), [recolored("", RED, BLUE)]);
+    // Another before one that somebody coloured, with a text and without.
+    assert_eq!(between(&[survey, (EMPTY, RED)], &[survey, (EMPTY, ""), (EMPTY, RED)]), ["text  => []"]);
+    assert_eq!(between(&[survey, (EMPTY, RED)], &[survey, (&["Build"], ""), (EMPTY, RED)]), ["text  => [Build]"]);
+    // Filled, emptied, and coloured on the way.
+    assert_eq!(between(&[survey, (EMPTY, RED)], &[survey, dredge]), ["text [] => [Dredge]"]);
+    assert_eq!(between(&[survey, dredge], &[survey, (EMPTY, RED)]), ["text [Dredge] => []"]);
+    assert_eq!(
+        between(&[survey, (EMPTY, BLUE)], &[survey, dredge]),
+        [recolored("", BLUE, RED), "text [] => [Dredge]".to_owned()]
+    );
+    // The one that has its colour is the one that was filled.
+    assert_eq!(between(&[(EMPTY, RED)], &[(&["Build"], ""), dredge]), ["text  => [Build]", "text [] => [Dredge]"]);
+    // A line in the box before it is not what it was filled with.
+    assert_eq!(between(&[survey, (EMPTY, "")], &[(&["Survey", "Build"], "")]), ["text  => [Build]", "text [] => "]);
+
+    // Nor is the text of a connector, which is no box.
+    let survey_and = |more: &str, connections: &str| {
+        of_data(&[WHOLE, &point("Survey"), more].concat(), &(connections.to_owned() + &connection("w", "x", 1)))
+    };
+    let then = point("then").replace("<dgm:pt ", r#"<dgm:pt type="sibTrans" "#);
+    let on = connection("w", "Survey", 0);
+    let empty = survey_and(r#"<dgm:pt modelId="x"><dgm:t><a:p/></dgm:t></dgm:pt>"#, &on);
+    let connected = survey_and(&then, &on.replace("/>", r#" sibTransId="then"/>"#));
+    assert_mirrors(&empty, &connected);
+    let mut said = lines(&compare(&empty, &connected));
+    said.sort();
+    assert_eq!(said, [r#"shape diagram.unusedConnections: null => "1""#, "text  => [then]", "text [] => "]);
+
+    // Where it hangs.
+    let deck = |connections: &str| {
+        of_data(
+            &format!(r#"{WHOLE}{}<dgm:pt modelId="e"><dgm:t><a:p/></dgm:t></dgm:pt>"#, point("Survey")),
+            connections,
+        )
+    };
+    let beside = deck(&(connection("w", "Survey", 0) + &connection("w", "e", 1)));
+    let below = deck(&(connection("w", "Survey", 0) + &connection("Survey", "e", 0)));
+    assert_mirrors(&beside, &below);
+    assert_eq!(lines(&compare(&beside, &below)), ["format [] level: 0 => 1"]);
+}
+
+/// The boxes of a new `SmartArt` are filled one after the other, each in its
+/// place.
+#[test]
+fn empty_boxes_are_filled_where_they_are() {
+    const EMPTY: Lines<'_> = (&[], "");
+    let places = |texts: [Lines<'_>; 3]| -> Vec<(Option<usize>, Option<usize>)> {
+        let c = compare(&row(&[EMPTY; 3]), &row(&texts));
+        let place = |side: &Option<Side>| side.as_ref().and_then(|s| s.paragraph);
+        changes(&c).iter().map(|c| (place(&c.base), place(&c.other))).collect()
+    };
+    let filled = |n: usize| (Some(n), Some(n));
+    assert_eq!(places([(&["Survey"], ""), EMPTY, EMPTY]), [filled(1)]);
+    assert_eq!(places([EMPTY, EMPTY, (&["Build"], "")]), [filled(3)]);
+    assert_eq!(places([(&["Survey"], ""), EMPTY, (&["Build"], "")]), [filled(1), filled(3)]);
+    assert_eq!(places([(&["Survey"], ""), (&["Dredge"], ""), (&["Build"], "")]), [filled(1), filled(2), filled(3)]);
+}
+
+/// Blank lines in an empty box say nothing, unless they show.
+#[test]
+fn blank_lines_in_an_empty_box() {
+    let with = |text: &str| {
+        let points = format!(r#"{WHOLE}<dgm:pt modelId="e"><dgm:t>{text}</dgm:t></dgm:pt>"#);
+        of_data(&points, &connection("w", "e", 0))
+    };
+    let said = |from: &str, to: &str| {
+        let (a, b) = (with(from), with(to));
+        assert_mirrors(&a, &b);
+        lines(&compare(&a, &b))
+    };
+    let blank = "<a:p><a:r><a:t>  </a:t></a:r></a:p>";
+    let to_sign = r#"<a:p><a:r><a:rPr u="sng"/><a:t>     </a:t></a:r></a:p>"#;
+    assert_eq!(said("", "<a:p/>"), [""; 0]);
+    assert_eq!(said("<a:p/>", &format!("<a:p/>{blank}<a:p/>")), [""; 0]);
+    assert_eq!(said("<a:p/>", &format!("<a:p/>{to_sign}")), ["text [] => [     ]"]);
+    assert_eq!(said(to_sign, &format!("{to_sign}{blank}{to_sign}")), ["text  => [     ]"]);
 }
 
 /// Saving gives every point and connection a new id, and PowerPoint draws it
@@ -372,9 +547,14 @@ fn a_chain_without_end_is_read_in_no_time() {
     let start = Instant::now();
     let deck = of_data(&(WHOLE.to_owned() + &points), &(connection("w", "0", 0) + &chain));
     assert_same(&deck);
-    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
-    let said = &deck.slides[0].shapes[0].about["diagram.emptyBoxes"];
-    assert!(said.starts_with("100000 (1 at level 1, 1 at level 2, ") && said.len() < 10_000, "{said}");
+    let boxes = deck.slides[0].shapes[0].text.as_ref().unwrap();
+    assert_eq!(boxes.len(), n);
+    assert_eq!((boxes[0].level, boxes[1].level, boxes[n - 1].level), (0, 1, u8::MAX));
+    // Held against as many in a row, which differ in nothing but their level.
+    let row: String = (0..n).map(|i| connection("w", &i.to_string(), i)).collect();
+    let c = compare(&deck, &of_data(&(WHOLE.to_owned() + &points), &row));
+    assert_eq!(of(&c, Kind::Format).len(), n - 1);
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
 }
 
 /// A slide whose only text is in its `SmartArt` is found again elsewhere.

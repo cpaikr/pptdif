@@ -26,7 +26,7 @@ use dif_core::textdiff::{Marker, Marks, Part};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use crate::model::{Key, Paragraph, Presentation, RunKind, Shape, ShapeKind, Slide, Table};
+use crate::model::{Key, Paragraph, Presentation, Shape, ShapeKind, Slide, Table};
 use crate::node::Hash;
 
 mod charts;
@@ -761,18 +761,10 @@ fn pair_copies(a: &[&Shape], b: &[&Shape], pairs: &mut Vec<(usize, usize)>) {
 /// change.
 type AlignedParagraph = (Status, Option<usize>, Option<usize>);
 
-fn is_blank(paragraph: &Paragraph) -> bool {
-    paragraph.runs.iter().all(|run| match run.kind {
-        RunKind::Text => run.text.trim().is_empty(),
-        RunKind::Field(_) => false,
-        RunKind::Break => true,
-    })
-}
-
 /// What two paragraph lists differ by. A blank line added or removed is not
-/// reported, unless it is one to write on: see [`blank_lines`].
+/// reported, unless it counts: see [`blank_lines`].
 fn diff_paragraphs(a: &[Paragraph], b: &[Paragraph], work: &mut Work<'_>) -> Vec<AlignedParagraph> {
-    let keep = |ps: &[Paragraph]| -> Vec<usize> { (0..ps.len()).filter(|&i| !is_blank(&ps[i])).collect() };
+    let keep = |ps: &[Paragraph]| -> Vec<usize> { (0..ps.len()).filter(|&i| !ps[i].is_blank()).collect() };
     let (ka, kb) = (keep(a), keep(b));
     // The whole text is the label, so an unchanged paragraph anchors as
     // itself; the words let an edited one still pair.
@@ -815,55 +807,141 @@ fn diff_paragraphs(a: &[Paragraph], b: &[Paragraph], work: &mut Work<'_>) -> Vec
     out
 }
 
-/// Blank paragraphs that show all the same, being underlined, struck
-/// through, or highlighted: a line to sign on. Between the same two
-/// `aligned` paragraphs the k-th of them pairs with the k-th, and one left
-/// over with a blank paragraph of the same length that doesn't show.
-fn blank_lines(a: &[Paragraph], b: &[Paragraph], aligned: &[AlignedParagraph]) -> Vec<AlignedParagraph> {
-    let sides = [a, b];
-    let blanks = sides.map(|ps| (0..ps.len()).filter(|&i| is_blank(&ps[i])).collect::<Vec<usize>>());
-    let shows = |side: usize, i: usize| text::shows_blank(&sides[side][i]);
-    if (0..2).all(|side| !blanks[side].iter().any(|&i| shows(side, i))) {
-        return Vec::new();
+/// What there is between the same two aligned paragraphs, by side.
+#[derive(Default)]
+struct Gap {
+    /// Blank lines that show, being underlined, struck through, or
+    /// highlighted: lines to sign on.
+    lines: [Vec<usize>; 2],
+    /// Blank lines that don't.
+    unseen: [Vec<usize>; 2],
+    /// The empty boxes of a `SmartArt`, and by their first text the boxes that
+    /// the other side doesn't have.
+    boxes: [Vec<usize>; 2],
+}
+
+/// Adds the blank paragraphs that count to the `aligned` ones: lines to sign
+/// on, and the empty boxes of a `SmartArt`. Between the same two aligned
+/// paragraphs, those alike at the start and at the end pair, and the others by
+/// their order. A line left over pairs with a blank one of the same length
+/// that doesn't show, and an empty box may pair with one whose text the other
+/// side doesn't have: somebody filled it, or emptied it.
+fn blank_lines(a: &[Paragraph], b: &[Paragraph], aligned: &mut Vec<AlignedParagraph>) {
+    let is_empty_box = |p: &Paragraph| p.within.as_ref().is_some_and(|b| b.empty);
+    let counts = |p: &Paragraph| is_empty_box(p) || p.is_blank() && p.marks_blanks(|run| &run.effective);
+    if !a.iter().chain(b).any(counts) {
+        return;
     }
-    let in_place = aligned.iter().filter(|(status, ..)| *status != Status::Moved);
-    let (mut at_a, mut at_b): (Vec<usize>, Vec<usize>) = in_place.filter_map(|(_, i, j)| (*i).zip(*j)).unzip();
-    at_a.sort_unstable();
-    at_b.sort_unstable();
-    // By the gap they are in: the lines, and the other blanks.
-    let mut gaps: BTreeMap<usize, [[VecDeque<usize>; 2]; 2]> = BTreeMap::new();
-    for (side, at) in [at_a, at_b].iter().enumerate() {
-        for &i in &blanks[side] {
-            let gap = gaps.entry(at.partition_point(|&p| p < i)).or_default();
-            gap[side][usize::from(!shows(side, i))].push_back(i);
+    // Where the aligned ones are, and what only one side has.
+    let (mut at, mut alone) = ([Vec::new(), Vec::new()], [HashSet::new(), HashSet::new()]);
+    for &(status, i, j) in aligned.iter() {
+        match (i, j) {
+            (Some(i), Some(j)) if status != Status::Moved => {
+                at[0].push(i);
+                at[1].push(j);
+            }
+            (Some(i), None) => _ = alone[0].insert(i),
+            (None, Some(j)) => _ = alone[1].insert(j),
+            _ => {}
+        }
+    }
+    let mut gaps: BTreeMap<usize, Gap> = BTreeMap::new();
+    for (side, ps) in [a, b].into_iter().enumerate() {
+        at[side].sort_unstable();
+        let begins_box = |i: usize| {
+            let Some(own) = &ps[i].within else { return false };
+            let mut before = ps[..i].iter().rev().take_while(|p| p.within.as_ref() == Some(own));
+            !own.is_connector() && before.all(Paragraph::is_blank)
+        };
+        for (i, p) in ps.iter().enumerate() {
+            let is_new_box = alone[side].contains(&i) && begins_box(i);
+            if !is_new_box && !p.is_blank() {
+                continue;
+            }
+            let gap = gaps.entry(at[side].partition_point(|&at| at < i)).or_default();
+            let list = if is_new_box || is_empty_box(p) {
+                &mut gap.boxes
+            } else if counts(p) {
+                &mut gap.lines
+            } else {
+                &mut gap.unseen
+            };
+            list[side].push(i);
+        }
+    }
+
+    let same_box = |i: usize, j: usize| {
+        let (x, y) = (&a[i], &b[j]);
+        x.level == y.level && x.within.as_ref().map(|b| &b.says) == y.within.as_ref().map(|b| &b.says)
+    };
+    let alike = |i: usize, j: usize| {
+        let (x, y) = (&a[i], &b[j]);
+        x.is_blank() && y.is_blank() && same_box(i, j) && x.runs == y.runs && x.effective == y.effective
+    };
+    // Two texts that didn't align are two boxes.
+    let one_empty = |i: usize, j: usize| a[i].is_blank() || b[j].is_blank();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for Gap { lines, unseen, boxes } in gaps.values() {
+        let [mut x, mut y] = lines.each_ref().map(Vec::as_slice);
+        pairs.extend(take_alike(&mut x, &mut y, alike));
+        pairs.extend(x.iter().copied().zip(y.iter().copied()));
+        let both = x.len().min(y.len());
+        pairs.extend(of_one_length((a, &x[both..]), (b, &unseen[1])));
+        pairs.extend(of_one_length((b, &y[both..]), (a, &unseen[0])).into_iter().map(|(j, i)| (i, j)));
+
+        let [mut x, mut y] = boxes.each_ref().map(Vec::as_slice);
+        pairs.extend(take_alike(&mut x, &mut y, alike));
+        pairs.extend(take_alike(&mut x, &mut y, |i, j| one_empty(i, j) && same_box(i, j)));
+        pairs.extend(x.iter().copied().zip(y.iter().copied()).filter(|&(i, j)| one_empty(i, j)));
+    }
+    let (in_a, in_b): (HashSet<usize>, HashSet<usize>) = pairs.iter().copied().unzip();
+    aligned.retain(|&(_, i, j)| match (i, j) {
+        (Some(i), None) => !in_a.contains(&i),
+        (None, Some(j)) => !in_b.contains(&j),
+        _ => true,
+    });
+    aligned.extend(pairs.into_iter().map(|(i, j)| {
+        let same = a[i].compared() == b[j].compared();
+        (if same { Status::Same } else { Status::Changed }, Some(i), Some(j))
+    }));
+    let left = |ps: &[Paragraph], paired: &HashSet<usize>| -> Vec<usize> {
+        (0..ps.len()).filter(|i| counts(&ps[*i]) && !paired.contains(i)).collect()
+    };
+    aligned.extend(left(a, &in_a).into_iter().map(|i| (Status::OnlyBase, Some(i), None)));
+    aligned.extend(left(b, &in_b).into_iter().map(|j| (Status::OnlyOther, None, Some(j))));
+}
+
+/// Takes off two lists what is alike at their starts, and then at their ends.
+fn take_alike(a: &mut &[usize], b: &mut &[usize], alike: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    while let ([i, rest_a @ ..], [j, rest_b @ ..]) = (*a, *b)
+        && alike(*i, *j)
+    {
+        out.push((*i, *j));
+        (*a, *b) = (rest_a, rest_b);
+    }
+    while let ([rest_a @ .., i], [rest_b @ .., j]) = (*a, *b)
+        && alike(*i, *j)
+    {
+        out.push((*i, *j));
+        (*a, *b) = (rest_a, rest_b);
+    }
+    out
+}
+
+/// Pairs blank lines, by their indices, with the first left on the other side
+/// that hold the same blanks.
+fn of_one_length(lines: (&[Paragraph], &[usize]), others: (&[Paragraph], &[usize])) -> Vec<(usize, usize)> {
+    let mut waiting: HashMap<String, VecDeque<usize>> = HashMap::new();
+    if !lines.1.is_empty() {
+        for &j in others.1 {
+            waiting.entry(others.0[j].compared()).or_default().push_back(j);
         }
     }
     let mut out = Vec::new();
-    for [[mut lines_a, mut rest_a], [mut lines_b, mut rest_b]] in gaps.into_values() {
-        let mut take = |i: Option<usize>, j: Option<usize>| {
-            let status = match (i, j) {
-                (Some(i), Some(j)) if a[i].compared() == b[j].compared() => Status::Same,
-                (Some(_), Some(_)) => Status::Changed,
-                (Some(_), None) => Status::OnlyBase,
-                _ => Status::OnlyOther,
-            };
-            out.push((status, i, j));
-        };
-        while let (Some(&i), Some(&j)) = (lines_a.front(), lines_b.front()) {
-            take(Some(i), Some(j));
-            lines_a.pop_front();
-            lines_b.pop_front();
-        }
-        let alike = |text: String, rest: &mut VecDeque<usize>, ps: &[Paragraph]| {
-            let at = rest.iter().position(|&n| ps[n].compared() == text)?;
-            rest.remove(at)
-        };
-        for i in lines_a {
-            take(Some(i), alike(a[i].compared(), &mut rest_b, b));
-        }
-        for j in lines_b {
-            take(alike(b[j].compared(), &mut rest_a, a), Some(j));
-        }
+    for &i in lines.1 {
+        let other = waiting.get_mut(&lines.0[i].compared()).and_then(VecDeque::pop_front);
+        out.extend(other.map(|j| (i, j)));
     }
     out
 }
@@ -968,7 +1046,7 @@ fn paragraph_changes(
     let mut aligned = diff_paragraphs(a.0, b.0, work);
     // How notes are formatted doesn't count.
     if kind != Kind::Notes {
-        aligned.extend(blank_lines(a.0, b.0, &aligned));
+        blank_lines(a.0, b.0, &mut aligned);
         aligned.sort_by_key(|(_, i, j)| (i.unwrap_or(usize::MAX), j.unwrap_or(usize::MAX)));
     }
     for (status, i, j) in aligned {
@@ -995,7 +1073,7 @@ fn paragraph_changes(
             if !words && change.status != Status::Same {
                 change.marks = marks();
             }
-            pairs.push(ParagraphPair { base: i, other: j, shared });
+            pairs.push(ParagraphPair { base: i, other: j, moved: status == Status::Moved, shared });
         }
         if change.status != Status::Same {
             changes.push(change);

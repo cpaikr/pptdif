@@ -278,10 +278,11 @@ exit codes are `dif-cli`'s.
 - **SmartArt:** the text of its boxes (`dgm:pt`) as the shape's paragraphs, in the
   order of the connections, a box below another one level deeper, and the text of
   a connector between the two it connects. The layout, the style, and the colours
-  are held by name. What was done to a box or its connector by hand is formatting
-  of the box's first paragraph (`box.fill`, `box.toNext.line`), so a change is shown
-  with its words and follows them when the box moves. A box without text goes by its
-  number. The parts that define the three, and PowerPoint's drawing, aren't read.
+  are held by name. Each paragraph knows its box, and with it what was done to the box
+  or its connector by hand (`box.fill`, `box.toNext.line`), so a change is shown with
+  the words in it and follows them when the box moves, or when a line is put before
+  them. A box without text is a paragraph without one. The parts that define the
+  three, and PowerPoint's drawing, aren't read.
 - **By content only:** OLE objects, media, ink, other graphic frames, and VBA hold a
   size and a hash.
 - **Everything else** an element says is kept under its path in the file.

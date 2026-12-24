@@ -295,15 +295,13 @@ mod tests {
     fn grid<const M: usize>(rows: &[[&str; M]]) -> Table {
         let cell = |text: &str| Cell {
             text: vec![Paragraph {
-                level: 0,
-                format: Arc::default(),
-                effective: Arc::default(),
                 runs: vec![Run {
                     kind: RunKind::Text,
                     text: text.to_owned(),
                     format: Arc::default(),
                     effective: Arc::default(),
                 }],
+                ..Paragraph::default()
             }],
             merged: false,
             span: (1, 1),

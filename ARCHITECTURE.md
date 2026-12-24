@@ -50,7 +50,7 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     its looks.
     [reader/diagram.rs](crates/pptdif/src/reader/diagram.rs) reads a SmartArt
     (`dgm:dataModel`): its boxes, in the order of its connections, as the
-    paragraphs of the shape, and what is said of a box as formatting of them;
+    paragraphs of the shape, each with the box it is in and what is said of it;
   - [node.rs](crates/pptdif/src/node.rs): an element read whole, the one
     function that files what the reader has no field for by its path and
     value, the list of what in it doesn't count, and what attributes say

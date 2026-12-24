@@ -403,7 +403,6 @@ fn property_word(word: &str) -> Option<&'static str> {
         "view3D" => "3차원 회전",
         // SmartArt: its boxes, and the connectors between them.
         "dir" => "진행 방향",
-        "emptyBoxes" => "빈 상자 수",
         "unusedConnections" => "이어지지 않은 연결",
         "box" => "상자",
         "assistant" => "보조자",
@@ -411,6 +410,7 @@ fn property_word(word: &str) -> Option<&'static str> {
         "fromParent" => "윗상자와의 연결선",
         "toNext" => "다음 상자와의 연결선",
         "unconnected" => "연결 끊김",
+        "withPrevious" => "앞 문단과 함께",
         "hierBranch" => "아래 상자 배치",
         "custScaleX" => "너비 배율",
         "custScaleY" => "높이 배율",
@@ -728,6 +728,17 @@ fn paragraph_style(p: &Paragraph, slide_cx: f64) -> String {
     style
 }
 
+/// How a paragraph without a text reads where it stands for an empty box of a
+/// `SmartArt`. No other is ever listed.
+const EMPTY_BOX: &str = "(빈 상자)";
+
+/// A side's text as the report says it.
+fn text_of(side: &Side) -> Option<&str> {
+    let text = side.text.as_deref()?;
+    let is_box = text.is_empty() && side.paragraph.is_some() && side.row.is_none();
+    Some(if is_box { EMPTY_BOX } else { text })
+}
+
 /// A shape's paragraphs, each its own element so a difference can sit on it.
 fn paragraphs(out: &mut String, text: &[Paragraph], on: Option<&OnShape>, statuses: &[Status], slide_cx: f64) {
     for (i, p) in text.iter().enumerate() {
@@ -736,7 +747,11 @@ fn paragraphs(out: &mut String, text: &[Paragraph], on: Option<&OnShape>, status
         let ranges: Vec<(u32, u32)> =
             here.map(|v| v.iter().flat_map(|(_, m)| m.iter().copied()).collect()).unwrap_or_default();
         let content = p.text();
-        let body = if content.is_empty() { "\u{200b}".to_owned() } else { marked(&content, &ranges) };
+        let body = match content.as_str() {
+            "" if numbers.is_empty() => "\u{200b}".to_owned(),
+            "" => EMPTY_BOX.to_owned(),
+            text => marked(text, &ranges),
+        };
         let _ = write!(
             out,
             r#"<p class="para{}" style="{}"{}>{body}</p>"#,
@@ -959,7 +974,7 @@ fn shown(v: &Value) -> String {
 /// marks. Null when one side has no text or the two share too little to be
 /// read as one.
 fn merged(c: &Change) -> Value {
-    let text = |side: &Option<Side>| side.as_ref().and_then(|s| s.text.clone());
+    let text = |side: &Option<Side>| side.as_ref().and_then(text_of).map(str::to_owned);
     let (Some(base), Some(other)) = (text(&c.base), text(&c.other)) else { return Value::Null };
     if base == other {
         return json!([["same", fold(&base)]]);
@@ -1052,7 +1067,7 @@ fn difference_data(d: &Difference<'_>) -> Value {
     match &d.source {
         Source::Slide(c) => {
             let side =
-                |s: &Option<Side>| s.as_ref().map(|s| json!({"slide": s.slide, "at": location(s), "text": s.text}));
+                |s: &Option<Side>| s.as_ref().map(|s| json!({"slide": s.slide, "at": location(s), "text": text_of(s)}));
             json!({
                 "id": c.id,
                 "pair": d.pair.map(|p| p.id.as_str()),

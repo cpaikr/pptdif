@@ -315,8 +315,24 @@ fn smartart_is_drawn_as_its_text() {
     assert!(people[1].contains(">Runs the <mark>old </mark>port</p>"), "{}", people[1]);
     let labels: Vec<String> = labels(&html).into_iter().collect();
     let expected =
-        ["SmartArt 레이아웃", "SmartArt 색", "상자 6 rootText 너비 배율", "상자 윗상자와의 연결선 선", "상자 채우기"];
+        ["SmartArt 레이아웃", "SmartArt 색", "상자 rootText 너비 배율", "상자 윗상자와의 연결선 선", "상자 채우기"];
     assert_eq!(labels, expected);
+}
+
+/// A box without a text says that it is one, on the slide and in the card, but
+/// only where it differs.
+#[test]
+fn an_empty_box_reads_as_one() {
+    const DATA: &str = "ppt/diagrams/data1.xml";
+    let shown = |from: &str, to: &str| {
+        let (a, b) = (read(&smartart()), pptdif::read_bytes(edited(&smartart(), &[(DATA, from, to)])).unwrap());
+        let html = render(&compare(&a, &b), &a, &b, None);
+        (html.matches(">(빈 상자)</p>").count(), differences(&html)[0].clone())
+    };
+    let (drawn, card) = shown(r#"custScaleX="150000""#, r#"custScaleX="50000""#);
+    assert_eq!((drawn, &card["merged"]), (2, &serde_json::json!([["same", "(빈 상자)"]])), "{card}");
+    let (drawn, card) = shown("<a:t>Riggers</a:t>", "<a:t></a:t>");
+    assert_eq!((drawn, &card["base"]["text"], &card["other"]["text"]), (1, &"Riggers".into(), &"(빈 상자)".into()));
 }
 
 /// A renamed shape or another layout is formatting in the report, unless

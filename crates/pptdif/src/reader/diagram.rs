@@ -6,21 +6,23 @@
 //! that the layout draws for one of these (`pres`), which holds what somebody
 //! did to that shape by hand. The text becomes the paragraphs of the frame,
 //! in the order of the connections, a box's depth in the tree as their level.
-//! What is said of a box is formatting of its text, by names that begin with
-//! `box`, so that a change is shown with the words it is on.
+//! Each knows which box it is in, and through it what is said of the box, so
+//! that a change is shown with the words it is on. A box without a text is a
+//! paragraph without one.
 //!
 //! PowerPoint's own drawing of it isn't read, nor are the definitions of the
 //! layout, the style, and the colours: the data names those three.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io::{Read, Seek};
+use std::sync::Arc;
 
 use dif_core::xml::Element;
 
 use super::{FILLS, Reader, chart::painted, identity, line, shape_style};
 use crate::Error;
 use crate::inherit::inherit;
-use crate::model::{Format, Levels, Line, Paragraph, Shape, ShapeKind};
+use crate::model::{DiagramBox, Format, Levels, Line, Paragraph, Shape, ShapeKind};
 use crate::node::{self, Node, Source, settled};
 
 /// What a frame takes from the part it shows.
@@ -48,7 +50,7 @@ struct Point {
 
 impl Point {
     fn is_blank(&self) -> bool {
-        self.text.iter().all(is_blank)
+        self.text.iter().all(Paragraph::is_blank)
     }
 
     fn is_connector(&self) -> bool {
@@ -82,10 +84,6 @@ struct Turn {
 
 /// What a connector is to the box it belongs to, as the names have it.
 const CONNECTORS: [&str; 2] = ["fromParent", "toNext"];
-
-fn is_blank(paragraph: &Paragraph) -> bool {
-    paragraph.runs.iter().all(|run| run.text.trim().is_empty())
-}
 
 fn below(path: &str, format: Format) -> impl Iterator<Item = (crate::model::Key, String)> {
     format.into_iter().map(move |(name, value)| (format!("{path}.{name}").into(), value))
@@ -244,10 +242,9 @@ impl<R: Read + Seek> Reader<'_, R> {
         if unused > 0 {
             out.about.insert("diagram.unusedConnections".into(), unused.to_string());
         }
-        let (mut boxes, mut empty) = (0, BTreeMap::new());
-        for turn in turns {
+        for (n, turn) in turns.into_iter().enumerate() {
             let point = std::mem::take(&mut points[turn.point]);
-            let is_box = point.is_box();
+            let (is_box, empty) = (point.is_box(), point.is_blank());
             let mut says = point.says;
             for (what, connector) in CONNECTORS.iter().zip(turn.connectors) {
                 if let Some(connector) = connector {
@@ -263,35 +260,29 @@ impl<R: Read + Seek> Reader<'_, R> {
             if turn.unconnected {
                 says.insert("unconnected".into(), "1".to_owned());
             }
-            boxes += usize::from(is_box);
             let mut text = point.text;
-            let depth = u8::try_from(turn.depth).unwrap_or(u8::MAX);
-            for paragraph in &mut text {
-                paragraph.level = paragraph.level.saturating_add(depth);
-            }
-            if let Some(first) = text.iter_mut().find(|p| !is_blank(p)) {
-                if !says.is_empty() {
-                    let mut format = Format::clone(&first.format);
-                    format.extend(below("box", says));
-                    first.format = self.budget.share(format)?;
+            if is_box && empty {
+                // Blank lines in it say nothing, unless they show.
+                text.retain(|p| p.marks_blanks(|run| &run.format));
+                if text.is_empty() {
+                    self.budget.take()?;
+                    text.push(Paragraph::default());
                 }
-            } else if is_box {
-                // Nothing in it to show it with, so it goes by its number.
-                *empty.entry(depth).or_insert(0) += 1;
-                out.look.extend(below(&format!("box[{boxes}]"), says));
+            }
+            let within = if is_box || !empty {
+                Some(Arc::new(DiagramBox { number: n, empty, says }))
             } else {
                 for (name, value) in below("diagram.connector", says) {
                     node::file(&mut out.look, name.into(), value);
                 }
+                None
+            };
+            let depth = u8::try_from(turn.depth).unwrap_or(u8::MAX);
+            for paragraph in &mut text {
+                paragraph.level = paragraph.level.saturating_add(depth);
+                paragraph.within.clone_from(&within);
             }
             out.text.append(&mut text);
-        }
-        if !empty.is_empty() {
-            let all: usize = empty.values().sum();
-            let below = empty.iter().filter(|(depth, _)| **depth > 0);
-            let below: Vec<String> = below.map(|(depth, n)| format!("{n} at level {depth}")).collect();
-            let below = if below.is_empty() { String::new() } else { format!(" ({})", below.join(", ")) };
-            out.about.insert("diagram.emptyBoxes".into(), format!("{all}{below}"));
         }
         Ok(())
     }

@@ -69,11 +69,11 @@ One that moved may have changed too, so read both texts.
 | kind | meaning |
 |---|---|
 | `slide` | a slide added, removed, or moved, or its visibility, layout, `background`, `transition`, `animations`, `colorMap`, `masterShapes` (whether the master's logo and the like show), or ActiveX controls (state, picture, place, and name) changed |
-| `shape` | a shape added or removed, or its kind, name, visibility, z-order, group, `altText`, `link`, or `hoverLink` changed, or what it embeds: an `object` (a workbook, with the picture it shows as `object.preview`), `media`, or `ink`; which layout a SmartArt has (`diagram.layout`), and how many of its boxes are empty (`diagram.emptyBoxes`); also where a zoom leads |
+| `shape` | a shape added or removed, or its kind, name, visibility, z-order, group, `altText`, `link`, or `hoverLink` changed, or what it embeds: an `object` (a workbook, with the picture it shows as `object.preview`), `media`, or `ink`; which layout a SmartArt has (`diagram.layout`); also where a zoom leads |
 | `text` | a paragraph of a shape's text changed, added, removed, or moved, or a `link` on it, in the boxes of a SmartArt too; `fields` where a number or date that was typed is now filled in by PowerPoint, or the other way round |
 | `notes` | a paragraph of the speaker notes |
 | `geometry` | position, size (points), rotation, or flip changed beyond `--tolerance`; on a table, its `columnWidths` and `rowHeights` |
-| `format` | formatting of text that both sides say, and of words that gave way to others (bold, size, font, colour, alignment, bullets, spacing), in a table cell too; a shape's `outline`, `adjustments`, `fill`, `line`, `effects`, 3-D (`scene3d`, `sp3d`), and `textBox` (margins, anchoring, columns, direction); a table cell's fill, borders, margins, and anchoring (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle`; how a chart looks: its colours, lines, fonts, layout, gridlines, and markers, on the chart or on the series that the change names; a SmartArt's `diagram.style`, `diagram.colors`, and direction (`diagram.dir`), and what was done to one box by hand (`box.…`), on the text of that box |
+| `format` | formatting of text that both sides say, and of words that gave way to others (bold, size, font, colour, alignment, bullets, spacing), in a table cell too; a shape's `outline`, `adjustments`, `fill`, `line`, `effects`, 3-D (`scene3d`, `sp3d`), and `textBox` (margins, anchoring, columns, direction); a table cell's fill, borders, margins, and anchoring (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle`; how a chart looks: its colours, lines, fonts, layout, gridlines, and markers, on the chart or on the series that the change names; a SmartArt's `diagram.style`, `diagram.colors`, and direction (`diagram.dir`), and what was done to one box by hand (`box.…`), on a text in that box |
 | `table` | a table's row or column added, removed, or moved, a cell's text, merge state, or `span` (how many columns and rows it covers); on the table itself, its style (by name), style options (`firstRow`, `bandRow`, ...), or background `fill` |
 | `picture` | a picture's `image` (compared by content), crop, recolouring, or transparency |
 | `chart` | what one reads off a chart as it was last drawn: its `kinds`, `title`, axes (`valueAxis.max`, `categoryAxis.title`), stacking (`grouping`), `direction`, `legend`, data `labels`, and number formats, the `workbook` behind it, and shapes drawn on it (`drawing[1].text`). A series, which the change names as its text, is added, removed, renamed, or reordered, or differs in `values`, `secondaryAxis`, `hidden` (filtered out), `labels`, `trendline`, or `errorBars`. One that only one side has carries its `values`, and what else sets it apart from the others (`kind`, `categories`, `secondaryAxis`). `categories` are one change where all series share them. `point[3]` is the third of the figures, and `plot[2]` the second plot of a combined chart |
@@ -193,11 +193,13 @@ these, say that pptdif does not report it.
   Inspect unmatched rows and columns with `text`. Keep original units and
   reporting periods when quoting changes.
 - A SmartArt reads like its text pane: its boxes in order, and one below another a
-  `level` deeper. `box.fromParent` is the connector that leads into the box, and
-  `box.toNext` the one to the next. A box without text has nothing to show it by, so
-  `box[3]` is the third box from the top. Moving, resizing, or colouring a box by hand
-  shows (`box.node.custScaleX`, `box.fill`). What follows from another layout, style,
-  or number of boxes doesn't.
+  `level` deeper. An empty box is a paragraph with the text `""`. Moving, resizing, or
+  colouring a box by hand shows (`box.node.custScaleX`, `box.fill`), once for each box
+  and on the first text in it that both sides have. `box.fromParent` is the connector
+  that leads into the box, and `box.toNext` the one to the next. `box.withPrevious`
+  says that a text shares its box with the one before it: `null => "1"` where two boxes
+  became one, `"1" => null` where one was split. What follows from another layout,
+  style, or number of boxes isn't listed.
 - Embedded objects, media, ink, and macros are listed as different
   without what differs in them; say so when it matters. A `not_compared`
   warning on a comparison names a file inside a deck that could not be read,

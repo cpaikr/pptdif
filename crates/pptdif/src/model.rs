@@ -103,7 +103,7 @@ pub struct Run {
     pub effective: Arc<Format>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Paragraph {
     /// Outline level, 0 for the top (`a:pPr` `lvl`).
     pub level: u8,
@@ -112,9 +112,50 @@ pub struct Paragraph {
     /// The paragraph formatting in effect, inherited as for runs.
     pub effective: Arc<Format>,
     pub runs: Vec<Run>,
+    /// In a `SmartArt`, the box it is in, shared by all that are in it.
+    pub within: Option<Arc<DiagramBox>>,
 }
 
+/// A box of a `SmartArt`, or a connector with a text of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DiagramBox {
+    /// Which one it is: no two in a shape have the same.
+    pub number: usize,
+    /// Without a text. A paragraph stands for it all the same.
+    pub empty: bool,
+    /// What it is besides its text, and what somebody did to it by hand.
+    pub says: Format,
+}
+
+impl DiagramBox {
+    /// A connector, which PowerPoint draws by itself between two boxes.
+    pub(crate) fn is_connector(&self) -> bool {
+        self.says.contains_key("connector")
+    }
+}
+
+/// What shows on blank text: a line drawn through or under it, or behind.
+pub(crate) const ON_BLANKS: [&str; 3] = ["underline", "strike", "highlight"];
+
 impl Paragraph {
+    /// It says nothing. A field does, whatever it shows.
+    pub(crate) fn is_blank(&self) -> bool {
+        self.runs.iter().all(|run| match run.kind {
+            RunKind::Text => run.text.trim().is_empty(),
+            RunKind::Field(_) => false,
+            RunKind::Break => true,
+        })
+    }
+
+    /// Something shows on its blanks, by what `format` gives of a run.
+    pub(crate) fn marks_blanks(&self, format: fn(&Run) -> &Format) -> bool {
+        let shows = |run: &Run| {
+            let on = |name: &&str| format(run).get(*name).is_some_and(|v| v != "none" && v != "noStrike");
+            run.kind != RunKind::Break && !run.text.is_empty() && ON_BLANKS.iter().any(on)
+        };
+        self.runs.iter().any(shows)
+    }
+
     /// The text as shown: field text as saved, line breaks as `\n`.
     pub fn text(&self) -> String {
         let mut out = String::new();
