@@ -8,13 +8,13 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
+use dif_core::align::{self, Item, Options, longest_increasing};
 use serde_json::{Value, json};
 
 use super::{
     Change, Kind, ObjectChange, Property, ShapeRef, Side, Status, Work, best_first, containment, diff_paragraphs, hash,
     normalize, words,
 };
-use crate::align::{self, Item, Options, longest_increasing};
 use crate::model::{
     Chart, Comment, Format, Geometry, LevelStyle, Levels, Line, MasterDef, Paragraph, Presentation, RunKind, Series,
     Shape, ShapeKind, ShapeStyle, TABLE_OPTIONS, Table, Theme,
@@ -218,10 +218,13 @@ fn text_format_changes(
     work: &mut Work,
 ) -> Vec<Change> {
     let mut changes = Vec::new();
-    for (status, i, j) in diff_paragraphs(a, b, work) {
-        // Unchanged text, in place or moved.
-        let (Status::Same | Status::Moved, Some(i), Some(j)) = (status, i, j) else { continue };
+    for (_, i, j) in diff_paragraphs(a, b, work) {
+        let (Some(i), Some(j)) = (i, j) else { continue };
         let (pa, pb) = (&a[i], &b[j]);
+        // Unchanged text only, in place or moved: characters compare one by one.
+        if pa.compared() != pb.compared() {
+            continue;
+        }
         let at = |slide, r: &ShapeRef, n: usize, text: String| Side {
             paragraph: Some(n + 1),
             text: Some(text),

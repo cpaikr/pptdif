@@ -82,6 +82,17 @@ fn paragraph_alignment_and_shape_fill_are_format_changes() {
 }
 
 #[test]
+fn a_namespace_declared_on_a_fill_is_no_formatting() {
+    let fill = |declared: &str| {
+        let colour = r#"<a:srgbClr val="FF0000"/>"#;
+        let xml = format!("<a:gradFill{declared}><a:gsLst><a:gs pos=\"0\">{colour}</a:gs></a:gsLst></a:gradFill>");
+        deck(vec![one(&placed_box(5, "Badge", "New", (0, 0, INCH, INCH), &xml))])
+    };
+    let c = compare(&fill(""), &fill(r#" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main""#));
+    assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+}
+
+#[test]
 fn a_replaced_image_is_a_picture_change_and_a_renamed_part_is_not() {
     let slide = |name: &str, bytes: &[u8]| one(&picture_of(4, "Photo", "rIdP")).part("rIdP", "image", name, bytes);
     let a = deck(vec![slide("media/image1.png", b"first image")]);

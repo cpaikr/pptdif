@@ -54,8 +54,9 @@ moved. Each change has a stable
 `id` (`p3:text:s3.2:s3.2` = pair 3, shape id 3 paragraph 2 on both sides), a
 `kind`, a `status`, `base` and `other` sides naming the slide, shape (`id`,
 `name`, `placeholder`), paragraph or table cell, and text, and often
-`properties` (each with `base` and `other`). A changed paragraph may carry
-`marks`: the changed parts of each side's text as UTF-16 ranges.
+`properties` (each with `base` and `other`). A paragraph whose text changed
+may carry `marks`: the changed parts of each side's text as UTF-16 ranges.
+One that moved may have changed too, so read both texts.
 
 | kind | meaning |
 |---|---|

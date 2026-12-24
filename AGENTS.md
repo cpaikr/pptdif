@@ -37,9 +37,10 @@
   0/1/2. Add fields without removing old ones; a breaking change needs a new
   `metadata.contract`. Keep its shape aligned with `../xldif` and
   `../dsdai`.
-- Modules copied from xldif (`package.rs`, `xml.rs`, `align.rs`,
-  `error.rs`) name their origin. When fixing one, check whether xldif needs
-  the same fix.
+- Packages, XML, alignment, and text differences are `dif-core`'s, in
+  xldif's repository, which docdif uses too. Fix a fault in them there, then
+  take the fix by setting the new commit as `rev` in `Cargo.toml` and running
+  `cargo update -p dif-core`. Don't work around it here.
 - A file-format fact is verified only after it has been observed in a
   PowerPoint-saved deck. Until then, mark it as unverified in `TODO.md` and
   the code.

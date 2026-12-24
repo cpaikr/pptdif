@@ -283,6 +283,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dif-core"
+version = "0.4.1"
+source = "git+https://github.com/cpaikr/xldif?rev=9e3e26723521d82768459b4914c64e3fb7571f78#9e3e26723521d82768459b4914c64e3fb7571f78"
+dependencies = [
+ "quick-xml",
+ "serde",
+ "thiserror",
+ "zip",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -564,13 +575,11 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "pptdif"
 version = "0.0.18"
 dependencies = [
+ "dif-core",
  "pptdif-fixtures",
  "proptest",
- "quick-xml",
  "serde",
  "serde_json",
- "thiserror",
- "zip",
 ]
 
 [[package]]

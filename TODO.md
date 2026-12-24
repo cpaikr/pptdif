@@ -5,32 +5,6 @@ holds what is left. Remove an item when it lands.
 
 ## Next
 
-- **The shared crate.** Replace the five copied modules with
-  `dif-core = { git = "https://github.com/cpaikr/xldif", rev = "833a385d5ea0779d61690b09b0bb9459af5e85ff" }`, or a later commit
-  (PLAN.md, "Relation to xldif"). It has the fixes these copies lack: a
-  second root element is an error, marks are the same whichever file is the
-  base, a word is kept before a space, long labels count as work, the list
-  of members is bounded before it is read, and members of one name that
-  differ are refused. `http.rs`, `release_check.rs`, and `upgrade.rs` are to
-  follow as `crates/dif-cli` (xldif's `TODO.md`, "Carry over from docdif").
-  What changes here:
-  - `Package::open` and `from_bytes` take a `Format` with the words for
-    messages (tool, app, noun, older format, extension) and the crate's
-    `Limits`; `max_records` stays here. `relationships` returns
-    `Relationships`: `get(id)`, `part(kind)`, `iter()`.
-  - Ask each part for its root first (`Parser::root`), so that an empty part
-    or one of another kind fails instead of reading as one with nothing in
-    it. Reproduce that on a slide before the change.
-  - An attribute is a struct with `name`, `value`, and `prefixed`.
-  - `Marks` is one list of parts, the two texts read as one, so
-    `redline::weave` has nothing left to do. The JSON keeps
-    `marks: {base, other}`: fill it from `ranges(Part::Removed)` and
-    `ranges(Part::Added)`.
-  - `describe_rest` quotes a value that has a space or a separator in it.
-    `settle` still finds `embed=rId3`.
-  - `fnv` is `dif_core::align::fnv`, and `Marker::new()` is
-    `Marker::default()`.
-  - The release then has to carry the crate's licence with the other notices.
 - **Formatting not read:** what a table style gives each cell (a changed
   style, option, or background is one change on the table), cell borders,
   margins, and anchoring, and a shape's own effects (`a:effectLst`). A

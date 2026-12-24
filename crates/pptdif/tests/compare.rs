@@ -7,6 +7,7 @@
 use pptdif::diff::{self, AlignMode, Change, CompareOptions, Comparison, Filter, Kind, Side, Status};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{RawDeck, RawSlide, content_slide, paragraphs_shape, picture, text_shape};
+use serde_json::{Value, json};
 
 fn deck(slides: Vec<RawSlide>) -> Presentation {
     let raw = slides.into_iter().fold(RawDeck::new(), RawDeck::slide);
@@ -176,8 +177,15 @@ fn the_listing_filters_and_counts_what_the_limit_cut() {
     assert_eq!(every.slides.len(), 5);
 }
 
+/// A change's marks as the output has them, `null` without any.
+fn marks_of(c: &Change) -> Value {
+    serde_json::to_value(c).unwrap()["marks"].take()
+}
+
 fn describe(c: &Change, swap: bool) -> String {
     let (base, other) = if swap { (&c.other, &c.base) } else { (&c.base, &c.other) };
+    let marks = marks_of(c);
+    let marks = if swap { [&marks["other"], &marks["base"]] } else { [&marks["base"], &marks["other"]] };
     let status = match (c.status, swap) {
         (Status::OnlyBase, true) => Status::OnlyOther,
         (Status::OnlyOther, true) => Status::OnlyBase,
@@ -197,10 +205,10 @@ fn describe(c: &Change, swap: bool) -> String {
             }
         })
         .collect();
-    format!("{:?} {status:?} {:?} {:?} {props:?}", c.kind, loc(base), loc(other))
+    format!("{:?} {status:?} {:?} {:?} {props:?} {marks:?}", c.kind, loc(base), loc(other))
 }
 
-/// Swapping the decks mirrors every change, and every slide pair's status
+/// Swapping the decks mirrors every change with its marks, and every slide pair's status
 /// and moved flag.
 fn assert_mirrors(a: &Presentation, b: &Presentation) {
     let (ab, ba) = (compare(a, b), compare(b, a));
@@ -252,6 +260,18 @@ mod properties {
         prop::collection::vec((0..4usize, prop::collection::vec(0..6usize, 0..4)), 0..6)
     }
 
+    /// Slides of one title each, whose paragraphs share words and repeat them.
+    fn prose() -> impl Strategy<Value = Vec<Vec<usize>>> {
+        prop::collection::vec(prop::collection::vec(0..6usize, 3..8), 1..5)
+    }
+
+    fn sentences(spec: &[Vec<usize>]) -> pptdif::model::Presentation {
+        let lines: Vec<String> =
+            spec.iter().map(|ws| ws.iter().map(|&w| WORDS[w]).collect::<Vec<_>>().join(" ")).collect();
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        deck(vec![content_slide("Prose", &lines).notes(lines[0])])
+    }
+
     fn build(spec: &[(usize, Vec<usize>)]) -> pptdif::model::Presentation {
         deck(
             spec.iter()
@@ -275,6 +295,11 @@ mod properties {
         #[test]
         fn swapping_mirrors(a in spec(), b in spec()) {
             assert_mirrors(&build(&a), &build(&b));
+        }
+
+        #[test]
+        fn swapping_mirrors_the_marks(a in prose(), b in prose()) {
+            assert_mirrors(&sentences(&a), &sentences(&b));
         }
     }
 }
@@ -357,10 +382,47 @@ fn changed_paragraphs_carry_word_marks() {
     let a = deck(vec![content_slide("Plan", &["Order the timber railings this week"])]);
     let b = deck(vec![content_slide("Plan", &["Order the steel railings this week"])]);
     let c = compare(&a, &b);
-    let marks = changes(&c)[0].marks.as_ref().expect("marks");
-    assert_eq!((marks.base.len(), marks.other.len()), (1, 1));
-    let (s, e) = marks.other[0];
-    assert_eq!(&"Order the steel railings this week"[s as usize..e as usize], "steel");
+    // Each side's `[start, end)`: `timber` and `steel`.
+    assert_eq!(marks_of(changes(&c)[0]), json!({"base": [[10, 16]], "other": [[10, 15]]}));
+}
+
+#[test]
+fn a_paragraph_that_moved_and_changed_is_one_change() {
+    let railings = "Order the timber railings for the north pier this week";
+    let steel = "Order the steel railings for the north pier this week";
+    let rest = ["Book the crane", "Confirm the delivery dates", "Check the load figures"];
+    let a = deck(vec![content_slide("Plan", &[&[railings][..], &rest].concat())]);
+    let b = deck(vec![content_slide("Plan", &[&rest, &[steel][..]].concat())]);
+    let c = compare(&a, &b);
+    let all = changes(&c);
+    assert_eq!(all.len(), 1, "{all:?}");
+    let (base, other) = (all[0].base.as_ref().unwrap(), all[0].other.as_ref().unwrap());
+    assert_eq!((all[0].kind, all[0].status), (Kind::Text, Status::Moved));
+    assert_eq!((base.paragraph, base.text.as_deref()), (Some(1), Some(railings)));
+    assert_eq!((other.paragraph, other.text.as_deref()), (Some(4), Some(steel)));
+    assert_eq!(marks_of(all[0]), json!({"base": [[10, 16]], "other": [[10, 15]]}));
+}
+
+/// Its runs changed with its text, so characters at the same place are not the
+/// same characters, and formatting has nothing to compare.
+#[test]
+fn a_paragraph_that_moved_and_changed_compares_no_formatting() {
+    let bold = |before: &str, word: &str, after: &str| {
+        format!(
+            "<a:r><a:t>{before}</a:t></a:r><a:r><a:rPr b=\"1\"/><a:t>{word}</a:t></a:r><a:r><a:t>{after}</a:t></a:r>"
+        )
+    };
+    let slide = |lines: &[&str]| RawSlide::new(1, &paragraphs_shape(3, "Body", Some(("body", 1)), lines));
+    let (old, new) = (
+        bold("Order the ", "timber", " railings for the north pier"),
+        bold("Then order the ", "steel", " railings for the north pier"),
+    );
+    let rest = ["Book the crane", "Confirm the delivery dates", "Check the load figures"];
+    let a = deck(vec![slide(&[&[old.as_str()][..], &rest].concat())]);
+    let b = deck(vec![slide(&[&rest, &[new.as_str()][..]].concat())]);
+    let c = compare(&a, &b);
+    let found: Vec<(Kind, Status)> = changes(&c).iter().map(|c| (c.kind, c.status)).collect();
+    assert_eq!(found, [(Kind::Text, Status::Moved)]);
 }
 
 #[test]

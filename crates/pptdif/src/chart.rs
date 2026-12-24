@@ -5,10 +5,11 @@
 
 use std::collections::BTreeMap;
 
+use dif_core::xml::{Event, Parser};
+
 use crate::Error;
 use crate::model::{Chart, Series};
 use crate::reader::Budget;
-use crate::xml::{Event, Parser};
 
 /// Records an empty point costs: about what `text` needs to write it as a
 /// JSON object, against a record read from the file.
@@ -108,6 +109,7 @@ fn join_levels(points: Vec<(usize, String)>) -> Vec<(usize, String)> {
 
 pub(crate) fn read_chart(text: &str, part: &str, budget: &mut Budget) -> Result<Chart, Error> {
     let mut parser = Parser::new(text, part);
+    parser.root(&["chartSpace"])?;
     let mut chart = Chart::default();
     let mut in_plot_area = false;
     let mut slot: Option<Slot> = None;

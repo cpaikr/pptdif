@@ -9,17 +9,26 @@ must respect.
 ## Boundaries
 
 ```text
-skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ──► crates/pptdif
-  routing, judgment                             process contract     deck rules
+skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ──► crates/pptdif ──► dif-core
+  routing, judgment                             process contract     deck rules        package, XML, alignment
 ```
 
+- `dif-core` is what pptdif shares with `xldif` and `docdif`. It lives in
+  [xldif's repository](https://github.com/cpaikr/xldif/tree/main/crates/dif-core)
+  and is taken at the commit [Cargo.toml](Cargo.toml) names. It knows no
+  presentation: pptdif gives it the words for messages (`package::Format`).
+  It holds:
+  - `package`: the bounded ZIP archive, member lookup, content types, and
+    relationships;
+  - `xml`: a pull parser with local names, resolved references, and a depth
+    cap, for parts with the one root element the reader asks for;
+  - `align`: sequence alignment (anchors on unique content, similarity in
+    the gaps, and items that moved, whether or not their content changed),
+    here for slides, paragraphs, and table rows and columns;
+  - `textdiff`: which words of two texts differ;
+  - `error`: stable error categories.
 - [`crates/pptdif`](crates/pptdif/src/lib.rs) owns every presentation rule
   and has no process I/O:
-  - [package.rs](crates/pptdif/src/package.rs): the bounded ZIP archive,
-    member lookup, content types, and relationships;
-  - [xml.rs](crates/pptdif/src/xml.rs): a pull parser with local names,
-    resolved references, and a depth cap; it also tells prefixed attributes
-    from plain ones (`r:id` beside `id`);
   - [reader.rs](crates/pptdif/src/reader.rs): `presentation.xml`, masters,
     layouts, and each slide's shape tree, notes, and comments, into the
     model;
@@ -31,13 +40,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     drawn from a comparison and the two decks, with optional slide images;
     its stylesheet and script are [html/report.css](crates/pptdif/src/html/report.css)
     and [html/report.js](crates/pptdif/src/html/report.js), inlined at
-    build time, and [html/redline.rs](crates/pptdif/src/html/redline.rs)
-    weaves a changed paragraph's two sides into the tooltip's one text,
-    and [html/number.rs](crates/pptdif/src/html/number.rs) gives the
-    difference between two texts that are each one number;
-  - [align.rs](crates/pptdif/src/align.rs): sequence alignment (anchors on
-    unique content, similarity in the gaps, moves), for slides and
-    paragraphs;
+    build time, and [html/number.rs](crates/pptdif/src/html/number.rs)
+    gives the difference between two texts that are each one number;
   - [inherit.rs](crates/pptdif/src/inherit.rs): each slide shape's
     effective geometry, fill, line, and text formatting, through the layout placeholder,
     the master placeholder and text styles, the default style, and theme
@@ -53,12 +57,7 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     paragraph changes, ids, and the `compare` listing, over
     [diff/objects.rs](crates/pptdif/src/diff/objects.rs) (geometry,
     formatting of unchanged text, pictures, tables, charts, z-order and
-    groups, comments, sections);
-  - [error.rs](crates/pptdif/src/error.rs): stable error categories.
-
-  `package.rs`, `xml.rs`, `align.rs`, and `error.rs` were copied from
-  xldif at `8b272fd` and say so in their headers (PLAN.md, "Relation to
-  xldif").
+    groups, comments, sections).
 - The [`pptdif` skill](skills/pptdif/SKILL.md) never reads decks itself:
   it chooses commands, reads envelopes, and owns what to report.
 - [`crates/pptdif-cli`](crates/pptdif-cli/src/main.rs) parses arguments
@@ -94,13 +93,18 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   with the JSON. A table the comparison marks `replaced` is drawn as one
   difference standing for its row, column, and cell changes. It fetches nothing: styles, script, and slide images are
   inline.
-- **Bounds.** File size, member count, each member's decompressed size
-  (measured while reading), total decompressed size, XML depth, and the
-  number of slides, shapes, and comments are capped
-  ([package.rs](crates/pptdif/src/package.rs),
-  [xml.rs](crates/pptdif/src/xml.rs),
-  [reader.rs](crates/pptdif/src/reader.rs)). Hostile input fails with
-  `invalid_archive` instead of exhausting memory or the stack.
+- **Bounds.** File size, member count (before the list of members is read
+  whole), each member's decompressed size (measured while reading), total
+  decompressed size, relationships, XML depth, and the number of slides,
+  shapes, and comments are capped (`Limits` in
+  [reader.rs](crates/pptdif/src/reader.rs), which holds those of
+  `dif-core`). Hostile input fails with `invalid_archive` instead of
+  exhausting memory or the stack.
+- **A damaged part is an error.** Each part is asked for its root element
+  first. One that is empty, holds another kind of part, or goes on after
+  its root fails with `invalid_xml`, and so do two relationships of one id;
+  two members of one name that differ fail with `invalid_archive`. Read as
+  far as it goes, such a deck would compare as one with less in it.
 - **Say what is not read.** Content pptdif does not compare (SmartArt, OLE
   objects, video and audio, ink, other graphic frames, animations, custom
   shows, VBA) is counted while reading and named in one `not_compared`
@@ -171,6 +175,10 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - [`crates/pptdif/tests/reader.rs`](crates/pptdif/tests/reader.rs) reads
   synthetic decks, including shapes writer libraries never produce
   (markup-compatibility blocks, OLE previews, nested groups).
+- [`crates/pptdif/tests/damaged.rs`](crates/pptdif/tests/damaged.rs)
+  empties, swaps, and doubles every part the reader opens and expects an
+  error each time, and does the same with members and relationships that
+  contradict each other.
 - [`crates/pptdif/tests/powerpoint_saved.rs`](crates/pptdif/tests/powerpoint_saved.rs)
   reads `fixtures/powerpoint/`: one invented deck that PowerPoint built and
   saved ([`scripts/powerpoint_fixture.py`](scripts/powerpoint_fixture.py)).
@@ -178,9 +186,10 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   output.
 - [`crates/pptdif/tests/compare.rs`](crates/pptdif/tests/compare.rs)
   covers inserted, deleted, moved, and moved-and-edited slides, bullets
-  edited and added, renumbered fields, shape pairing, notes, visibility,
-  the listing, and two properties over random decks: a deck against itself
-  shows nothing, and swapping the files mirrors the result.
+  edited, added, and moved, renumbered fields, shape pairing, notes,
+  visibility, the listing, and three properties: a random deck against
+  itself shows nothing, swapping two random decks mirrors the result, and
+  so it does the marked words of two random texts.
 - [`crates/pptdif/tests/objects.rs`](crates/pptdif/tests/objects.rs)
   covers geometry and its tolerance, formatting of one word, paragraph
   alignment and fills, replaced and renamed images, table cells, rows, and

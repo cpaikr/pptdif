@@ -11,13 +11,14 @@ license = "Elastic-2.0"
 
 [workspace.dependencies]
 clap = { version = "4.5", features = ["derive"] }
+# What xldif, pptdif, and docdif share is developed in xldif's repository and
+# taken at one commit of its main branch.
+dif-core = { git = "https://github.com/cpaikr/xldif", rev = "9e3e26723521d82768459b4914c64e3fb7571f78" }
 humantime = "2.3"
-quick-xml = "0.42"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 same-file = "1.0"
 sha2 = "0.10"
-thiserror = "2.0"
 ureq = { version = "3.1", default-features = false, features = ["rustls", "platform-verifier"] }
 pptdif = { path = "crates/pptdif" }
 pptdif-fixtures = { path = "crates/pptdif-fixtures" }

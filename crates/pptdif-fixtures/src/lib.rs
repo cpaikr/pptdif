@@ -103,6 +103,9 @@ impl RawSlide {
     }
 }
 
+/// Turns the text of a written part into what the deck is to hold.
+pub type Edit = fn(&str) -> String;
+
 /// A presentation built part by part.
 #[derive(Debug, Clone)]
 pub struct RawDeck {
@@ -117,6 +120,8 @@ pub struct RawDeck {
     presentation_rels: Vec<(&'static str, String)>,
     /// Extra text parts, by member name.
     extra_parts: Vec<(String, String)>,
+    /// What to make of parts once they are written, by member name.
+    edits: Vec<(String, Edit)>,
     /// Shape XML in each layout's `spTree`, by layout index.
     layout_shapes: Vec<String>,
     /// The master's `spTree` shapes and its `p:txStyles` content.
@@ -145,6 +150,7 @@ impl RawDeck {
             slide_entries: String::new(),
             presentation_rels: Vec::new(),
             extra_parts: Vec::new(),
+            edits: Vec::new(),
             layout_shapes: vec![String::new(), String::new()],
             master_shapes: String::new(),
             master_styles: String::new(),
@@ -203,7 +209,14 @@ impl RawDeck {
         self
     }
 
-    /// Shapes (placeholders, usually) in the layout at `index`.
+    /// Has the text of the member `name` go through `edit` before it is
+    /// packed, for parts the builder would not write (damaged ones).
+    #[must_use]
+    pub fn edit_part(mut self, name: &str, edit: Edit) -> Self {
+        self.edits.push((name.to_owned(), edit));
+        self
+    }
+
     /// The layouts' names, replacing the two defaults; slides name layouts
     /// by index into this list.
     #[must_use]
@@ -213,6 +226,7 @@ impl RawDeck {
         self
     }
 
+    /// Shapes (placeholders, usually) in the layout at `index`.
     #[must_use]
     pub fn layout_shapes(mut self, index: usize, shapes_xml: &str) -> Self {
         shapes_xml.clone_into(&mut self.layout_shapes[index]);
@@ -408,7 +422,14 @@ impl RawDeck {
             r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>{overrides}<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>"#
         );
         parts.insert(0, ("[Content_Types].xml".to_owned(), content_types));
-        zip_parts(&parts, &binary)
+        let mut members: Vec<(String, Vec<u8>)> = parts.into_iter().map(|(n, t)| (n, t.into_bytes())).collect();
+        members.append(&mut binary);
+        for (name, edit) in &self.edits {
+            let member = members.iter_mut().find(|(n, _)| n == name);
+            let (_, bytes) = member.unwrap_or_else(|| panic!("the deck has no part {name}"));
+            *bytes = edit(std::str::from_utf8(bytes).expect("an XML part")).into_bytes();
+        }
+        zip_members(&members)
     }
 }
 
@@ -427,10 +448,24 @@ fn owned_rels(entries: &[(String, &str, String)]) -> String {
     xml
 }
 
-fn zip_parts(parts: &[(String, String)], binary: &[(String, Vec<u8>)]) -> Vec<u8> {
+/// The archive with the member `from` renamed to `to`, a name as long. Writers
+/// refuse a name twice, so this is how a deck gets two members of one name.
+#[must_use]
+pub fn renamed_member(mut archive: Vec<u8>, from: &str, to: &str) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let places: Vec<usize> =
+        archive.windows(from.len()).enumerate().filter(|(_, w)| *w == from.as_bytes()).map(|(i, _)| i).collect();
+    // Its own header and its entry in the archive's directory.
+    assert_eq!(places.len(), 2, "{from} is one member");
+    for at in places {
+        archive[at..at + to.len()].copy_from_slice(to.as_bytes());
+    }
+    archive
+}
+
+fn zip_members(members: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    let members = parts.iter().map(|(n, t)| (n, t.as_bytes())).chain(binary.iter().map(|(n, b)| (n, b.as_slice())));
     for (name, bytes) in members {
         zip.start_file(name.as_str(), options).expect("writing to memory cannot fail");
         zip.write_all(bytes).expect("writing to memory cannot fail");

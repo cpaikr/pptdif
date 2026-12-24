@@ -1,7 +1,7 @@
 //! The comparison: slides paired by content, shapes paired within each
 //! slide pair, and changes reported where they are.
 //!
-//! - **Slides** are aligned as a sequence ([`crate::align`]): a slide's
+//! - **Slides** are aligned as a sequence ([`dif_core::align`]): a slide's
 //!   label is its title, its tokens its paragraphs, and its shape its
 //!   layout. Slides left unpaired on both sides are then paired by
 //!   similarity regardless of order, so a slide that moved and was edited
@@ -20,12 +20,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use serde::Serialize;
+use dif_core::align::{self, Item, MIN_SIMILARITY, Options, fnv, longest_increasing};
+use dif_core::textdiff::{Marker, Marks, Part};
+use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use crate::align::{self, Item, MIN_SIMILARITY, Options, fnv, longest_increasing};
 use crate::model::{Paragraph, Presentation, Shape, ShapeKind, Slide, Table};
-use crate::textdiff::{Marker, Marks};
 
 mod grid;
 mod objects;
@@ -179,10 +179,21 @@ pub struct Change {
     pub other: Option<Side>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
-    /// For a changed paragraph: which parts of each side's text changed, as
-    /// `[start, end)` UTF-16 ranges, when the two share enough words.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// For a paragraph whose text changed: which parts of each side's text did,
+    /// when the two share enough words. The output has `[start, end)` UTF-16
+    /// ranges for each side.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "marks_by_side")]
     pub marks: Option<Marks>,
+}
+
+#[expect(clippy::ref_option, reason = "serde passes the field as it is")]
+fn marks_by_side<S: Serializer>(marks: &Option<Marks>, serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Sides {
+        base: Vec<(u32, u32)>,
+        other: Vec<(u32, u32)>,
+    }
+    marks.as_ref().map(|m| Sides { base: m.ranges(Part::Removed), other: m.ranges(Part::Added) }).serialize(serializer)
 }
 
 impl Change {
@@ -192,9 +203,6 @@ impl Change {
 
     fn mirrored(mut self) -> Self {
         std::mem::swap(&mut self.base, &mut self.other);
-        if let Some(m) = &mut self.marks {
-            std::mem::swap(&mut m.base, &mut m.other);
-        }
         self.status = self.status.mirrored();
         for p in &mut self.properties {
             std::mem::swap(&mut p.base, &mut p.other);
@@ -832,11 +840,7 @@ fn paragraph_changes(
         if status == Status::Same {
             continue;
         }
-        let mut c = Change::new(kind, status, i.map(|i| side(a, i)), j.map(|j| side(b, j)));
-        if let (Status::Changed, Some(x), Some(y)) = (status, &c.base, &c.other) {
-            c.marks = work.marker.marks(x.text.as_deref().unwrap_or_default(), y.text.as_deref().unwrap_or_default());
-        }
-        changes.push(c);
+        changes.push(Change::new(kind, status, i.map(|i| side(a, i)), j.map(|j| side(b, j))));
     }
     changes
 }
@@ -866,14 +870,24 @@ fn compare_slide(
     work: &mut Work,
 ) -> Vec<Change> {
     // A fixed orientation, as for the slides.
-    if fingerprint(a) > fingerprint(b) {
+    let mut changes = if fingerprint(a) > fingerprint(b) {
         let changes = compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work);
         for pair in &mut work.table_pairs {
             std::mem::swap(&mut pair.base, &mut pair.other);
         }
-        return changes.into_iter().map(Change::mirrored).collect();
+        changes.into_iter().map(Change::mirrored).collect()
+    } else {
+        compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work)
+    };
+    // Marks read the base's text first, so they wait until it is known which
+    // that is. They are the same parts whichever file is the base.
+    for c in changes.iter_mut().filter(|c| matches!(c.kind, Kind::Text | Kind::Notes)) {
+        let text = |side: &Option<Side>| side.as_ref().and_then(|s| s.text.clone());
+        if let (Some(base), Some(other)) = (text(&c.base), text(&c.other)) {
+            c.marks = work.marker.marks(&base, &other);
+        }
     }
-    compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work)
+    changes
 }
 
 fn compare_slide_oriented(
@@ -1099,7 +1113,7 @@ pub fn compare(
         table_pairs: Vec::new(),
         fell_back: false,
         tables_by_text: false,
-        marker: Marker::new(),
+        marker: Marker::default(),
         inherited: false,
     };
     let (layout_a, layout_b) = (objects::layout_keys(base), objects::layout_keys(other));

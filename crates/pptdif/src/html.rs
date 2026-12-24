@@ -11,16 +11,15 @@
 //! over them. Everything is inline: no external URL is fetched.
 
 mod number;
-mod redline;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
+use dif_core::textdiff::Part;
 use serde_json::{Value, json};
 
 use crate::diff::{Change, Comparison, Kind, ObjectChange, ShapeRef, Side, SlidePair, Status, TablePair};
 use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table};
-use redline::Part;
 
 /// Slide images by 1-based slide position.
 #[derive(Debug, Default, Clone)]
@@ -278,7 +277,7 @@ enum Source<'a> {
 }
 
 impl OnSide {
-    fn add(&mut self, n: usize, change: &Change, side: &Side, marks: Option<&[(u32, u32)]>) {
+    fn add(&mut self, n: usize, change: &Change, side: &Side, marks: Option<Vec<(u32, u32)>>) {
         let on_slide = matches!(change.kind, Kind::Slide) && side.shape.is_none();
         if on_slide {
             self.slide.push(n);
@@ -294,7 +293,7 @@ impl OnSide {
             // A cell's formatting is drawn on the cell, ahead of its paragraph.
             (Kind::Table | Kind::Format, _, Some(r), Some(c)) => on.cells.entry((r, c)).or_default().push(n),
             (Kind::Text | Kind::Format, Some(p), _, _) => {
-                on.paragraphs.entry(p).or_default().push((n, marks.unwrap_or_default().to_vec()));
+                on.paragraphs.entry(p).or_default().push((n, marks.unwrap_or_default()));
             }
             (Kind::Table, _, Some(r), None) => on.rows.entry(r).or_default().push(n),
             (Kind::Table, _, None, Some(c)) => on.columns.entry(c).or_default().push(n),
@@ -368,10 +367,10 @@ fn differences<'a>(
             }
             let marks = c.marks.as_ref();
             if let Some(side) = &c.base {
-                a.add(n, c, side, marks.map(|m| m.base.as_slice()));
+                a.add(n, c, side, marks.map(|m| m.ranges(Part::Removed)));
             }
             if let Some(side) = &c.other {
-                b.add(n, c, side, marks.map(|m| m.other.as_slice()));
+                b.add(n, c, side, marks.map(|m| m.ranges(Part::Added)));
             }
             // A slide added or removed whole has nothing to point at on the
             // missing side; its empty slide frame stands for it there.
@@ -662,19 +661,41 @@ fn shown(v: &Value) -> String {
 fn merged(c: &Change) -> Value {
     let text = |side: &Option<Side>| side.as_ref().and_then(|s| s.text.clone());
     let (Some(base), Some(other)) = (text(&c.base), text(&c.other)) else { return Value::Null };
-    let parts = match &c.marks {
-        _ if base == other => vec![(Part::Same, base)],
-        Some(marks) => redline::weave(&base, &other, marks),
-        None => return Value::Null,
-    };
-    parts
-        .into_iter()
-        .map(|(part, text)| match part {
-            Part::Same => json!(["same", redline::fold(&text)]),
-            Part::Old => json!(["old", text]),
-            Part::New => json!(["new", text]),
+    if base == other {
+        return json!([["same", fold(&base)]]);
+    }
+    let Some(marks) = &c.marks else { return Value::Null };
+    let [base, other] = [base, other].map(|text| text.encode_utf16().collect::<Vec<u16>>());
+    let cut = |units: &[u16], start: u32, end: u32| String::from_utf16_lossy(&units[start as usize..end as usize]);
+    marks
+        .0
+        .iter()
+        .map(|&(part, start, end)| match part {
+            Part::Same => json!(["same", fold(&cut(&base, start, end))]),
+            Part::Removed => json!(["old", cut(&base, start, end)]),
+            Part::Added => json!(["new", cut(&other, start, end)]),
         })
         .collect()
+}
+
+/// How much of an unchanged stretch stays at each of its ends, in
+/// characters, and the least it must hide for folding to be worth it.
+const CONTEXT: usize = 24;
+const MIN_HIDDEN: usize = 16;
+
+/// A long unchanged stretch cut to its two ends, at word boundaries where
+/// there are any.
+fn fold(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() < 2 * CONTEXT + MIN_HIDDEN {
+        return text.to_owned();
+    }
+    // One character more than an end keeps, so that a boundary right at its
+    // edge is seen.
+    let (head, tail) = (&chars[..=CONTEXT], &chars[chars.len() - CONTEXT - 1..]);
+    let head = &head[..head.iter().rposition(|c| c.is_whitespace()).filter(|&i| i > 0).unwrap_or(CONTEXT)];
+    let tail = &tail[tail.iter().position(|c| c.is_whitespace()).filter(|&i| i < CONTEXT).unwrap_or(0) + 1..];
+    head.iter().chain(&[' ', '…', ' ']).chain(tail).collect()
 }
 
 /// The difference of a changed text, paragraph or table cell, whose two
@@ -1259,6 +1280,42 @@ mod tests {
         let drawn = &on.shapes[&super::Mark::Leaf(2)];
         assert_eq!(drawn.cells.get(&(11, 3)), Some(&vec![0]));
         assert!(drawn.paragraphs.is_empty());
+    }
+
+    #[test]
+    fn a_changed_paragraph_reads_as_one_text() {
+        use crate::diff::{Change, Kind, Side, Status};
+        let side = |text: &str| Side {
+            slide: 1,
+            shape: None,
+            paragraph: Some(1),
+            row: None,
+            column: None,
+            text: Some(text.to_owned()),
+        };
+        // Characters outside the BMP take two units each.
+        let (base, other) = ("😀 order the timber railings", "😀 order the steel 😀 railings");
+        let change = Change {
+            id: "p1".into(),
+            kind: Kind::Text,
+            status: Status::Changed,
+            base: Some(side(base)),
+            other: Some(side(other)),
+            properties: Vec::new(),
+            marks: dif_core::textdiff::Marker::default().marks(base, other),
+        };
+        let expected = [["same", "😀 order the "], ["old", "timber"], ["new", "steel 😀"], ["same", " railings"]];
+        assert_eq!(super::merged(&change), serde_json::json!(expected));
+    }
+
+    #[test]
+    fn only_long_unchanged_stretches_fold() {
+        let short = "a ".repeat(20);
+        assert_eq!(super::fold(&short), short);
+        let long = format!("The first words stay here {} and so do the last ones.", "hidden ".repeat(20));
+        assert_eq!(super::fold(&long), "The first words stay … and so do the last ones.");
+        // Nothing to cut at: the ends are cut by length.
+        assert_eq!(super::fold(&"가".repeat(100)), format!("{0} … {0}", "가".repeat(24)));
     }
 
     #[test]

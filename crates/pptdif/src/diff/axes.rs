@@ -3,8 +3,9 @@
 //! position nor a coincidentally unchanged amount identifies a data cell.
 use std::collections::HashMap;
 
+use dif_core::align::{Alignment, longest_increasing};
+
 use super::{Table, cell_text, columns, normalize};
-use crate::align::{Alignment, longest_increasing};
 
 /// A year by itself is not the same period as any quarter within it.
 /// Keep fiscal years, forecasts and ranges distinct unless spelled alike.

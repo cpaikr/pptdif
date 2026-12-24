@@ -12,22 +12,43 @@ use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::align::fnv;
+use dif_core::align::fnv;
+use dif_core::package::{self, Package, Relationships};
+use dif_core::xml::{Element, Event, Parser};
+
 use crate::model::{
     Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line, Master,
     MasterDef, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind, ShapeStyle, Size, Slide,
     TABLE_OPTIONS, THEME_COLORS, Table, Template, Theme, Warning,
 };
-use crate::package::{Limits, Package, Relationship};
-use crate::xml::{Element, Event, Parser};
 use crate::{Error, ErrorCode};
+
+/// The files pptdif reads, as its messages name them.
+const PRESENTATION: package::Format =
+    package::Format { tool: "pptdif", app: "PowerPoint", noun: "presentation", legacy: ".ppt", extension: ".pptx" };
+
+/// Bounds on what one presentation may make the reader do. The defaults sit
+/// far above real decks; tests lower them to exercise each bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// What the container may hold.
+    pub package: package::Limits,
+    /// Slides, shapes, comments, paragraphs, and runs together.
+    pub max_records: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { package: package::Limits::default(), max_records: 20_000_000 }
+    }
+}
 
 pub fn read_path(path: &Path) -> Result<Presentation, Error> {
     read_path_with(path, &Limits::default())
 }
 
 pub fn read_path_with(path: &Path, limits: &Limits) -> Result<Presentation, Error> {
-    read_package(&mut Package::open(path, limits)?, limits)
+    read_package(&mut Package::open(path, &PRESENTATION, &limits.package)?, limits)
 }
 
 pub fn read_bytes(bytes: Vec<u8>) -> Result<Presentation, Error> {
@@ -35,7 +56,7 @@ pub fn read_bytes(bytes: Vec<u8>) -> Result<Presentation, Error> {
 }
 
 pub fn read_bytes_with(bytes: Vec<u8>, limits: &Limits) -> Result<Presentation, Error> {
-    read_package(&mut Package::from_bytes(bytes, limits)?, limits)
+    read_package(&mut Package::from_bytes(bytes, &PRESENTATION, &limits.package)?, limits)
 }
 
 fn missing(part: &str) -> Error {
@@ -151,19 +172,17 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     let mut budget = Budget { left: limits.max_records, limit: limits.max_records };
     let root = pkg.relationships("")?;
     let main = root
-        .iter()
-        .find(|r| r.kind == "officeDocument" && !r.external)
+        .part("officeDocument")
         .ok_or_else(|| Error::new(ErrorCode::InvalidArchive, "the file is not an Office Open XML package"))?
         .target
         .clone();
     let format = format_of(pkg.content_type(&main)?.as_deref())?;
     let text = pkg.read_text(&main)?.ok_or_else(|| missing(&main))?;
     let listing = read_presentation_part(&text, &main, &mut budget)?;
-    let rels: HashMap<String, Relationship> =
-        pkg.relationships(&main)?.into_iter().map(|r| (r.id.clone(), r)).collect();
+    let rels = pkg.relationships(&main)?;
 
     let mut unread = Unread { custom_shows: listing.custom_shows, ..Unread::default() };
-    unread.vba = rels.values().any(|r| r.kind == "vbaProject");
+    unread.vba = rels.iter().any(|r| r.kind == "vbaProject");
 
     let authors = read_authors(pkg, &rels, &mut budget)?;
     let template = Template { default_style: listing.default_style.clone(), ..Template::default() };
@@ -178,7 +197,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     }
 
     let mut table_styles = HashMap::new();
-    if let Some(rel) = rels.values().find(|r| r.kind == "tableStyles" && !r.external)
+    if let Some(rel) = rels.part("tableStyles")
         && let Some(text) = pkg.read_text(&rel.target)?
     {
         table_styles = read_table_styles(&text, &rel.target, &mut ctx.budget)?;
@@ -234,6 +253,7 @@ fn number<T: std::str::FromStr>(e: &Element, name: &str) -> Option<T> {
 
 fn read_presentation_part(text: &str, part: &str, budget: &mut Budget) -> Result<Listing, Error> {
     let mut parser = Parser::new(text, part);
+    parser.root(&["presentation"])?;
     let mut listing = Listing {
         slide_size: None,
         slides: Vec::new(),
@@ -299,29 +319,19 @@ fn read_presentation_part(text: &str, part: &str, budget: &mut Budget) -> Result
     }
 }
 
-/// The name in a slide, layout, or master part's `<p:cSld name>`.
-fn common_slide_name(text: &str, part: &str) -> Result<Option<Arc<str>>, Error> {
-    let mut parser = Parser::new(text, part);
-    loop {
-        match parser.next()? {
-            Event::Start(e) if e.name == "cSld" => {
-                return Ok(e.plain_attr("name").filter(|n| !n.is_empty()).map(Arc::from));
-            }
-            Event::Eof => return Ok(None),
-            _ => {}
-        }
-    }
+/// The name of a layout or master, on its `p:cSld`.
+fn common_slide_name(e: &Element) -> Option<Arc<str>> {
+    e.plain_attr("name").filter(|n| !n.is_empty()).map(Arc::from)
 }
 
 /// A master part, read whole: its name, layouts, shapes, text styles, and
 /// theme. Returns the view `inspect` shows; the rest joins the template.
 fn read_master<R: Read + Seek>(pkg: &mut Package<R>, part: &str, ctx: &mut Context) -> Result<Master, Error> {
     let text = pkg.read_text(part)?.ok_or_else(|| missing(part))?;
-    let name = common_slide_name(&text, part)?;
-    let rels: HashMap<String, Relationship> = pkg.relationships(part)?.into_iter().map(|r| (r.id.clone(), r)).collect();
+    let rels = pkg.relationships(part)?;
     let mut def = MasterDef {
         part: part.to_owned(),
-        name: name.clone(),
+        name: None,
         shapes: Vec::new(),
         title_style: Levels::new(),
         body_style: Levels::new(),
@@ -332,9 +342,11 @@ fn read_master<R: Read + Seek>(pkg: &mut Package<R>, part: &str, ctx: &mut Conte
     // relationships alone have no order.
     let mut layout_rids = Vec::new();
     let mut parser = Parser::new(&text, part);
+    parser.root(&["sldMaster"])?;
     loop {
         match parser.next()? {
             Event::Start(e) => match e.name.as_str() {
+                "cSld" => def.name = common_slide_name(&e),
                 "sldLayoutId" => {
                     if let Some(rid) = e.prefixed_attr("id") {
                         ctx.budget.take()?;
@@ -352,13 +364,13 @@ fn read_master<R: Read + Seek>(pkg: &mut Package<R>, part: &str, ctx: &mut Conte
         }
     }
     // Pictures and charts on the master compare by content.
-    let targets: HashMap<&str, &Relationship> = rels.iter().map(|(k, r)| (k.as_str(), r)).collect();
-    resolve_parts(pkg, &mut def.shapes, &targets, ctx)?;
-    if let Some(rel) = rels.values().find(|r| r.kind == "theme" && !r.external)
+    resolve_parts(pkg, &mut def.shapes, &rels, ctx)?;
+    if let Some(rel) = rels.part("theme")
         && let Some(text) = pkg.read_text(&rel.target)?
     {
         def.theme = Some(read_theme(&text, &rel.target)?);
     }
+    let name = def.name.clone();
     let index = ctx.template.masters.len();
     ctx.template.masters.push(def);
     ctx.masters.insert(part.to_owned(), index);
@@ -385,10 +397,11 @@ fn layout_index<R: Read + Seek>(
     }
     let mut def = LayoutDef { part: part.to_owned(), name: None, master, shapes: Vec::new() };
     if let Some(text) = pkg.read_text(part)? {
-        def.name = common_slide_name(&text, part)?;
         let mut parser = Parser::new(&text, part);
+        parser.root(&["sldLayout"])?;
         loop {
             match parser.next()? {
+                Event::Start(e) if e.name == "cSld" => def.name = common_slide_name(&e),
                 Event::Start(e) if e.name == "spTree" => {
                     def.shapes = read_shape(&mut parser, ShapeKind::Group, &mut ctx.budget)?.children;
                 }
@@ -398,12 +411,10 @@ fn layout_index<R: Read + Seek>(
         }
         let rels = pkg.relationships(part)?;
         if def.master.is_none() {
-            def.master =
-                rels.iter().find(|r| r.kind == "slideMaster").and_then(|r| ctx.masters.get(&r.target).copied());
+            def.master = rels.part("slideMaster").and_then(|r| ctx.masters.get(&r.target).copied());
         }
         // Pictures and charts on the layout compare by content.
-        let targets: HashMap<&str, &Relationship> = rels.iter().map(|r| (r.id.as_str(), r)).collect();
-        resolve_parts(pkg, &mut def.shapes, &targets, ctx)?;
+        resolve_parts(pkg, &mut def.shapes, &rels, ctx)?;
     }
     let index = ctx.template.layouts.len();
     ctx.template.layouts.push(def);
@@ -414,15 +425,15 @@ fn layout_index<R: Read + Seek>(
 /// A theme part: its name, the major and minor fonts, and the colour
 /// scheme's slots.
 fn read_theme(text: &str, part: &str) -> Result<Theme, Error> {
-    let mut theme = Theme::default();
     let mut parser = Parser::new(text, part);
+    let root = parser.root(&["theme"])?;
+    let mut theme = Theme { name: root.plain_attr("name").map(str::to_owned), ..Theme::default() };
     // Which font of the scheme is open.
     let mut font: Option<bool> = None;
     let mut in_colors = false;
     loop {
         match parser.next()? {
             Event::Start(e) => match e.name.as_str() {
-                "theme" => theme.name = e.plain_attr("name").map(str::to_owned),
                 "clrScheme" => in_colors = true,
                 slot if in_colors && THEME_COLORS.contains(&slot) => {
                     let key = THEME_COLORS.iter().find(|s| **s == slot).copied().expect("just checked");
@@ -570,18 +581,19 @@ struct Context {
 /// relationships.
 fn read_authors<R: Read + Seek>(
     pkg: &mut Package<R>,
-    rels: &HashMap<String, Relationship>,
+    rels: &Relationships,
     budget: &mut Budget,
 ) -> Result<HashMap<String, String>, Error> {
     let mut authors = HashMap::new();
-    for rel in rels.values().filter(|r| !r.external) {
-        let prefix = match rel.kind.as_str() {
-            "authors" => "m",
-            "commentAuthors" => "l",
+    for rel in rels.iter().filter(|r| !r.external) {
+        let (prefix, root) = match rel.kind.as_str() {
+            "authors" => ("m", "authorLst"),
+            "commentAuthors" => ("l", "cmAuthorLst"),
             _ => continue,
         };
         let Some(text) = pkg.read_text(&rel.target)? else { continue };
         let mut parser = Parser::new(&text, &rel.target);
+        parser.root(&[root])?;
         loop {
             match parser.next()? {
                 Event::Start(e) if e.name == "author" || e.name == "cmAuthor" => {
@@ -613,11 +625,11 @@ fn read_slide<R: Read + Seek>(pkg: &mut Package<R>, part: &str, id: u32, ctx: &m
         animated: false,
     };
     let mut parser = Parser::new(&text, part);
+    // Hidden slides carry `show="0"` on the root.
+    slide.hidden = matches!(parser.root(&["sld"])?.plain_attr("show"), Some("0" | "false"));
     loop {
         match parser.next()? {
             Event::Start(e) => match e.name.as_str() {
-                // Hidden slides carry `show="0"` on the root.
-                "sld" => slide.hidden = matches!(e.plain_attr("show"), Some("0" | "false")),
                 "spTree" => slide.shapes = read_shape(&mut parser, ShapeKind::Group, &mut ctx.budget)?.children,
                 "timing" => slide.animated = true,
                 _ => {}
@@ -626,8 +638,7 @@ fn read_slide<R: Read + Seek>(pkg: &mut Package<R>, part: &str, id: u32, ctx: &m
             _ => {}
         }
     }
-    let targets: HashMap<&str, &Relationship> = rels.iter().map(|r| (r.id.as_str(), r)).collect();
-    resolve_parts(pkg, &mut slide.shapes, &targets, ctx)?;
+    resolve_parts(pkg, &mut slide.shapes, &rels, ctx)?;
     for rel in rels.iter().filter(|r| !r.external) {
         match rel.kind.as_str() {
             "slideLayout" => {
@@ -676,7 +687,7 @@ const MAX_DESCRIPTION: usize = 1024;
 fn settle<R: Read + Seek>(
     pkg: &mut Package<R>,
     description: &mut String,
-    rels: &HashMap<&str, &Relationship>,
+    rels: &Relationships,
     ctx: &mut Context,
 ) -> Result<(), Error> {
     if description.starts_with("blipFill") {
@@ -713,7 +724,7 @@ fn settle<R: Read + Seek>(
 fn resolve_parts<R: Read + Seek>(
     pkg: &mut Package<R>,
     shapes: &mut [Shape],
-    rels: &HashMap<&str, &Relationship>,
+    rels: &Relationships,
     ctx: &mut Context,
 ) -> Result<(), Error> {
     for shape in shapes {
@@ -771,6 +782,8 @@ fn read_comments(
         authors.get(&format!("m:{id}")).or_else(|| authors.get(&format!("l:{id}"))).cloned()
     };
     let mut parser = Parser::new(text, part);
+    // `p:cmLst` or `p188:cmLst`.
+    parser.root(&["cmLst"])?;
     let mut comments: Vec<Comment> = Vec::new();
     // Legacy comments by `(authorId, idx)`, for replies to find them.
     let mut legacy: HashMap<(String, String), usize> = HashMap::new();
@@ -875,8 +888,7 @@ const FILLS: &[&str] = &["noFill", "solidFill", "gradFill", "blipFill", "pattFil
 /// An element's attributes and content, described canonically: attribute
 /// order and whitespace do not change it.
 fn describe(parser: &mut Parser<'_>, e: &Element) -> Result<String, Error> {
-    let mut attrs: Vec<String> = e.attrs.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    attrs.sort();
+    let attrs = e.describe_attrs(&[]);
     let rest = parser.describe_rest()?;
     Ok(if attrs.is_empty() {
         format!("{}{{{rest}}}", e.name)
@@ -930,7 +942,8 @@ fn read_xfrm(parser: &mut Parser<'_>, e: &Element) -> Result<Geometry, Error> {
 
 /// A line (`a:ln`), its start tag just read, through its end tag.
 fn read_line(parser: &mut Parser<'_>, e: &Element) -> Result<Line, Error> {
-    let mut line = Line { attributes: e.attrs.iter().cloned().collect(), ..Line::default() };
+    let attributes = e.attrs.iter().map(|a| (a.name.clone(), a.value.clone())).collect();
+    let mut line = Line { attributes, ..Line::default() };
     loop {
         match parser.next()? {
             Event::Start(c) => match Line::PARTS.iter().position(|names| names.contains(&c.name.as_str())) {
@@ -992,6 +1005,7 @@ fn read_table_properties(parser: &mut Parser<'_>) -> Result<(Option<String>, Opt
 fn read_table_styles(text: &str, part: &str, budget: &mut Budget) -> Result<HashMap<String, String>, Error> {
     let mut names = HashMap::new();
     let mut parser = Parser::new(text, part);
+    parser.root(&["tblStyleLst"])?;
     loop {
         match parser.next()? {
             Event::Start(e) if e.name == "tblStyle" => {
@@ -1060,9 +1074,7 @@ fn read_blip_fill(parser: &mut Parser<'_>) -> Result<Option<Image>, Error> {
                         image = rid.map(|rid| Image { rid: rid.to_owned(), part: None, hash: None, crop: None });
                     }
                     "srcRect" if !e.attrs.is_empty() => {
-                        let mut parts: Vec<String> = e.attrs.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                        parts.sort();
-                        crop = Some(parts.join(","));
+                        crop = Some(e.describe_attrs(&[]).join(","));
                     }
                     _ => {}
                 }
@@ -1470,17 +1482,17 @@ fn read_text_body_styled(
 /// The notes page's text: its body placeholder's paragraphs.
 fn read_notes(text: &str, part: &str, budget: &mut Budget) -> Result<Vec<Paragraph>, Error> {
     let mut parser = Parser::new(text, part);
+    parser.root(&["notes"])?;
+    let mut paragraphs = Vec::new();
     loop {
         match parser.next()? {
             Event::Start(e) if e.name == "spTree" => {
                 let tree = read_shape(&mut parser, ShapeKind::Group, budget)?;
-                let body = tree
-                    .walk()
-                    .find(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "body"))
-                    .and_then(|s| s.text.clone());
-                return Ok(body.unwrap_or_default());
+                let mut shapes = tree.walk();
+                let body = shapes.find(|s| s.placeholder.as_ref().is_some_and(|p| p.kind == "body"));
+                paragraphs = body.and_then(|s| s.text.clone()).unwrap_or_default();
             }
-            Event::Eof => return Ok(Vec::new()),
+            Event::Eof => return Ok(paragraphs),
             _ => {}
         }
     }

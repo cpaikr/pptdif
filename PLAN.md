@@ -15,9 +15,9 @@ report that shows slides rather than grids.
 
 Status:
 - The plan was drafted on 2026-11-26 from a reading of xldif at `8b272fd`.
-- M0 is done: the survey (below), the workspace with the copied xldif
-  modules, the fixture builder, the PowerPoint-saved fixture and its
-  script, python-pptx parity, `scripts/check.py`, and CI.
+- M0 is done: the survey (below), the workspace, the fixture builder, the
+  PowerPoint-saved fixture and its script, python-pptx parity,
+  `scripts/check.py`, and CI.
 - M1 is done: the reader takes slide order, sections, masters and layouts,
   each slide's shape tree, text bodies (paragraphs, levels, runs, breaks,
   fields), notes, and comments; `inspect`, `text`, and `compare` (slides,
@@ -44,8 +44,7 @@ Status:
   when PowerPoint reflows them during export.
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
   invented demo pair) and a release workflow that builds the Windows x64
-  archive when a `v*` tag is pushed. v0.0.1 to v0.0.7 are
-  released.
+  archive when a `v*` tag is pushed. v0.0.1 to v0.0.18 are released.
 - Update checks (2026-12-06; see "Update checks") first ship in v0.0.2
   (released 2026-12-07). v0.0.1 has neither the check nor a release
   manifest, so its users are never notified. The published v0.0.2
@@ -65,7 +64,7 @@ Status:
 | Decision | Choice | Why |
 |---|---|---|
 | Build or reuse | Build. Study sugatoray/pptxdiff (Apache-2.0) as prior art for slide similarity and coverage | The survey (2026-11-26) found no tool that pairs slides by content and gives agents a change list without Office or a browser. sugatoray/pptxdiff comes closest: content-aligned slides, word marks, formatting and geometry, but it is an early single-author browser app whose headless mode drives the page through Playwright and whose JSON is shaped for its UI. Aspose.Slides answers only equal or not; GroupDocs, Draftable, and Litera produce redlines; PowerPoint's own Compare is interactive and being retired; the git-oriented tools compare text or rendered images only |
-| Relation to xldif | Take `package`, `xml`, `error`, `align`, and `textdiff` from `crates/dif-core` in xldif's repository, a Git dependency pinned to a commit (2026-12-24). Until that is done (TODO.md, "The shared crate"), they are copies from xldif `8b272fd`, each with a header naming its origin. What the three CLIs share is to follow as `crates/dif-cli` | The rule was to extract a crate once a fix had to land in more than one copy. docdif's audit then fixed seven faults in its copies that the other two still had. A pinned commit keeps CI and releases independent, which a `../xldif` path would not. A repository for the crate alone was the alternative; for three tools it would be one more to keep |
+| Relation to xldif | Take `package`, `xml`, `error`, `align`, and `textdiff` from `crates/dif-core` in xldif's repository, a Git dependency pinned to a commit (2026-12-24). A fix to them is made there and arrives with a new `rev`. How many records a deck may hold stays pptdif's own limit | With a copy in each of three tools, docdif's audit fixed seven faults that the other two still had. A pinned commit keeps CI and releases independent, which a `../xldif` path would not. A repository for the crate alone was the alternative; for three tools it would be one more to keep |
 | Language and layout | Rust workspace: `crates/pptdif` (library, no process I/O), `crates/pptdif-cli` (clap, process contract), `crates/pptdif-fixtures` (test decks) | Same boundaries, lints (clippy pedantic, `unsafe_code = "forbid"`), and release profile as xldif |
 | Presentation reader | Own read-only OOXML reader on `zip` + `quick-xml` | A diff needs exact control over placeholder and style inheritance and over hostile-input bounds; no Rust library offers both |
 | File types | `.pptx` and `.pptm` (macros not diffed), read as saved. `.ppt` and password-protected decks through a copy PowerPoint saves as `.pptx`, where PowerPoint is installed; elsewhere `unsupported_format` | xldif's rule: the converter's format knowledge is not duplicated, and the copy goes through the same reader |
@@ -80,14 +79,21 @@ Status:
 ## Architecture
 
 ```text
-skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ──► crates/pptdif
-  routing, judgment                             process contract     deck rules
+skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ──► crates/pptdif ──► dif-core
+  routing, judgment                             process contract     deck rules        package, XML, alignment
 ```
 
-`crates/pptdif` modules, planned:
+`dif-core`, shared with xldif and docdif:
 
-- **`package`, `xml`, `error`** (from xldif): the bounded ZIP archive,
-  relationships, content types, and a pull parser with a depth cap.
+- **`package`, `xml`, `error`:** the bounded ZIP archive, relationships,
+  content types, and a pull parser with a depth cap.
+- **`align`:** sequence alignment, here for slides, paragraphs, and table
+  rows and columns.
+- **`textdiff`:** word-level change marks, where a number with its
+  separators is one word.
+
+`crates/pptdif`:
+
 - **`reader`:** `presentation.xml` (slide order from `sldIdLst`, slide size,
   sections, default text style), each slide and its notes and comments,
   layouts, masters, and the theme, into the model. Content with no place in
@@ -95,11 +101,7 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
 - **`model`:** an immutable `Presentation` → `Slide` → shape tree.
 - **`inherit`** (M3): placeholder and text-style inheritance, resolved into
   comparable properties.
-- **`align`** (from xldif): sequence alignment for slides, paragraphs, and
-  table rows and columns.
 - **`pair`:** shape pairing within a slide pair (a set, not a sequence).
-- **`textdiff`** (from xldif): word-level change marks; here a number with
-  its separators is one word.
 - **`diff`, `diff_objects`:** the comparison's result types, slide and
   shape changes, layouts, masters, theme, and the `compare` listing.
 - **`html`:** the self-contained report.
@@ -149,10 +151,11 @@ input and exporting slide images.
    - shape: a hash of the layout name.
 
    Decks are reordered far more often than sheets are, and reordered slides
-   are often edited too. xldif's move pass needs equal content, so after
-   alignment the unpaired slides on both sides are paired by similarity
+   are often edited too. `align` finds a moved slide by a title or content
+   found once in each deck, or by distinctive content alike in at least half.
+   What it leaves unpaired on both sides is then paired by similarity alone,
    regardless of order (at least `MIN_SIMILARITY`, best pair first, ties by
-   index) and reported as moved and changed. Duplicated template slides
+   index), and reported as moved and changed. Duplicated template slides
    share a key; `align` already keeps a shared label from pairing ahead of
    content.
 
@@ -458,9 +461,8 @@ pedantic, tests, and a CLI smoke run.
 - **M0 Scaffold and survey.**
   - Survey existing tools (GitHub, commercial libraries, PowerPoint's own
     Compare) and record the result under "Build or reuse".
-  - Workspace, the copied xldif modules with their origin, `AGENTS.md`,
-    `ARCHITECTURE.md`, `README.md`, `TODO.md`, `.gitignore` covering
-    `fixtures/private/`, and `scripts/check.py`.
+  - Workspace, `AGENTS.md`, `ARCHITECTURE.md`, `README.md`, `TODO.md`,
+    `.gitignore` covering `fixtures/private/`, and `scripts/check.py`.
   - The fixture builder (XML parts into a minimal deck) and a PowerPoint
     COM script that saves invented decks for `fixtures/powerpoint/`.
 - **M1 Reader, slide alignment, and text.**
