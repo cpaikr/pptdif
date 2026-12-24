@@ -75,6 +75,9 @@ says no more.
 37. The report's script places the number tags by trying each spot against each
     tag: a slide with 500 changed boxes answers after 6 s, one with 2,000 after
     101 s.
+56. A video is read into memory whole to be hashed: two decks with 900 MB of
+    video each take 2.2 GB and 4.7 s. Waits for `dif-core` to give a member of
+    the archive in pieces, which is a change in xldif's repository.
 
 ### Reproduced: the command line
 
