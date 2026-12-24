@@ -2,11 +2,11 @@
 
 mod common;
 
-use common::{compare, deck};
+use common::{compare, deck, edited, read, saved};
 use pptdif::diff::Kind;
 use pptdif::html::{Images, Report, SlideImage, TableLayout, render};
 use pptdif::model::{Presentation, Warning};
-use pptdif_fixtures::{RawSlide, content_slide, paragraphs_shape, placed_box, text_shape};
+use pptdif_fixtures::{RawSlide, content_slide, everything, paragraphs_shape, placed_box, text_shape};
 
 const INCH: i64 = 914_400;
 
@@ -75,6 +75,13 @@ fn differences(html: &str) -> serde_json::Value {
     let start = r#"id="diffs">"#;
     let data = &html[html.find(start).unwrap() + start.len()..];
     serde_json::from_str(&data[..data.find("</script>").unwrap()]).unwrap()
+}
+
+/// The names of the properties that changed, as the page has them.
+fn labels(html: &str) -> std::collections::BTreeSet<String> {
+    let differences = differences(html);
+    let props = differences.as_array().unwrap().iter().filter_map(|d| d["props"].as_array()).flatten();
+    props.map(|p| p[0].as_str().unwrap().to_owned()).collect()
 }
 
 fn pair() -> (Presentation, Presentation) {
@@ -231,6 +238,31 @@ fn a_text_only_its_format_changed_is_shown_once() {
     assert!(html.contains(r#""merged":[["same","Order the railings"]]"#));
 }
 
+/// Properties have Korean names, and so has the deck. What the file alone has
+/// a name for keeps that one.
+#[test]
+fn properties_and_the_deck_have_korean_names() {
+    let raw = everything();
+    let a = read(&raw);
+    let edits = [
+        ("ppt/presentation.xml", r#"cx="12192000""#, r#"cx="9144000""#),
+        ("ppt/slides/slide1.xml", r#"descr="A round sign""#, r#"descr="A square sign""#),
+        ("ppt/slides/slide1.xml", r#"numCol="2""#, r#"numCol="3""#),
+        ("ppt/slides/slide1.xml", r#"prst="perspectiveFront""#, r#"prst="orthographicFront""#),
+    ];
+    let b = pptdif::read_bytes(edited(&raw, &edits)).unwrap();
+    let c = compare(&a, &b);
+    let html = render(&c, &a, &b, &Report::default());
+    for name in ["프레젠테이션", "슬라이드 크기", "대체 텍스트", "글상자 단 수", "3차원 장면 camera"]
+    {
+        assert!(html.contains(name), "{name}");
+    }
+    let c = compare(&a, &saved("powerpoint-saved.pptx"));
+    let labels = labels(&render(&c, &a, &saved("powerpoint-saved.pptx"), &Report::default()));
+    let own_terms: Vec<&String> = labels.iter().filter(|l| l.starts_with(|c: char| c.is_ascii())).collect();
+    assert_eq!(own_terms, ["hf", "kinsoku", "modifyVerifier", "showSpecialPlsOnTitleSld"]);
+}
+
 /// A renamed shape or another layout is formatting in the report, unless
 /// something else about the shape or slide changed with it.
 #[test]
@@ -356,7 +388,7 @@ fn a_replaced_table_is_one_difference() {
         assert_eq!(html.matches("k-table d").count(), 2, "{html}");
         assert!(html.contains(rows.0) && html.contains(rows.1), "{html}");
         // The new name joins the replacement; the title did not change.
-        assert!(html.contains(r#"["name","#) && html.contains(r#"<span class="c">1</span>"#), "{html}");
+        assert!(html.contains(r#"["이름","#) && html.contains(r#"<span class="c">1</span>"#), "{html}");
 
         // Without the table changes there is nothing to fold.
         let only = |kind| {

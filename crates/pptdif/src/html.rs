@@ -156,6 +156,189 @@ const fn kind_label(kind: Kind) -> &'static str {
     }
 }
 
+/// A property's name as the report says it. A name that is a path is
+/// translated word by word, and what is only in the file's own terms stays.
+fn property_label(name: &str) -> String {
+    let mut words = name.split('.');
+    let first = words.next().unwrap_or_default();
+    // What follows these is a name somebody gave.
+    let given = matches!(first, "customShows" | "embeddedFonts" | "tableStyles" | "parts");
+    let label = |word: &str| {
+        let (plain, index) = word.split_once('[').unwrap_or((word, ""));
+        let index = index.trim_end_matches(']');
+        let plain = property_word(plain).unwrap_or(plain);
+        if index.is_empty() { plain.to_owned() } else { format!("{plain} {index}") }
+    };
+    let rest = words.map(|word| if given { word.to_owned() } else { label(word) });
+    std::iter::once(label(first)).chain(rest).collect::<Vec<_>>().join(" ")
+}
+
+fn property_word(word: &str) -> Option<&'static str> {
+    Some(match word {
+        // The deck.
+        "format" => "파일 형식",
+        "slideSize" => "슬라이드 크기",
+        "firstSlideNumber" | "bulletStart" => "시작 번호",
+        "direction" => "방향",
+        "embeddedFonts" => "포함된 글꼴",
+        "customShows" => "재구성한 쇼",
+        "macros" => "매크로",
+        "tableStyles" => "표 스타일",
+        "parts" => "그 밖의 파일",
+        "masters" => "마스터 순서",
+        "slides" => "슬라이드",
+        "order" => "순서",
+        // Slides, layouts, and masters.
+        "layout" => "레이아웃",
+        "layouts" => "레이아웃 순서",
+        "background" => "배경",
+        "masterShapes" => "마스터 도형 표시",
+        "transition" => "화면 전환",
+        "colorMap" => "테마 색 대응",
+        "themeOverride" => "이 페이지의 테마",
+        "animations" => "애니메이션",
+        "timeline" => "애니메이션 순서",
+        "shape" => "도형",
+        "shapes" => "도형 수",
+        "titleStyle" => "제목 스타일",
+        "bodyStyle" => "본문 스타일",
+        "otherStyle" => "그 밖의 스타일",
+        "defaultTextStyle" => "기본 글자 스타일",
+        "majorFont" => "제목 글꼴",
+        "minorFont" => "본문 글꼴",
+        "majorFontEastAsian" => "제목 한글 글꼴",
+        "minorFontEastAsian" => "본문 한글 글꼴",
+        "majorFontComplex" => "제목 복합 문자 글꼴",
+        "minorFontComplex" => "본문 복합 문자 글꼴",
+        "backgroundStyle" => "배경 스타일",
+        "dk1" => "텍스트/배경 어두운 색 1",
+        "lt1" => "텍스트/배경 밝은 색 1",
+        "dk2" => "텍스트/배경 어두운 색 2",
+        "lt2" => "텍스트/배경 밝은 색 2",
+        "accent1" => "강조색 1",
+        "accent2" => "강조색 2",
+        "accent3" => "강조색 3",
+        "accent4" => "강조색 4",
+        "accent5" => "강조색 5",
+        "accent6" => "강조색 6",
+        "hlink" => "하이퍼링크 색",
+        "folHlink" => "열어 본 하이퍼링크 색",
+        // Shapes.
+        "kind" => "종류",
+        "name" => "이름",
+        "hidden" => "숨김",
+        "placeholder" => "개체 틀",
+        "altText" => "대체 텍스트",
+        "altTitle" => "대체 텍스트 제목",
+        "link" => "링크",
+        "hoverLink" => "마우스를 올릴 때 링크",
+        "startsAt" => "연결선 시작",
+        "endsAt" => "연결선 끝",
+        "object" => "포함된 개체",
+        "media" => "동영상이나 소리",
+        "ink" => "잉크 그림",
+        "diagram" => "SmartArt",
+        "content" => "내용",
+        "preview" => "미리 보기",
+        "zOrder" => "쌓인 순서",
+        "group" => "그룹",
+        // Position and size.
+        "geometry" => "위치와 크기",
+        "x" => "가로 위치",
+        "y" => "세로 위치",
+        "width" => "너비",
+        "height" => "높이",
+        "rotation" | "rot" => "회전",
+        "flipH" => "좌우 대칭",
+        "flipV" => "상하 대칭",
+        "childFrame" => "그룹 안 좌표",
+        "columnWidths" => "열 너비",
+        "rowHeights" => "행 높이",
+        // Formatting of shapes and cells.
+        "outline" => "모양",
+        "adjustments" => "모양 조정",
+        "fill" => "채우기",
+        "line" | "ln" => "선",
+        "effects" | "effect" => "효과",
+        "scene3d" => "3차원 장면",
+        "sp3d" => "3차원 서식",
+        "style" => "스타일",
+        "lineStyle" => "선 스타일",
+        "fillStyle" => "채우기 스타일",
+        "effectStyle" => "효과 스타일",
+        "fontStyle" => "글꼴 스타일",
+        "textBox" => "글상자",
+        "anchor" => "세로 맞춤",
+        "anchorCtr" => "가로 가운데",
+        "autofit" => "자동 맞춤",
+        "wrap" => "줄 바꿈",
+        "warp" => "글자 모양 변형",
+        "vert" => "글자 방향",
+        "numCol" => "단 수",
+        "spcCol" => "단 간격",
+        "lIns" | "marginLeft" => "왼쪽 여백",
+        "rIns" | "marginRight" => "오른쪽 여백",
+        "tIns" | "marginTop" => "위쪽 여백",
+        "bIns" | "marginBottom" => "아래쪽 여백",
+        "borderLeft" => "왼쪽 테두리",
+        "borderRight" => "오른쪽 테두리",
+        "borderTop" => "위쪽 테두리",
+        "borderBottom" => "아래쪽 테두리",
+        "borderDiagonalDown" => "내려가는 대각선",
+        "borderDiagonalUp" => "올라가는 대각선",
+        // Text.
+        "fields" => "필드",
+        "level" => "수준",
+        "align" => "맞춤",
+        "indent" => "들여쓰기",
+        "lineSpacing" => "줄 간격",
+        "spaceBefore" => "단락 앞 간격",
+        "spaceAfter" => "단락 뒤 간격",
+        "bullet" => "글머리 기호",
+        "bulletColor" => "글머리 기호 색",
+        "bulletSize" => "글머리 기호 크기",
+        "bulletFont" => "글머리 기호 글꼴",
+        "bulletPicture" => "글머리 기호 그림",
+        "font" => "글꼴",
+        "fontEastAsian" => "한글 글꼴",
+        "fontComplex" => "복합 문자 글꼴",
+        "size" => "크기",
+        "color" => "색",
+        "bold" => "굵게",
+        "italic" => "기울임꼴",
+        "underline" => "밑줄",
+        "strike" => "취소선",
+        "highlight" => "강조색",
+        "baseline" => "위/아래 첨자",
+        "caps" => "대문자",
+        "spacing" => "글자 간격",
+        "kerning" => "커닝",
+        "equation" => "수식",
+        // Tables, pictures, charts, and comments.
+        "table" => "표",
+        "cells" => "셀",
+        "merged" => "병합",
+        "firstRow" => "머리글 행",
+        "lastRow" => "요약 행",
+        "firstCol" => "첫째 열",
+        "lastCol" => "마지막 열",
+        "bandRow" => "줄무늬 행",
+        "bandCol" => "줄무늬 열",
+        "image" => "그림",
+        "crop" => "자르기",
+        "linkedFile" => "연결된 파일",
+        "chart" => "차트",
+        "kinds" => "차트 종류",
+        "title" => "제목",
+        "categories" => "항목",
+        "values" => "값",
+        "author" => "작성자",
+        "replies" => "답글",
+        "resolved" => "해결됨",
+        _ => return None,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Placement
 
@@ -754,7 +937,7 @@ fn is_formatting(c: &Change) -> bool {
 /// list show.
 fn difference_data(d: &Difference<'_>) -> Value {
     let props = |p: &[crate::diff::Property]| -> Vec<Value> {
-        p.iter().map(|p| json!([p.name, shown(&p.base), shown(&p.other)])).collect()
+        p.iter().map(|p| json!([property_label(&p.name), shown(&p.base), shown(&p.other)])).collect()
     };
     match &d.source {
         Source::Slide(c) => {
