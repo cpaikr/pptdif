@@ -13,7 +13,7 @@ use dif_core::align::{self, Item, Options, longest_increasing};
 use serde_json::{Value, json};
 
 use super::text::{format_changes, local_differences};
-use super::values::below;
+use super::values::{Names, below};
 use super::{
     Change, Kind, Paired, Property, ShapeRef, Side, Status, Work, best_first, changed, containment, hash, normalize,
     paragraph_changes, placeholder_key, words,
@@ -622,28 +622,28 @@ pub(super) fn arrangement_properties(paired: &Paired<'_>) -> HashMap<(usize, usi
         out.entry(pair).or_default().push(property);
     }
     let group_pairs: HashSet<(usize, usize)> = paired.group_pairs.iter().copied().collect();
-    let [ga, gb] = &paired.groups;
-    let same = |(&x, &y): (&usize, &usize)| {
-        group_pairs.contains(&(x, y)) || (ga[x].id == gb[y].id && ga[x].name == gb[y].name)
-    };
     for &(i, j) in &paired.pairs {
-        let (x, y) = (&paired.paths[0][i], &paired.paths[1][j]);
-        if x.len() == y.len() && x.iter().zip(y).all(same) {
+        let paths = [&paired.paths[0][i], &paired.paths[1][j]];
+        if paths[0].len() == paths[1].len()
+            && paths[0].iter().zip(paths[1]).all(|(&x, &y)| group_pairs.contains(&(x, y)))
+        {
             continue;
         }
-        // Names tell groups apart, or else ids.
-        let path = |groups: &[&Shape], path: &[usize], ids: bool| {
-            let one = |&g: &usize| match groups[g].id.filter(|_| ids) {
-                Some(id) => format!("{} (id {id})", groups[g].name),
-                None => groups[g].name.clone(),
+        // Names tell groups apart, or else ids, or else which of the slide's
+        // groups they are.
+        let property = Names::told_apart("group".into(), |side, detail| {
+            let one = |&g: &usize| {
+                let group = paired.groups[side][g];
+                match (detail, group.id) {
+                    (0, _) | (1, None) => group.name.clone(),
+                    (1, Some(id)) => format!("{} (id {id})", group.name),
+                    _ => format!("{} (group {} of the slide)", group.name, g + 1),
+                }
             };
-            (!path.is_empty()).then(|| path.iter().map(one).collect::<Vec<_>>().join(" / "))
-        };
-        let ids = path(ga, x, false) == path(gb, y, false);
-        let property = Property::new("group", path(ga, x, ids), path(gb, y, ids));
-        if property.base != property.other {
-            out.entry((i, j)).or_default().push(property);
-        }
+            let path = paths[side];
+            (!path.is_empty()).then(|| path.iter().map(one).collect::<Vec<_>>().join(" / ")).into()
+        });
+        out.entry((i, j)).or_default().extend(property);
     }
     out
 }

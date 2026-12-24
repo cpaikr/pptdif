@@ -9,7 +9,8 @@
 //!   from distinctive fragments and table labels. A pair outside the longest in-order run is moved.
 //! - **Shapes** are a set: they pair by placeholder, then by id and name,
 //!   then by name, then by content, and tables then by their row and
-//!   column labels ([`pair_shapes`]).
+//!   column labels ([`pair_shapes`]). Copies that nothing tells apart pair
+//!   in order ([`pair_copies`]).
 //! - **Paragraphs** of a paired shape, and of the notes, align as a
 //!   sequence, so a new bullet is one change.
 //!
@@ -17,7 +18,7 @@
 //! sides) and is turned round when that is not the order given, so swapping
 //! the files mirrors the result. Ties break by index, never by hash order.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
 use dif_core::align::{self, Item, MIN_SIMILARITY, Options, fnv, longest_increasing};
@@ -733,6 +734,22 @@ fn pair_shapes(a: &[&Shape], b: &[&Shape], work: &mut Work<'_>) -> Vec<(usize, u
     pairs
 }
 
+/// Pairs what is still unpaired and shares kind, id, and name, the k-th of
+/// them with the k-th: nothing else tells such copies (python-pptx makes
+/// them) apart.
+fn pair_copies(a: &[&Shape], b: &[&Shape], pairs: &mut Vec<(usize, usize)>) {
+    let (used_a, used_b): (HashSet<usize>, HashSet<usize>) = pairs.iter().copied().unzip();
+    let key = |s: &Shape| (s.kind as u8, s.id, s.name.clone());
+    let mut waiting: HashMap<_, VecDeque<usize>> = HashMap::new();
+    for (j, s) in b.iter().enumerate().filter(|(j, _)| !used_b.contains(j)) {
+        waiting.entry(key(s)).or_default().push_back(j);
+    }
+    for (i, s) in a.iter().enumerate().filter(|(i, _)| !used_a.contains(i)) {
+        pairs.extend(waiting.get_mut(&key(s)).and_then(VecDeque::pop_front).map(|j| (i, j)));
+    }
+    pairs.sort_unstable();
+}
+
 // ---------------------------------------------------------------------------
 // Paragraphs
 
@@ -1009,8 +1026,10 @@ fn compare_slide_oriented(
     let mut pairs = pair_shapes(la, lb, work);
     let inferred = grid::recover(la, lb, &pairs, work);
     pairs.extend(&inferred);
-    pairs.sort_unstable();
-    paired.group_pairs = pair_shapes(&paired.groups[0], &paired.groups[1], work);
+    pair_copies(la, lb, &mut pairs);
+    let [ga, gb] = &paired.groups;
+    paired.group_pairs = pair_shapes(ga, gb, work);
+    pair_copies(ga, gb, &mut paired.group_pairs);
     paired.pairs = pairs;
     paired.name_shapes(&mut work.names);
 
@@ -1046,6 +1065,18 @@ fn compare_slide_oriented(
     }
     for (j, s) in lb.iter().enumerate().filter(|(j, _)| !pb.contains(j)) {
         changes.push(Change::new(Kind::Shape, Status::OnlyOther, None, Some(shape_side(bi, s, j))));
+    }
+    // The members of a group stand for it. One without any is listed itself.
+    let empty = |g: &Shape| g.walk().all(|s| s.kind == ShapeKind::Group);
+    let (pa, pb): (HashSet<usize>, HashSet<usize>) = paired.group_pairs.iter().copied().unzip();
+    let [ga, gb] = &paired.groups;
+    for (_, g) in ga.iter().enumerate().filter(|(i, g)| !pa.contains(i) && empty(g)) {
+        let side = Side::shape(ai, &shape_ref(g, 0));
+        changes.push(Change::new(Kind::Shape, Status::OnlyBase, Some(side), None));
+    }
+    for (_, g) in gb.iter().enumerate().filter(|(j, g)| !pb.contains(j) && empty(g)) {
+        let side = Side::shape(bi, &shape_ref(g, 0));
+        changes.push(Change::new(Kind::Shape, Status::OnlyOther, None, Some(side)));
     }
     // Z-order and group moves join the pair's shape change, one per shape.
     let mut arranged = objects::arrangement_properties(&paired);

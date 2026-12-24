@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{changes, compare, deck, of};
+use common::{assert_mirrors, assert_same, changes, compare, deck, of, said};
 use pptdif::diff::{self, Change, Kind, Status};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{
@@ -516,6 +516,64 @@ fn a_changed_freeform_path_is_an_outline_change() {
     let f = of(&c, Kind::Format);
     assert_eq!((f.len(), &*f[0].properties[0].name), (1, "outline"));
 }
+/// Copies that python-pptx made share their ids and names: nothing but
+/// their order tells them apart.
+#[test]
+fn copies_that_share_id_and_name_pair_in_order() {
+    let member = |id: u32, text: &str| placed_box(id, "In", text, (0, 0, INCH, INCH), "");
+    let grouped = |x: i64, more: &str, shapes: &str| {
+        let own = format!(
+            r#"<p:grpSpPr><a:xfrm><a:off x="{x}" y="0"/><a:ext cx="{INCH}" cy="{INCH}"/><a:chOff x="0" y="0"/><a:chExt cx="{INCH}" cy="{INCH}"/></a:xfrm></p:grpSpPr>"#
+        );
+        let named = group(9, "Pair", shapes).replacen(r#"name="Pair""#, &format!(r#"name="Pair"{more}"#), 1);
+        named.replacen("<p:grpSpPr/>", &own, 1)
+    };
+    let two = |second: &str| deck(vec![one(&[&grouped(0, "", &member(5, "one")), second].concat())]);
+    let a = two(&grouped(0, "", &member(5, "two")));
+    assert_same(&a);
+    let b = two(&grouped(INCH, r#" descr="Copy""#, &member(5, "two")));
+    let c = compare(&a, &b);
+    assert_eq!(said(&c), [r#"shape altText: null => "Copy""#, "geometry x: 0.0 => 72.0"]);
+    assert!(changes(&c).iter().all(|c| c.base.as_ref().unwrap().shape.as_ref().unwrap().name == "Pair"));
+    assert_mirrors(&a, &b);
+
+    // Lines hold nothing to tell them by.
+    let line = |y: i64| {
+        format!(
+            r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="7" name="Line"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="0" y="{y}"/><a:ext cx="{INCH}" cy="0"/></a:xfrm></p:spPr></p:cxnSp>"#
+        )
+    };
+    let lines = |ys: &[i64]| deck(vec![one(&ys.iter().map(|&y| line(y)).collect::<String>())]);
+    let a = lines(&[0, INCH]);
+    assert_same(&a);
+    assert_eq!(said(&compare(&a, &lines(&[0, 2 * INCH]))), ["geometry y: 72.0 => 144.0"]);
+    let c = compare(&a, &lines(&[0, INCH, 2 * INCH]));
+    let found: Vec<(Kind, Status)> = changes(&c).iter().map(|c| (c.kind, c.status)).collect();
+    assert_eq!(found, [(Kind::Shape, Status::OnlyOther)]);
+}
+
+/// A shape that went from one of two groups of a name to the other: only
+/// their place tells them apart.
+#[test]
+fn a_shape_that_changed_between_copies_of_a_group_says_so() {
+    let [first, second] = [5, 6].map(|id| placed_box(id, &format!("In {id}"), "one", (0, 0, INCH, INCH), ""));
+    let groups = |a: &str, b: &str| deck(vec![one(&[group(9, "Pair", a), group(9, "Pair", b)].concat())]);
+    let c = compare(&groups(&[first.clone(), second.clone()].concat(), ""), &groups(&first, &second));
+    assert_eq!(said(&c), [r#"shape group: "Pair (group 1 of the slide)" => "Pair (group 2 of the slide)""#]);
+}
+
+#[test]
+fn a_group_with_nothing_in_it_is_added_or_removed_itself() {
+    let (a, b) = (deck(vec![one("")]), deck(vec![one(&group(9, "Pair", &group(10, "Inner", "")))]));
+    let c = compare(&a, &b);
+    let found: Vec<(Kind, Status, &str)> = changes(&c)
+        .iter()
+        .map(|c| (c.kind, c.status, c.other.as_ref().unwrap().shape.as_ref().unwrap().name.as_str()))
+        .collect();
+    assert_eq!(found, [(Kind::Shape, Status::OnlyOther, "Pair"), (Kind::Shape, Status::OnlyOther, "Inner")]);
+    assert_mirrors(&a, &b);
+}
+
 
 #[test]
 fn series_names_written_directly_and_series_order_are_read() {
