@@ -121,8 +121,8 @@ these, say that pptdif does not report it.
   slide's original, and data that add-ins and other programs stored in the file.
 - **What the file holds twice**: a simpler version of newer content, kept for
   older versions of PowerPoint, and the drawings PowerPoint 2007 used for it. The
-  picture that an embedded object or a control shows compares wherever the file
-  keeps it (image, crop, fill, and outline).
+  picture that an embedded object or a control shows compares (image, crop, fill,
+  and outline), and where only PowerPoint 2007's drawing has it, its image does.
 - **The same value written another way**: a default, or what the layout gives
   anyway, written down on one side. This holds for the defaults that the deck or
   the standard for the file format gives. PowerPoint's own are listed where one
