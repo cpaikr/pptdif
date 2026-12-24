@@ -152,6 +152,25 @@ pub(super) fn shape_changes(
     changes
 }
 
+/// A name without the number a program counted it by: `TextBox 8` is any
+/// text box, and `Google Shape;112;p15` any shape.
+fn uncounted(name: &str) -> &str {
+    let kind = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if name.starts_with(GOOGLE) { GOOGLE } else { kind }
+}
+
+/// What Google Slides calls every shape, before counting it.
+const GOOGLE: &str = "Google Shape;";
+
+/// The program that wrote the deck named the shape by its id, or by the
+/// number before, as PowerPoint and python-pptx do. A shape pasted, or written
+/// once more, gets another name of the kind, and nobody renamed it.
+fn counted(shape: &Shape) -> bool {
+    let number = &shape.name[uncounted(&shape.name).len()..];
+    let count = number.parse::<u32>().ok().zip(shape.id).is_some_and(|(n, id)| id.wrapping_sub(n) <= 1);
+    count || shape.name.starts_with(GOOGLE)
+}
+
 /// What a shape is: its kind, name, and placeholder, whether it shows, and
 /// what it says or embeds besides its text.
 fn identity_properties(sa: &Shape, sb: &Shape, work: &Work<'_>) -> Vec<Property> {
@@ -162,7 +181,7 @@ fn identity_properties(sa: &Shape, sb: &Shape, work: &Work<'_>) -> Vec<Property>
     if sa.hidden != sb.hidden {
         props.push(Property::new("hidden", sa.hidden, sb.hidden));
     }
-    if sa.name != sb.name {
+    if sa.name != sb.name && !(counted(sa) && counted(sb) && uncounted(&sa.name) == uncounted(&sb.name)) {
         props.push(Property::new("name", sa.name.as_str(), sb.name.as_str()));
     }
     // A slide on another layout has that layout's placeholders.
@@ -568,7 +587,7 @@ pub(super) fn arrangement_properties(paired: &Paired<'_>) -> HashMap<(usize, usi
 // ---------------------------------------------------------------------------
 // Comments
 
-fn comment_text(c: &Comment) -> String {
+pub(super) fn comment_text(c: &Comment) -> String {
     match &c.author {
         Some(a) => format!("{a}: {}", c.text),
         None => c.text.clone(),

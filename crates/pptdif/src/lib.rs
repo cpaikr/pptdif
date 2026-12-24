@@ -11,6 +11,7 @@ pub mod html;
 mod inherit;
 pub mod model;
 mod node;
+mod place;
 pub mod reader;
 pub mod views;
 

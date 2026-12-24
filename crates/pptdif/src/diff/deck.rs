@@ -9,13 +9,12 @@ use serde_json::{Map, Value, json};
 
 use super::objects::{arrangement_properties, geometry_json, out_of_order, points, shape_changes};
 use super::values::Names;
-use super::{
-    Change, Kind, ObjectChange, Paired, Property, Status, Work, pair_copies, pair_shapes, shape_ref, shape_text,
-};
+use super::{Change, Kind, ObjectChange, Paired, Property, Status, Work, shape_ref, shape_text, shapes};
 use crate::model::{
     Format, LayoutDef, LevelStyle, Levels, MasterDef, Page, Presentation, Shape, Size, Template, Theme,
 };
 use crate::node::Hash;
+use crate::place::Placed;
 
 fn object(kind: Kind, id: String, base: Option<&str>, other: Option<&str>, properties: Vec<Property>) -> ObjectChange {
     let status = match (base, other) {
@@ -321,14 +320,13 @@ fn page_properties_oriented(
     let (oa, ob) = (others(la), others(lb));
     let (sa, sb): (Vec<&Shape>, Vec<&Shape>) =
         (oa.iter().map(|&i| la[i]).collect(), ob.iter().map(|&j| lb[j]).collect());
-    let mut free = pair_shapes(&sa, &sb, work);
-    pair_copies(&sa, &sb, &mut free);
+    let (qa, qb): (Vec<Option<Placed>>, Vec<Option<Placed>>) =
+        (oa.iter().map(|&i| paired.places[0][i]).collect(), ob.iter().map(|&j| paired.places[1][j]).collect());
+    let (free, _) = shapes::pair([&sa, &sb], [&qa, &qb], work);
     pairs.extend(free.into_iter().map(|(i, j)| (oa[i], ob[j])));
     pairs.sort_unstable();
-    let [ga, gb] = &paired.groups;
-    paired.group_pairs = pair_shapes(ga, gb, work);
-    pair_copies(ga, gb, &mut paired.group_pairs);
     paired.pairs = pairs;
+    paired.group_pairs = shapes::pair_groups(&paired);
     paired.name_shapes(&mut work.names);
 
     let mut props = work.names.page_differences(page_a, page_b);

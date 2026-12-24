@@ -7,10 +7,10 @@
 //!   similarity regardless of order, so a slide that moved and was edited
 //!   is still one slide. The rewrite pass can recover remaining pairs
 //!   from distinctive fragments and table labels. A pair outside the longest in-order run is moved.
-//! - **Shapes** are a set: they pair by placeholder, then by id and name,
-//!   then by name, then by content, and tables then by their row and
-//!   column labels ([`pair_shapes`]). Copies that nothing tells apart pair
-//!   in order ([`pair_copies`]).
+//! - **Shapes** pair by what they say or hold where that tells them apart,
+//!   then by id and name where the file kept those, or in order where it
+//!   counted them anew, then by likeness, and by place ([`shapes`]). A group
+//!   is the group that holds the same shapes.
 //! - **Paragraphs** of a paired shape, and of the notes, align as a
 //!   sequence, so a new bullet is one change.
 //!
@@ -28,12 +28,14 @@ use serde_json::Value;
 
 use crate::model::{Key, Paragraph, Presentation, RunKind, Shape, ShapeKind, Slide, Table};
 use crate::node::Hash;
+use crate::place::{Placed, placed};
 
 mod charts;
 mod deck;
 mod grid;
 mod objects;
 mod rewrite;
+mod shapes;
 mod text;
 mod values;
 
@@ -613,7 +615,7 @@ fn best_first(a: &[usize], b: &[usize], sim: impl Fn(usize, usize) -> f64, work:
 }
 
 // ---------------------------------------------------------------------------
-// Shape pairing
+// Shapes
 
 fn placeholder_key(shape: &Shape) -> Option<String> {
     shape.placeholder.as_ref().map(|p| format!("{}:{}", p.kind, p.index))
@@ -629,128 +631,6 @@ fn shape_ref(shape: &Shape, position: usize) -> ShapeRef {
             .map(|p| if p.index == 0 { p.kind.clone() } else { format!("{}:{}", p.kind, p.index) }),
         position,
     }
-}
-
-fn shape_item(shape: &Shape) -> Item {
-    let mut tokens: Vec<u64> = vec![fnv(&[b"kind", &[shape.kind as u8]])];
-    for p in shape.text.iter().flatten() {
-        tokens.extend(words(&p.compared()).map(|w| hash(&w)));
-    }
-    // Tables, pictures, and charts weigh in by what they hold.
-    if shape.text.is_none() {
-        tokens.extend(content_tokens(shape));
-    }
-    tokens.sort_unstable();
-    Item { key: None, tokens, shape: 0 }
-}
-
-/// Pairs shapes in steps, each over what is still unpaired, and each only
-/// where the key is unique on both sides: placeholder type and index; id
-/// and name; name; then content similarity among shapes of one kind; then,
-/// for tables, their row and column labels.
-fn pair_shapes(a: &[&Shape], b: &[&Shape], work: &mut Work<'_>) -> Vec<(usize, usize)> {
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    let (mut used_a, mut used_b) = (HashSet::new(), HashSet::new());
-    let by_key = |key: &dyn Fn(&Shape) -> Option<String>,
-                  pairs: &mut Vec<(usize, usize)>,
-                  used_a: &mut HashSet<usize>,
-                  used_b: &mut HashSet<usize>| {
-        let index = |side: &[&Shape], used: &HashSet<usize>| {
-            let mut map: HashMap<String, Vec<usize>> = HashMap::new();
-            for (i, s) in side.iter().enumerate() {
-                if !used.contains(&i)
-                    && let Some(k) = key(s)
-                {
-                    map.entry(k).or_default().push(i);
-                }
-            }
-            map
-        };
-        let (ma, mb) = (index(a, used_a), index(b, used_b));
-        let mut found: Vec<(usize, usize)> = ma
-            .iter()
-            .filter_map(|(k, ia)| match (ia.as_slice(), mb.get(k).map(Vec::as_slice)) {
-                ([i], Some([j])) => Some((*i, *j)),
-                _ => None,
-            })
-            .collect();
-        found.sort_unstable();
-        for (i, j) in found {
-            used_a.insert(i);
-            used_b.insert(j);
-            pairs.push((i, j));
-        }
-    };
-    by_key(&placeholder_key, &mut pairs, &mut used_a, &mut used_b);
-    by_key(&|s| s.id.map(|id| format!("{id}\u{0}{}", s.name)), &mut pairs, &mut used_a, &mut used_b);
-    by_key(
-        &|s| (!s.name.is_empty()).then(|| format!("{:?}\u{0}{}", s.kind, s.name)),
-        &mut pairs,
-        &mut used_a,
-        &mut used_b,
-    );
-
-    let free_a: Vec<usize> = (0..a.len()).filter(|i| !used_a.contains(i)).collect();
-    let free_b: Vec<usize> = (0..b.len()).filter(|j| !used_b.contains(j)).collect();
-    let items_a: Vec<Item> = a.iter().map(|s| shape_item(s)).collect();
-    let items_b: Vec<Item> = b.iter().map(|s| shape_item(s)).collect();
-    // A shape with nothing in it (only its kind token) has nothing to be
-    // recognised by once its identity failed to match: it stays unpaired.
-    let telling = |it: &Item| it.tokens.len() > 1;
-    let alike = best_first(
-        &free_a,
-        &free_b,
-        |i, j| {
-            let (x, y) = (&items_a[i], &items_b[j]);
-            if a[i].kind == b[j].kind && telling(x) && telling(y) { align::similarity(x, y) } else { 0.0 }
-        },
-        work,
-    );
-    for &(i, j) in &alike {
-        used_a.insert(i);
-        used_b.insert(j);
-    }
-    pairs.extend(alike);
-
-    // A table pasted again with new figures keeps neither its identity nor
-    // most of its cells, only its labels. Content ranks the candidates, so
-    // of several tables with the same labels the closest pair.
-    let labels = |side: &[&Shape]| -> Vec<Option<(Item, Item)>> {
-        side.iter().map(|s| s.table.as_ref().map(objects::table_labels)).collect()
-    };
-    let (labels_a, labels_b) = (labels(a), labels(b));
-    let tables_a: Vec<usize> = free_a.into_iter().filter(|i| !used_a.contains(i) && labels_a[*i].is_some()).collect();
-    let tables_b: Vec<usize> = free_b.into_iter().filter(|j| !used_b.contains(j) && labels_b[*j].is_some()).collect();
-    pairs.extend(best_first(
-        &tables_a,
-        &tables_b,
-        |i, j| {
-            let (Some((rows_a, columns_a)), Some((rows_b, columns_b))) = (&labels_a[i], &labels_b[j]) else {
-                return 0.0;
-            };
-            let labels = align::similarity(rows_a, rows_b).min(align::similarity(columns_a, columns_b));
-            if labels >= MIN_SIMILARITY { labels + align::similarity(&items_a[i], &items_b[j]) } else { 0.0 }
-        },
-        work,
-    ));
-    pairs.sort_unstable();
-    pairs
-}
-
-/// Pairs what is still unpaired and shares kind, id, and name, the k-th of
-/// them with the k-th: nothing else tells such copies (python-pptx makes
-/// them) apart.
-fn pair_copies(a: &[&Shape], b: &[&Shape], pairs: &mut Vec<(usize, usize)>) {
-    let (used_a, used_b): (HashSet<usize>, HashSet<usize>) = pairs.iter().copied().unzip();
-    let key = |s: &Shape| (s.kind as u8, s.id, s.name.clone());
-    let mut waiting: HashMap<_, VecDeque<usize>> = HashMap::new();
-    for (j, s) in b.iter().enumerate().filter(|(j, _)| !used_b.contains(j)) {
-        waiting.entry(key(s)).or_default().push_back(j);
-    }
-    for (i, s) in a.iter().enumerate().filter(|(i, _)| !used_a.contains(i)) {
-        pairs.extend(waiting.get_mut(&key(s)).and_then(VecDeque::pop_front).map(|j| (i, j)));
-    }
-    pairs.sort_unstable();
 }
 
 // ---------------------------------------------------------------------------
@@ -881,9 +761,10 @@ fn ordered_pairs(
     score: impl Fn(usize, usize) -> f64,
     work: &mut Work<'_>,
 ) -> Vec<(usize, usize)> {
-    // An item's gap is how many aligned pairs come before it.
-    let gap_a = |i: usize| pairs.iter().filter(|p| p.0 < i).count();
-    let gap_b = |j: usize| pairs.iter().filter(|p| p.1 < j).count();
+    // An item's gap is how many aligned pairs come before it, which are in
+    // order on both sides.
+    let gap_a = |i: usize| pairs.partition_point(|p| p.0 < i);
+    let gap_b = |j: usize| pairs.partition_point(|p| p.1 < j);
     let mut gaps: HashMap<usize, (Vec<usize>, Vec<usize>)> = HashMap::new();
     for &i in free_a {
         gaps.entry(gap_a(i)).or_default().0.push(i);
@@ -1015,7 +896,7 @@ fn shape_text(shape: &Shape) -> Option<String> {
 /// Everything a slide comparison reads, in order, as a hash: two slides
 /// with equal fingerprints compare as equal whichever is the base.
 fn fingerprint(slide: &Slide) -> u64 {
-    let Slide { part: _, layout_part: _, id: _, hidden, layout, shapes, notes, comments, page } = slide;
+    let Slide { part: _, layout_part: _, id: _, creation_id: _, hidden, layout, shapes, notes, comments, page } = slide;
     let mut hash = Hash::new();
     let _ = write!(hash, "{hidden:?}{layout:?}{shapes:?}{notes:?}{comments:?}{page:?}");
     hash.finish()
@@ -1037,9 +918,14 @@ fn text_print(slide: &Slide) -> u64 {
     hash.finish()
 }
 
+/// Which of two lists are one, as `(base, other)` indices.
+type Pairs = Vec<(usize, usize)>;
+
 /// Two slides, layouts, or masters with their shapes paired.
 struct Paired<'s> {
     leaves: [Vec<&'s Shape>; 2],
+    /// Where each leaf is on its slide.
+    places: [Vec<Option<Placed>>; 2],
     pairs: Vec<(usize, usize)>,
     groups: [Vec<&'s Shape>; 2],
     group_pairs: Vec<(usize, usize)>,
@@ -1051,6 +937,10 @@ impl<'s> Paired<'s> {
     fn new(a: &'s [Shape], b: &'s [Shape]) -> Self {
         Self {
             leaves: [leaves(a), leaves(b)],
+            places: [a, b].map(|shapes| {
+                let leaves = placed(shapes).into_iter().filter(|(s, _)| s.kind != ShapeKind::Group);
+                leaves.map(|(_, place)| place).collect()
+            }),
             pairs: Vec::new(),
             groups: [groups(a), groups(b)],
             group_pairs: Vec::new(),
@@ -1082,16 +972,73 @@ fn compare_slide(
         let (x, y) = (text_print(a), text_print(b));
         if x == y { fingerprint(a) <= fingerprint(b) } else { x < y }
     };
-    if in_order {
-        return compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work);
+    let (mut changes, at) = if in_order {
+        compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work)
+    } else {
+        work.names.flip();
+        let (changes, pairs) = compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work);
+        work.names.flip();
+        for pair in &mut work.table_pairs {
+            std::mem::swap(&mut pair.base, &mut pair.other);
+        }
+        (changes.into_iter().map(Change::mirrored).collect(), pairs.into_iter().map(|(i, j)| (j, i)).collect())
+    };
+    let at: HashMap<usize, usize> = at.into_iter().map(|(i, j)| (j + 1, i + 1)).collect();
+    let mut comments: HashMap<String, usize> = HashMap::new();
+    for (n, comment) in a.comments.iter().chain(&b.comments).enumerate() {
+        comments.entry(objects::comment_text(comment)).or_insert(n);
     }
-    work.names.flip();
-    let changes = compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work);
-    work.names.flip();
-    for pair in &mut work.table_pairs {
-        std::mem::swap(&mut pair.base, &mut pair.other);
+    changes.sort_by_cached_key(|c| place_in_listing(c, &at, &comments));
+    work.table_pairs.sort_by_key(|p| (p.base.position, p.other.position));
+    changes
+}
+
+/// Where a change stands among those of its slide, whichever way round the
+/// slides were compared: the slide itself, its groups, what was removed, what
+/// was added, then the pairs of shapes as they stand on the base side, the
+/// notes, and the comments. Inside a pair: the shape, its paragraphs, its
+/// columns, its rows, its cells. `at` has the base's position of each paired
+/// shape by the other's, and `comments` the first place of each text.
+fn place_in_listing(
+    change: &Change,
+    at: &HashMap<usize, usize>,
+    comments: &HashMap<String, usize>,
+) -> (usize, [usize; 6]) {
+    let of = |at: fn(&Side) -> Option<usize>| [&change.base, &change.other].map(|side| side.as_ref().and_then(at));
+    let either = |[x, y]: [Option<usize>; 2]| x.or(y).unwrap_or(0);
+    let status = match change.status {
+        Status::OnlyBase => 0,
+        Status::OnlyOther => 1,
+        _ => 2,
+    };
+    let ends = |[x, y]: [Option<usize>; 2]| [x, y].map(|n| n.unwrap_or(usize::MAX));
+    let paragraph = match of(|s| s.paragraph) {
+        [None, None] => [0, 0],
+        some => ends(some),
+    };
+    let (kind, positions) = (change.kind as usize, of(|s| s.shape.as_ref().map(|s| s.position)));
+    let id = either(of(|s| s.shape.as_ref()?.id.map(|id| id as usize)));
+    match (change.kind, status) {
+        (Kind::Slide, _) => (0, [0; 6]),
+        (Kind::Shape, 0 | 1) if either(positions) == 0 => (3, [status, id, 0, 0, 0, 0]),
+        (Kind::Shape, 0 | 1) => (2, [status, either(positions), 0, 0, 0, 0]),
+        (Kind::Notes, _) => (5, [paragraph[0], paragraph[1], 0, 0, 0, 0]),
+        (Kind::Comment, _) => {
+            let text = change.base.as_ref().or(change.other.as_ref()).and_then(|s| s.text.as_ref());
+            (6, [status, text.and_then(|t| comments.get(t).copied()).unwrap_or(0), 0, 0, 0, 0])
+        }
+        _ if either(positions) == 0 => (1, [id, kind, 0, 0, 0, 0]),
+        _ => {
+            let position = positions[0].or_else(|| at.get(&positions[1]?).copied()).unwrap_or(0);
+            let inside = match (either(of(|s| s.row)), either(of(|s| s.column))) {
+                (0, 0) => [0, kind, 0],
+                (0, column) => [1, status, column],
+                (row, 0) => [2, status, row],
+                (row, column) => [3, row, column],
+            };
+            (4, [position, inside[0], inside[1], inside[2], paragraph[0], paragraph[1]])
+        }
     }
-    changes.into_iter().map(Change::mirrored).collect()
 }
 
 fn compare_slide_oriented(
@@ -1102,21 +1049,17 @@ fn compare_slide_oriented(
     tolerance: i64,
     (ka, kb): (Option<&String>, Option<&String>),
     work: &mut Work<'_>,
-) -> Vec<Change> {
+) -> (Vec<Change>, Pairs) {
     let mut changes = Vec::new();
     let mut paired = Paired::new(&a.shapes, &b.shapes);
     let [la, lb] = &paired.leaves;
     // A slide on another layout (by name, or one of two of a name)
     // inherits from something else: what it inherits is reported.
     work.inherited = a.layout != b.layout || ka != kb;
-    let mut pairs = pair_shapes(la, lb, work);
-    let inferred = grid::recover(la, lb, &pairs, work);
-    pairs.extend(&inferred);
-    pair_copies(la, lb, &mut pairs);
-    let [ga, gb] = &paired.groups;
-    paired.group_pairs = pair_shapes(ga, gb, work);
-    pair_copies(ga, gb, &mut paired.group_pairs);
+    let [pa, pb] = &paired.places;
+    let (pairs, inferred) = shapes::pair([la, lb], [pa, pb], work);
     paired.pairs = pairs;
+    paired.group_pairs = shapes::pair_groups(&paired);
     paired.name_shapes(&mut work.names);
 
     let mut props = Vec::new();
@@ -1197,7 +1140,7 @@ fn compare_slide_oriented(
     let (na, nb) = (a.notes.as_deref().unwrap_or_default(), b.notes.as_deref().unwrap_or_default());
     changes.extend(paragraph_changes(Kind::Notes, (na, ai, None), (nb, bi, None), work).0);
     changes.extend(objects::comment_changes(&a.comments, ai, &b.comments, bi, work));
-    changes
+    (changes, paired.pairs)
 }
 
 // ---------------------------------------------------------------------------

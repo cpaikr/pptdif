@@ -379,6 +379,9 @@ pub struct Shape {
     pub kind: ShapeKind,
     /// `cNvPr` `id`, unique within one slide as written.
     pub id: Option<u32>,
+    /// `a16:creationId`: PowerPoint gives one to a new shape and keeps it. A
+    /// copy may have its original's.
+    pub creation_id: Option<String>,
     pub name: String,
     pub hidden: bool,
     /// What else the shape is, by name: its alternative text, its links,
@@ -435,6 +438,7 @@ impl Shape {
         Self {
             kind,
             id: None,
+            creation_id: None,
             name: String::new(),
             hidden: false,
             about: Arc::default(),
@@ -505,6 +509,9 @@ pub struct Slide {
     pub layout_part: Option<String>,
     /// `sldId` `id`: stable while the slide stays in this file.
     pub id: u32,
+    /// `p14:creationId`: PowerPoint gives one to a new slide and mostly keeps
+    /// it. A copy may have its original's.
+    pub creation_id: Option<String>,
     pub hidden: bool,
     /// The layout's name (`cSld` `name`), when it has one; shared with the
     /// master's list.
@@ -575,6 +582,8 @@ pub struct Theme {
 pub struct MasterDef {
     pub part: String,
     pub name: Option<Arc<str>>,
+    /// As a slide's.
+    pub creation_id: Option<String>,
     /// The master's shapes, placeholders among them.
     pub shapes: Vec<Shape>,
     /// `p:txStyles`: for titles, for bodies, and for everything else.
@@ -589,6 +598,8 @@ pub struct MasterDef {
 pub struct LayoutDef {
     pub part: String,
     pub name: Option<Arc<str>>,
+    /// As a slide's.
+    pub creation_id: Option<String>,
     /// Index into [`Template::masters`].
     pub master: Option<usize>,
     pub shapes: Vec<Shape>,

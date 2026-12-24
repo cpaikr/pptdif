@@ -243,6 +243,7 @@ const MAX_NODE: usize = 1_000_000;
 /// A slide, layout, or master as far as the three are alike.
 struct PageParts {
     name: Option<String>,
+    creation_id: Option<String>,
     shapes: Vec<Shape>,
     page: Page,
     /// What none of the fields took.
@@ -875,6 +876,7 @@ impl<R: Read + Seek> Reader<'_, R> {
         self.template.masters.push(MasterDef {
             part: part.to_owned(),
             name: name.clone(),
+            creation_id: parts.creation_id,
             shapes: parts.shapes,
             title_style,
             body_style,
@@ -913,6 +915,7 @@ impl<R: Read + Seek> Reader<'_, R> {
         self.template.layouts.push(LayoutDef {
             part: part.to_owned(),
             name: parts.name.map(Arc::from),
+            creation_id: parts.creation_id,
             master,
             shapes: parts.shapes,
             page: parts.page,
@@ -940,6 +943,7 @@ impl<R: Read + Seek> Reader<'_, R> {
             part: part.to_owned(),
             layout_part: None,
             id,
+            creation_id: parts.creation_id,
             hidden,
             layout: None,
             shapes: parts.shapes,
@@ -966,7 +970,13 @@ impl<R: Read + Seek> Reader<'_, R> {
     }
 
     fn page(&mut self, rels: &Relationships, root: Element) -> Result<PageParts, Error> {
-        Ok(PageParts { name: None, shapes: Vec::new(), page: Page::default(), left: self.start(rels, root)? })
+        Ok(PageParts {
+            name: None,
+            creation_id: None,
+            shapes: Vec::new(),
+            page: Page::default(),
+            left: self.start(rels, root)?,
+        })
     }
 
     /// An element right below the root of a slide, layout, or master.
@@ -993,6 +1003,8 @@ impl<R: Read + Seek> Reader<'_, R> {
                         self.preview(xml.rels, control)?;
                     }
                     common.children.push(node);
+                } else if e.name == "creationId" {
+                    parts.creation_id = self.node(xml, e)?.attr("val");
                 } else {
                     let node = self.node(xml, e)?;
                     common.children.push(node);
@@ -1864,6 +1876,10 @@ fn identity(node: Node, shape: &mut Shape, about: &mut Format) {
                 "hlinkClick" | "hlinkHover" => {
                     let name = if child.name == "hlinkClick" { "link" } else { "hoverLink" };
                     about.extend(link(child).map(|to| (name.into(), to)));
+                }
+                "creationId" => {
+                    let mut own = child;
+                    shape.creation_id = own.attr("id");
                 }
                 "ph" if shape.placeholder.is_none() => {
                     let mut ph = child;
