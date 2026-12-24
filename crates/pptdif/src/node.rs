@@ -26,11 +26,12 @@ use crate::model::{Format, Key};
 /// (`cNvPr@id`). `comparing.md` tells users the same in their words, and
 /// `tests/unsaid.rs` holds a list of its own against this one.
 ///
-/// Four things need no entry, since they never get this far: later choices
-/// and the fallback of a markup compatibility block, which repeat its first
-/// choice for other readers; an extension's `uri`, which names what the
+/// Four things need no entry, since they never get this far: what a markup
+/// compatibility block has besides the choice [`Source`] takes, which says
+/// the same to other readers; an extension's `uri`, which names what the
 /// extension holds; what the list of comment authors has besides names
 /// (initials, colours, accounts); and the table style that new tables get.
+/// Whole files that aren't read are on the reader's list, `FOLLOWED`.
 pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
     (
         "ids, and what PowerPoint notes for itself",
@@ -52,6 +53,8 @@ pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
             "@Ignorable",
             "oleObj@spid",
             "control@spid",
+            "sldZmObj@cId",
+            "zmPr@id",
             "commentRel",
             "compatExt",
             "dataModelExt",
@@ -99,7 +102,10 @@ pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
     ),
     ("the group around all shapes of a slide, which nobody can name", &["spTree/nvGrpSpPr"]),
     ("effects of a background, which has none: PowerPoint writes the list empty", &["bgPr/effectLst"]),
-    ("the preview of an embedded object, but for its image", &["oleObj/pic", "oleObj@imgW", "oleObj@imgH"]),
+    (
+        "the picture of an embedded object or a control, but for its image, crop, fill, and outline",
+        &["oleObj/pic", "oleObj@imgW", "oleObj@imgH", "control/pic", "control@imgW", "control@imgH"],
+    ),
     (
         "the workbook behind a chart, whose figures the chart holds, and how it prints",
         &["externalData", "printSettings"],
@@ -117,8 +123,8 @@ pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
             "cpLocks",
             "cNvSpPr@txBox",
             "cNvPicPr@preferRelativeResize",
-            "guideLst",
             "sldGuideLst",
+            "notesGuideLst",
             "custDataLst",
             "ph@sz",
             "sldLayout@type",
@@ -200,20 +206,33 @@ impl std::fmt::Write for Hash {
 
 /// An open wrapper that [`Source`] doesn't show.
 enum Wrapper {
-    /// `mc:AlternateContent`, and whether a choice was taken (blocks in shape
-    /// trees are unverified; TODO.md).
-    Alternatives(bool),
+    /// `mc:AlternateContent`, and which of its choices are still to take
+    /// (blocks in shape trees are unverified; TODO.md).
+    Alternatives(Choices),
     /// An `extLst`, whose `ext` elements are wrappers too.
     Extensions,
     /// A choice taken, or one extension.
     Content,
+    /// A choice taken that is for other programs.
+    Foreign,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choices {
+    /// The next one.
+    Any,
+    /// The next one that is not for other programs, since there is one.
+    Own,
+    /// None: one was taken.
+    Done,
 }
 
 /// The parser of one part, with markup compatibility blocks and extension
-/// lists seen through: what the first choice and what an extension hold
-/// read as children of the element around them. PowerPoint understands the
-/// first choice, and later ones and the fallback repeat it for other
-/// readers (observed only in `.thmx` files; TODO.md).
+/// lists seen through: what one choice and what an extension hold read as
+/// children of the element around them. PowerPoint understands the first
+/// choice, and later ones and the fallback repeat it for other readers
+/// (observed only in `.thmx` files; TODO.md). A choice [`FOREIGN`] to it is
+/// taken only where the block offers nothing else.
 pub(crate) struct Source<'a> {
     parser: Parser<'a>,
     pub(crate) part: &'a str,
@@ -221,6 +240,16 @@ pub(crate) struct Source<'a> {
     depth: usize,
     /// Open wrappers, each with the depth it opened at.
     wrappers: Vec<(usize, Wrapper)>,
+}
+
+/// The namespaces, by the prefixes everybody declares them with, that a
+/// choice for other programs requires: VML, for PowerPoint 2007, and the
+/// Mac's drawing. PowerPoint 2010 and later write an embedded object and a
+/// control with its picture in the fallback alone.
+const FOREIGN: [&str; 2] = ["v", "ma"];
+
+fn is_foreign(choice: &Element) -> bool {
+    choice.attr("Requires").is_some_and(|names| names.split_whitespace().any(|name| FOREIGN.contains(&name)))
 }
 
 impl<'a> Source<'a> {
@@ -246,15 +275,23 @@ impl<'a> Source<'a> {
         loop {
             match self.parser.next()? {
                 Event::Start(e) => {
-                    let around = self.wrappers.last_mut().filter(|(depth, _)| *depth == self.depth).map(|(_, w)| w);
+                    let at = self.wrappers.len().checked_sub(1).filter(|&n| self.wrappers[n].0 == self.depth);
+                    let around = at.map(|n| &self.wrappers[n].1);
                     let wrapper = match (e.name.as_str(), around) {
-                        ("AlternateContent", _) => Some(Wrapper::Alternatives(false)),
-                        ("Choice" | "Fallback", Some(Wrapper::Alternatives(taken))) => {
-                            if std::mem::replace(taken, true) {
+                        ("AlternateContent", _) => Some(Wrapper::Alternatives(Choices::Any)),
+                        ("Choice" | "Fallback", Some(&Wrapper::Alternatives(choices))) => {
+                            let foreign = is_foreign(&e);
+                            let left = match choices {
+                                Choices::Any if foreign && self.offers_more()? => Choices::Own,
+                                Choices::Own if foreign => Choices::Own,
+                                _ => Choices::Done,
+                            };
+                            self.wrappers[at.unwrap_or_default()].1 = Wrapper::Alternatives(left);
+                            if choices == Choices::Done || left == Choices::Own {
                                 self.parser.skip_element()?;
                                 continue;
                             }
-                            Some(Wrapper::Content)
+                            Some(if foreign { Wrapper::Foreign } else { Wrapper::Content })
                         }
                         ("extLst", _) => Some(Wrapper::Extensions),
                         ("ext", Some(Wrapper::Extensions)) => Some(Wrapper::Content),
@@ -280,6 +317,31 @@ impl<'a> Source<'a> {
                     self.wrappers.pop();
                 }
                 event => return Ok(event),
+            }
+        }
+    }
+
+    /// The block has, after the choice for other programs just started,
+    /// something that is not for them. Not asked again inside such a choice,
+    /// so a file of blocks inside blocks is read twice at most.
+    fn offers_more(&self) -> Result<bool, Error> {
+        if self.wrappers.iter().any(|(_, w)| matches!(w, Wrapper::Foreign)) {
+            return Ok(false);
+        }
+        let mut ahead = self.parser.clone();
+        ahead.skip_element()?;
+        loop {
+            match ahead.next()? {
+                Event::Start(e) if is_foreign(&e) => ahead.skip_element()?,
+                Event::Start(_) => loop {
+                    match ahead.next()? {
+                        Event::Start(_) => return Ok(true),
+                        Event::End(_) | Event::Eof => break,
+                        Event::Text(_) => {}
+                    }
+                },
+                Event::End(_) | Event::Eof => return Ok(false),
+                Event::Text(_) => {}
             }
         }
     }
@@ -374,6 +436,8 @@ pub(crate) enum Target {
     /// A slide of this deck, by its place in the show from 1.
     Slide(usize),
     File(Arc<File>),
+    /// A section or a custom show, by its name.
+    Named(String),
     /// A part the reader opens for itself (a chart).
     Part(String),
 }
@@ -384,21 +448,27 @@ impl std::fmt::Display for Target {
             Self::Address(address) => f.write_str(address),
             Self::Slide(n) => f.write_str(&Reference::Slide(*n).written()),
             Self::File(file) => file.fmt(f),
-            Self::Part(part) => f.write_str(part),
+            Self::Named(name) | Self::Part(name) => f.write_str(name),
         }
     }
 }
 
-/// A slide or a shape that a value names by a number of the file's own. It
-/// stands in the value between NUL characters, which XML text cannot hold,
-/// and compares by what it names: slide 7 of one deck and slide 9 of the
-/// other are the same where the two are a pair.
+/// What stands in a value for something the file writes otherwise: a slide
+/// or a shape that the file names by a number of its own, or that an
+/// element is there which says nothing else. It stands between NUL
+/// characters, which XML text cannot hold, so nothing in a file reads like
+/// it. A slide or a shape compares by what it is: slide 7 of one deck and
+/// slide 9 of the other are the same where the two are a pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reference {
     /// By its place in the show from 1.
     Slide(usize),
     /// By its `cNvPr` id.
     Shape(u32),
+    /// An element with nothing in it.
+    There,
+    /// A list with nothing in it, which turns off what would be inherited.
+    Empty,
 }
 
 impl Reference {
@@ -406,6 +476,8 @@ impl Reference {
         match self {
             Self::Slide(n) => format!("\0slide:{n}\0"),
             Self::Shape(id) => format!("\0shape:{id}\0"),
+            Self::There => THERE.to_owned(),
+            Self::Empty => EMPTY.to_owned(),
         }
     }
 
@@ -414,11 +486,21 @@ impl Reference {
         let read = |piece: &str| match piece.split_once(':')? {
             ("slide", n) => n.parse().ok().map(Self::Slide),
             ("shape", id) => id.parse().ok().map(Self::Shape),
+            ("is", "there") => Some(Self::There),
+            ("is", "empty") => Some(Self::Empty),
             _ => None,
         };
         let pieces = value.split('\0').map(|piece| read(piece).map_or_else(|| piece.to_owned(), &name));
         if value.contains('\0') { pieces.collect() } else { value.to_owned() }
     }
+}
+
+const THERE: &str = "\0is:there\0";
+const EMPTY: &str = "\0is:empty\0";
+
+/// A value that only says that its element is there.
+pub(crate) fn is_mark(value: &str) -> bool {
+    matches!(value, THERE | EMPTY)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,7 +533,7 @@ impl Node {
     /// Takes an attribute without a namespace.
     pub(crate) fn attr(&mut self, name: &str) -> Option<String> {
         let at = self.attrs.iter().position(|a| a.name == name && !a.prefixed)?;
-        Some(self.attrs.remove(at).value)
+        Some(self.attrs.remove(at).shown())
     }
 
     /// Takes an attribute that reads as a number; any other is left for
@@ -621,13 +703,13 @@ fn join(path: &str, name: &str) -> String {
 
 /// The names in the file that readers of a comparison meet often, by what
 /// they mean.
-fn plain(name: &str) -> &str {
-    match name {
-        "descr" => "altText",
-        "title" => "altTitle",
-        "kern" => "kerning",
-        "effectLst" => "effects",
-        name => name,
+fn plain<'n>(parent: &str, name: &'n str) -> &'n str {
+    match (parent, name) {
+        ("cNvPr", "descr") => "altText",
+        ("cNvPr", "title") => "altTitle",
+        (_, "kern") => "kerning",
+        (_, "effectLst") => "effects",
+        (_, name) => name,
     }
 }
 
@@ -639,8 +721,11 @@ pub(crate) fn rest(into: &mut Format, path: &str, node: Node) {
     for attr in attrs {
         if attribute_counts(&parent, &attr.name) {
             // Many an element is only its `val`.
-            let key =
-                if attr.name == "val" && !path.is_empty() { path.to_owned() } else { join(path, plain(&attr.name)) };
+            let key = if attr.name == "val" && !path.is_empty() {
+                path.to_owned()
+            } else {
+                join(path, plain(&parent, &attr.name))
+            };
             file(into, key, attr.shown());
         }
     }
@@ -660,7 +745,7 @@ pub(crate) fn rest(into: &mut Format, path: &str, node: Node) {
         }
         // A colour is one value, whichever way it is given.
         let color = COLORS.contains(&child.name.as_str());
-        let key = join(path, if color { "color" } else { plain(&child.name) });
+        let key = join(path, if color { "color" } else { plain(&parent, &child.name) });
         let n = seen.entry(key.clone()).or_default();
         *n += 1;
         let key = free(into, key, *n);
@@ -678,12 +763,11 @@ const COLORS: &[&str] = &["srgbClr", "schemeClr", "sysClr", "prstClr", "hslClr",
 const HOLDERS: &[&str] = &["tnLst", "cTn", "childTnLst", "cBhvr", "tgtEl", "attrNameLst"];
 
 /// Files an element under a path of its own: what it holds, or that it is
-/// there (an empty list that is written, such as one of effects, turns off
-/// what would be inherited).
+/// there.
 fn whole(into: &mut Format, path: &str, node: Node) {
     if node.is_bare() {
-        let there = if node.name.ends_with("Lst") { "none" } else { "1" };
-        into.insert(path.to_owned().into(), there.to_owned());
+        let there = if node.name.ends_with("Lst") { Reference::Empty } else { Reference::There };
+        into.insert(path.to_owned().into(), there.written());
     } else if path.len() > MAX_PATH {
         into.insert(path.to_owned().into(), settled(node.describe()));
     } else {

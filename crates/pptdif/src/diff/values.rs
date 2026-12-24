@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{Property, fingerprint, title_of};
 use crate::model::{Animation, Format, Key, Page, Presentation, Shape};
-use crate::node::{Reference, short};
+use crate::node::{Reference, is_mark, short};
 
 /// A shape as the values of its slide name it.
 struct Named {
@@ -74,6 +74,7 @@ impl<'a> Names<'a> {
         Reference::resolve(value, |r| match r {
             Reference::Slide(n) => self.slides[side].get(n.wrapping_sub(1)).cloned().unwrap_or_else(|| r.written()),
             Reference::Shape(id) => self.shapes[side].get(&id).map_or_else(|| r.written(), |s| s.key.clone()),
+            Reference::There | Reference::Empty => r.written(),
         })
     }
 
@@ -96,6 +97,10 @@ impl<'a> Names<'a> {
                 Some(shape) => shape.name.clone(),
                 None => format!("shape {id}"),
             },
+            Reference::There if detail > 0 => "1 (without a value)".to_owned(),
+            Reference::There => "1".to_owned(),
+            Reference::Empty if detail > 0 => "none (an empty list)".to_owned(),
+            Reference::Empty => "none".to_owned(),
         })
     }
 
@@ -128,7 +133,7 @@ impl<'a> Names<'a> {
     /// What two sets of properties differ in. An element one side lacks is
     /// one property, whatever it holds.
     pub(super) fn differences(&self, a: &Format, b: &Format) -> Vec<Property> {
-        if a == b && !a.values().any(|v| v.contains('\0')) {
+        if a == b && !a.values().any(|v| v.contains('\0') && !is_mark(v)) {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -203,11 +208,6 @@ pub(super) fn below<'f>(format: &'f Format, path: &str) -> impl Iterator<Item = 
 fn lacking<'k>(key: &'k str, format: &Format) -> Option<&'k str> {
     let ends = key.match_indices('.').map(|(at, _)| at).chain(std::iter::once(key.len()));
     ends.map(|end| &key[..end]).find(|path| below(format, path).next().is_none())
-}
-
-/// A value that only says that its element is there.
-fn is_mark(value: &str) -> bool {
-    matches!(value, "1" | "none")
 }
 
 /// All an element holds in one line: `dist=38100, srgbClr=000000`.

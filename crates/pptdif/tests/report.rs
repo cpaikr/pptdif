@@ -260,7 +260,7 @@ fn properties_and_the_deck_have_korean_names() {
     let c = compare(&a, &saved("powerpoint-saved.pptx"));
     let labels = labels(&render(&c, &a, &saved("powerpoint-saved.pptx"), &Report::default()));
     let own_terms: Vec<&String> = labels.iter().filter(|l| l.starts_with(|c: char| c.is_ascii())).collect();
-    assert_eq!(own_terms, ["hf", "kinsoku", "modifyVerifier", "showSpecialPlsOnTitleSld"]);
+    assert_eq!(own_terms, ["hf", "kinsoku", "showSpecialPlsOnTitleSld"]);
 }
 
 /// A renamed shape or another layout is formatting in the report, unless

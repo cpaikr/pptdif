@@ -183,6 +183,7 @@ fn property_word(word: &str) -> Option<&'static str> {
         "embeddedFonts" => "포함된 글꼴",
         "customShows" => "재구성한 쇼",
         "macros" => "매크로",
+        "passwordToModify" => "수정 암호",
         "tableStyles" => "표 스타일",
         "parts" => "그 밖의 파일",
         "masters" => "마스터 순서",

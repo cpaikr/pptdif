@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use dif_core::align::fnv;
 use dif_core::package::{self, Package, Relationship, Relationships};
-use dif_core::xml::{Element, Event};
+use dif_core::xml::{Element, Event, Parser};
 
 use crate::model::{
     CUSTOM_SHOWS, Cell, ChartRef, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line,
@@ -145,7 +145,11 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         layouts: HashMap::new(),
         masters: HashMap::new(),
         slides: HashMap::new(),
+        slide_ids: HashMap::new(),
+        sections: HashMap::new(),
+        shows: HashMap::new(),
         files: HashMap::new(),
+        drawings: HashMap::new(),
         authors: HashMap::new(),
         unread: Vec::new(),
     };
@@ -236,6 +240,15 @@ struct Body {
     left: Node,
 }
 
+/// What the slide says a file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum FileKind {
+    Image,
+    /// XML that names the binary with the control's state.
+    Control,
+    Other,
+}
+
 /// Reading one package: what its parts share.
 struct Reader<'p, R> {
     pkg: &'p mut Package<R>,
@@ -244,11 +257,18 @@ struct Reader<'p, R> {
     template: Template,
     layouts: HashMap<String, usize>,
     masters: HashMap<String, usize>,
-    /// Each slide part's place in the show, from 1.
+    /// Each slide part's place in the show, from 1, and that by its id.
     slides: HashMap<String, usize>,
-    /// Files by part, and whether as an image, so one used on many slides
+    slide_ids: HashMap<String, usize>,
+    /// What to call a section, by its GUID in upper case, and a custom show,
+    /// by its number.
+    sections: HashMap<String, String>,
+    shows: HashMap<String, String>,
+    /// Files by part and what they are read as, so one used on many slides
     /// is read once.
-    files: HashMap<(String, bool), Arc<File>>,
+    files: HashMap<(String, FileKind), Arc<File>>,
+    /// The images of each VML drawing, by the id of the shape they are on.
+    drawings: HashMap<String, Arc<HashMap<String, String>>>,
     /// Comment authors: `m:<guid>` for modern comments, `l:<id>` for legacy.
     authors: HashMap<String, String>,
     /// Files that are there and could not be read.
@@ -269,7 +289,10 @@ impl<R: Read + Seek> Reader<'_, R> {
         let mut attrs = Vec::with_capacity(e.attrs.len());
         for a in e.attrs {
             let rel = if a.prefixed { rels.get(&a.value) } else { None };
-            let target = rel.map(|rel| self.target(rel)).transpose()?;
+            let target = match rel {
+                Some(rel) => Some(self.target(rel)?),
+                None => self.named(&e.name, &a.name, &a.value),
+            };
             attrs.push(Attribute { name: a.name, value: a.value, prefixed: a.prefixed, target });
         }
         Ok(Node { name: e.name, attrs, ..Node::default() })
@@ -306,6 +329,23 @@ impl<R: Read + Seek> Reader<'_, R> {
         }
     }
 
+    /// What a number that is no relationship stands for: the slide or the
+    /// section that a zoom leads to, or a custom show that a link starts
+    /// (all unverified; TODO.md). Saving renumbers them.
+    fn named(&self, element: &str, name: &str, value: &str) -> Option<Target> {
+        match (element, name) {
+            ("sldZmObj", "sldId") => self.slide_ids.get(value).map(|&n| Target::Slide(n)),
+            (_, "sectionId") => self.sections.get(&value.to_uppercase()).cloned().map(Target::Named),
+            (_, "action") => {
+                let query = value.strip_prefix("ppaction://customshow?id=")?;
+                let (number, more) = query.split_once('&').unwrap_or((query, ""));
+                let show = self.shows.get(number)?;
+                Some(Target::Named(if more.is_empty() { show.clone() } else { format!("{show}, {more}") }))
+            }
+            _ => None,
+        }
+    }
+
     fn target(&mut self, rel: &Relationship) -> Result<Target, Error> {
         if rel.external {
             return Ok(Target::Address(rel.target.clone()));
@@ -318,14 +358,17 @@ impl<R: Read + Seek> Reader<'_, R> {
             "chart" | "chartEx" | "diagramData" | "diagramLayout" | "diagramQuickStyle" | "diagramColors"
             | "diagramDrawing" | "font" | "handoutMaster" | "notesMaster" | "slideLayout" | "slideMaster" | "tags"
             | "theme" => Target::Part(rel.target.clone()),
-            kind => Target::File(self.file(&rel.target, kind == "image")?),
+            "image" => Target::File(self.file(&rel.target, FileKind::Image)?),
+            "control" => Target::File(self.file(&rel.target, FileKind::Control)?),
+            _ => Target::File(self.file(&rel.target, FileKind::Other)?),
         })
     }
 
     /// A file by its content. One that is missing is a difference like any
     /// other: PowerPoint opens such a deck.
-    fn file(&mut self, part: &str, image: bool) -> Result<Arc<File>, Error> {
-        let key = (part.to_owned(), image);
+    fn file(&mut self, part: &str, kind: FileKind) -> Result<Arc<File>, Error> {
+        let image = kind == FileKind::Image;
+        let key = (part.to_owned(), kind);
         if let Some(file) = self.files.get(&key) {
             return Ok(Arc::clone(file));
         }
@@ -350,9 +393,89 @@ impl<R: Read + Seek> Reader<'_, R> {
                 FileContent::Unread
             }
         };
+        let content = match content {
+            // What a control was set to is in a binary beside its XML.
+            FileContent::Xml { hash } if kind == FileKind::Control => {
+                let rels = self.pkg.relationships(part)?;
+                let mut state = Vec::new();
+                for rel in rels.iter().filter(|r| !r.external && r.kind == "activeXControlBinary") {
+                    state.push(self.file(&rel.target, FileKind::Other)?.to_string());
+                }
+                state.sort_unstable();
+                FileContent::Xml { hash: fnv(&[&hash.to_le_bytes(), state.join(", ").as_bytes()]) }
+            }
+            content => content,
+        };
         let file = Arc::new(File { part: part.to_owned(), content, image });
         self.files.insert(key, Arc::clone(&file));
         Ok(file)
+    }
+
+    /// The images of the page's VML drawings, by the id of the shape each is
+    /// on. PowerPoint 2007 kept the picture of an object there, and its
+    /// `spid` names the shape. One that cannot be read leaves the objects
+    /// without pictures, which a warning says.
+    fn drawing(&mut self, rels: &Relationships, shape: &str) -> Result<Option<String>, Error> {
+        for rel in rels.iter().filter(|r| !r.external && r.kind == "vmlDrawing") {
+            if !self.drawings.contains_key(&rel.target) {
+                let images = match self.pkg.read_text(&rel.target) {
+                    Ok(Some(text)) => {
+                        let own = self.pkg.relationships(&rel.target)?;
+                        images_by_shape(&text, &rel.target, &own).ok()
+                    }
+                    _ => None,
+                };
+                let mut found = HashMap::new();
+                match images {
+                    Some(images) => {
+                        for (shape, part) in images {
+                            self.budget.take()?;
+                            found.insert(shape, self.file(&part, FileKind::Image)?.to_string());
+                        }
+                    }
+                    None => self.unread.push(rel.target.clone()),
+                }
+                self.drawings.insert(rel.target.clone(), Arc::new(found));
+            }
+            if let Some(image) = self.drawings[&rel.target].get(shape) {
+                return Ok(Some(image.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Puts what an embedded object or a control shows where [`node::rest`]
+    /// files it as its `preview`: the image, and how its picture is cropped,
+    /// filled, and outlined.
+    fn preview(&mut self, rels: &Relationships, node: &mut Node) -> Result<(), Error> {
+        let mut preview = Node { name: "preview".to_owned(), ..Node::default() };
+        if let Some(picture) = node.children.iter_mut().find(|c| c.name == "pic") {
+            if let Some(mut fill) = picture.child("blipFill") {
+                if let Some(mut blip) = fill.child("blip") {
+                    if let Some((rid, image)) = blip.target("embed").or_else(|| blip.target("link")) {
+                        preview.text = image.map_or(rid, |t| t.to_string());
+                    }
+                    preview.put(blip);
+                }
+                preview.children.append(&mut fill.children);
+            }
+            let mut own = picture.child("spPr").unwrap_or_default();
+            own.children.retain(|c| match c.name.as_str() {
+                "ln" => !line(c).is_none() && line(c) != Line::default(),
+                "noFill" => false,
+                name => FILLS.contains(&name) || name == "effectLst",
+            });
+            preview.children.append(&mut own.children);
+        } else if let Some(shape) = node.attrs.iter().find(|a| a.name == "spid")
+            && let Some(image) = self.drawing(rels, &shape.value)?
+        {
+            preview.text = image;
+            // As a picture says it: this one fills the frame too.
+            let whole = Node { name: "fillRect".to_owned(), ..Node::default() };
+            preview.children.push(Node { name: "stretch".to_owned(), children: vec![whole], ..Node::default() });
+        }
+        node.put(preview);
+        Ok(())
     }
 
     /// A hash of all in an XML part that counts.
@@ -527,6 +650,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                         })?;
                         self.budget.take()?;
                         listing.slides.push((id, rel.target.clone()));
+                        self.slide_ids.insert(id.to_string(), listing.slides.len());
                         // PowerPoint lists each slide part once; a part
                         // listed again would be read again, so it is refused.
                         if self.slides.insert(rel.target.clone(), listing.slides.len()).is_some() {
@@ -539,10 +663,13 @@ impl<R: Read + Seek> Reader<'_, R> {
                     }
                 }
                 "sectionLst" => {
+                    let mut seen = HashMap::new();
                     for mut entry in children {
                         self.budget.take()?;
                         let mut section =
                             Section { name: entry.attr("name").unwrap_or_default(), slide_ids: Vec::new() };
+                        let id = entry.attrs.iter().find(|a| a.name == "id").map(|a| a.value.to_uppercase());
+                        self.sections.extend(id.map(|id| (id, called("section", &section.name, &mut seen))));
                         if let Some(list) = entry.child("sldIdLst") {
                             for mut slide in list.children {
                                 self.budget.take()?;
@@ -554,8 +681,12 @@ impl<R: Read + Seek> Reader<'_, R> {
                     }
                 }
                 "custShowLst" => {
+                    let mut seen = HashMap::new();
                     for mut entry in children {
                         self.budget.take()?;
+                        let of = |name: &str| entry.attrs.iter().find(|a| a.name == name).map(|a| a.value.clone());
+                        let show = called("custom show", &of("name").unwrap_or_default(), &mut seen);
+                        self.shows.extend(of("id").map(|id| (id, show)));
                         // The slides by reference, so that they compare as
                         // slides, wherever they are now.
                         let mut slides = Vec::new();
@@ -579,6 +710,14 @@ impl<R: Read + Seek> Reader<'_, R> {
                         let cuts: Vec<&str> = entry.children.iter().map(|c| c.name.as_str()).collect();
                         node::file(&mut listing.properties, format!("embeddedFonts.{name}"), cuts.join(", "));
                     }
+                }
+                // A password to change the deck: that there is one, and by a
+                // hash of its hash whether it is another.
+                "modifyVerifier" => {
+                    node.children = children;
+                    let shown = format!("set, {}", node::short(fnv(&[node.describe().as_bytes()])));
+                    node::file(&mut listing.properties, "passwordToModify".to_owned(), shown);
+                    continue;
                 }
                 "defaultTextStyle" => {
                     node.children = children;
@@ -808,6 +947,12 @@ impl<R: Read + Seek> Reader<'_, R> {
                 } else if e.name == "bg" {
                     let node = self.node(xml, e)?;
                     background(node, &mut parts.page.properties);
+                } else if e.name == "controls" {
+                    let mut node = self.node(xml, e)?;
+                    for control in &mut node.children {
+                        self.preview(xml.rels, control)?;
+                    }
+                    common.children.push(node);
                 } else {
                     let node = self.node(xml, e)?;
                     common.children.push(node);
@@ -1152,11 +1297,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                         if let Some((rid, object)) = node.target("id") {
                             about.insert("object".into(), object.map_or(rid, |t| t.to_string()));
                         }
-                        let picture = node.children.iter().find(|c| c.name == "pic");
-                        let fill = picture.and_then(|p| p.children.iter().find(|c| c.name == "blipFill"));
-                        if let Some(fill) = fill {
-                            about.insert("object.preview".into(), settled(fill.describe()));
-                        }
+                        self.preview(xml.rels, &mut node)?;
                         node::rest(about, "object", node);
                     }
                     _ => data.children.push(node),
@@ -1478,6 +1619,39 @@ impl<R: Read + Seek> Reader<'_, R> {
             crate::inherit::inherit(&mut level.run, &base.run);
         }
         Ok(levels)
+    }
+}
+
+/// What to call the next section or custom show of this name: `section
+/// "Costs"`, and the k-th of one name with its number, as they pair.
+fn called(what: &str, name: &str, seen: &mut HashMap<String, usize>) -> String {
+    let k = seen.entry(name.to_owned()).or_default();
+    *k += 1;
+    if *k == 1 { format!("{what} {name:?}") } else { format!("{what} {name:?} ({k})") }
+}
+
+/// The image part of each shape in a VML drawing that has one, by the
+/// shape's id.
+fn images_by_shape(text: &str, part: &str, rels: &Relationships) -> Result<Vec<(String, String)>, Error> {
+    let mut xml = Parser::new(text, part);
+    let mut images = Vec::new();
+    // The ids of the open elements.
+    let mut open: Vec<Option<String>> = Vec::new();
+    loop {
+        match xml.next()? {
+            Event::Start(e) => {
+                let image = e.attr("relid").filter(|_| e.name == "imagedata").and_then(|id| rels.get(id));
+                if let (Some(rel), Some(shape)) = (image, open.iter().rev().flatten().next()) {
+                    images.push((shape.clone(), rel.target.clone()));
+                }
+                open.push(e.plain_attr("id").map(str::to_owned));
+            }
+            Event::End(_) => {
+                open.pop();
+            }
+            Event::Text(_) => {}
+            Event::Eof => return Ok(images),
+        }
     }
 }
 

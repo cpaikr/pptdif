@@ -32,13 +32,22 @@ const COUNTED: &[(&str, &str)] = &[
 ];
 
 /// Parts that are compared as a whole so far: one change in each is enough.
-const WHOLE: &[&str] = &["ppt/charts/chart", "ppt/drawings/", "ppt/theme/themeOverride", "ppt/diagrams/", "ppt/ink/"];
+const WHOLE: &[&str] = &[
+    "ppt/charts/chart",
+    "ppt/drawings/",
+    "ppt/theme/themeOverride",
+    "ppt/diagrams/",
+    "ppt/ink/",
+    "ppt/activeX/activeX",
+];
 
 /// Parts that don't count at all, each with the reason.
 const UNCOUNTED_PARTS: &[(&str, &str)] = &[
     ("ppt/theme/theme2.xml", "how the notes pages look"),
     ("ppt/notesMasters/", "how the notes pages look"),
     ("ppt/charts/style", "how a part added to the chart later would look"),
+    ("ppt/handoutMasters/", "how handouts look"),
+    ("ppt/tags/", "what an add-in noted for itself"),
     ("ppt/charts/colors", "how a part added to the chart later would look"),
     ("ppt/presProps.xml", "how the show runs and prints"),
     ("ppt/viewProps.xml", "how the window looked"),
@@ -51,6 +60,7 @@ const UNCOUNTED_FILES: &[(&str, &str)] = &[
     ("docProps/", "a picture of the first slide for the file manager"),
     ("ppt/fonts/", "an embedded font is cut down to the letters in use; which fonts are embedded counts"),
     ("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", "the workbook behind a chart; the chart holds its figures"),
+    ("ppt/drawings/vmlDrawing", "what PowerPoint 2007 draws; the picture of an object that has it there alone counts"),
 ];
 
 /// What may stay unsaid, and why. An entry is the end of a place:
@@ -72,9 +82,11 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "colId@val",
             "fld@id",
             "cTn@id",
-            "custShow@id",
             "section@id",
             "sldId@id",
+            "sldZmObj@cId",
+            "zmPr@id",
+            "compatExt/*",
             "sldMasterId@id",
             "sldLayoutId@id",
             "oleObj@spid",
@@ -82,8 +94,22 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "themeFamily/*",
         ],
     ),
-    ("language and proofing", &["@lang", "@altLang", "@dirty", "@smtClean"]),
-    ("how the file was saved", &["@removePersonalInfoOnSave", "@saveSubsetFonts", "blip@cstate", "useLocalDpi@val"]),
+    ("language and proofing", &["@lang", "@altLang", "@dirty", "@err", "@smtClean", "@smtId", "@noProof", "@kumimoji"]),
+    (
+        "how the file was saved",
+        &[
+            "@removePersonalInfoOnSave",
+            "@saveSubsetFonts",
+            "@embedTrueTypeFonts",
+            "@autoCompressPictures",
+            "@compatMode",
+            "@serverZoom",
+            "@bookmarkIdSeed",
+            "@Ignorable",
+            "blip@cstate",
+            "useLocalDpi@val",
+        ],
+    ),
     ("the paragraph mark's formatting shows on no text", &["endParaRPr/*"]),
     ("PowerPoint computes it", &["normAutofit@fontScale", "normAutofit@lnSpcReduction", "fld/t#text", "fld/t"]),
     ("a field's copy of what its paragraph says", &["fld/pPr/*"]),
@@ -95,13 +121,23 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "picLocks/*",
             "graphicFrameLocks/*",
             "cNvSpPr@txBox",
+            "grpSpLocks/*",
+            "cxnSpLocks/*",
+            "cpLocks/*",
             "ph@sz",
+            "cNvPicPr@preferRelativeResize",
+            "sldGuideLst/*",
+            "custDataLst/*",
             "sldLayout@type",
             "@preserve",
+            "sldLayout@matchingName",
             "@userDrawn",
         ],
     ),
-    ("what a fill or a line would be if the shape had one", &["hiddenFill/*", "hiddenLine/*"]),
+    (
+        "what a fill, a line, or an effect would be if the shape had one",
+        &["hiddenFill/*", "hiddenLine/*", "hiddenEffects/*", "hiddenScene3d/*", "hiddenSp3d/*"],
+    ),
     ("how it prints in black and white", &["@bwMode"]),
     ("it describes a font by other means than its name", &["@panose", "@pitchFamily", "@charset"]),
     ("a scheme's name; what it holds counts", &["clrScheme@name", "fontScheme@name", "fmtScheme@name"]),
@@ -112,17 +148,14 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "avLst/",
             "bodyPr/",
             "lstStyle/",
-            "lstStyle",
             "nvPr/",
             "spPr/",
-            "spPr",
             "tcPr/",
             "grpSpPr/",
             "cNvSpPr/",
             "cNvPicPr/",
             "cNvGrpSpPr/",
             "cNvGraphicFramePr/",
-            "cNvContentPartPr/",
             "masterClrMapping/",
             "bgPr/effectLst/",
             "noAutofit/",
@@ -140,9 +173,22 @@ const EXCUSED: &[(&str, &[&str])] = &[
     ("a paragraph without text", &["blank/*"]),
     ("a color for a style that isn't there", &["style/noRef", "noRef/schemeClr@val"]),
     ("what readers that don't know the first choice get instead", &["Choice@Requires", "Fallback/*"]),
+    ("what PowerPoint 2007 gets instead", &["forVml/*"]),
+    ("the choice for PowerPoint 2007 says the same", &["AlternateContent/taken", "taken/oleObj", "taken/control"]),
     (
-        "the picture an embedded object shows, but for the picture itself",
-        &["oleObj/pic/nvPicPr/*", "oleObj@imgW", "oleObj@imgH"],
+        "the picture an embedded object or a control shows, but for the picture itself",
+        &[
+            "oleObj/pic/nvPicPr/*",
+            "oleObj/pic/spPr/xfrm/*",
+            "oleObj/pic/spPr/prstGeom/*",
+            "oleObj@imgW",
+            "oleObj@imgH",
+            "control/pic/nvPicPr/*",
+            "control/pic/spPr/xfrm/*",
+            "control/pic/spPr/prstGeom/*",
+            "control@imgW",
+            "control@imgH",
+        ],
     ),
     ("a video is named twice", &["nvPr/videoFile"]),
     ("a slide names its comments, which compare themselves", &["commentRel", "sld/extLst", "sld/extLst/ext"]),
@@ -170,13 +216,30 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "cm@idx",
             "cm@created",
             "cm/pos/*",
+            "cm@dt",
             "reply@id",
             "reply@created",
             "sldMkLst/*",
             "threadingInfo@timeZoneBias",
+            "deMkLst/*",
+            "txMkLst/*",
+            "tcMkLst/*",
+            "trMkLst/*",
+            "gridColMkLst/*",
         ],
     ),
-    ("the look of the notes pages", &["notesSz@cx", "notesSz@cy", "notesMasterIdLst/*", "notes: sp/nvSpPr/*"]),
+    (
+        "the look of the notes pages and of handouts",
+        &[
+            "notesSz@cx",
+            "notesSz@cy",
+            "notesMasterIdLst/*",
+            "notesGuideLst/*",
+            "handoutMasterIdLst/*",
+            "notes: sp/nvSpPr/*",
+        ],
+    ),
+    ("the slide's size says it", &["sldSz@type"]),
     (
         "the number, date, and picture of a notes page",
         &["notes: spTree/sp", "notes: sp/txBody", "notes: txBody/p", "notes: p/fld/*"],
@@ -215,14 +278,18 @@ fn spots(xml: &str) -> Vec<Spot> {
         }
         if tag.starts_with('/') {
             let (_, from) = open.last().expect("a tag was opened").clone();
-            out.push(Spot { place: path(&open), span: from..end });
+            // `<a:lstStyle></a:lstStyle>` holds as little as `<a:lstStyle/>`.
+            let bare =
+                xml[from..start].find('>').is_some_and(|i| from + i + 1 == start && !xml[from..start].contains('='));
+            out.push(Spot { place: format!("{}{}", path(&open), if bare { "/" } else { "" }), span: from..end });
             open.pop();
             continue;
         }
         let empty = tag.ends_with('/');
         let name = tag.split([' ', '/', '\n', '\r', '\t']).next().expect("a tag has a name");
-        // A paragraph without text and a reference to no style have names of
-        // their own here.
+        // A paragraph without text, a reference to no style, and what
+        // PowerPoint takes of a block with a choice for PowerPoint 2007 have
+        // names of their own here.
         let name_here = match local(name) {
             "p" if !empty => {
                 let inside = &xml[end..end + xml[end..].find("</a:p>").expect("a paragraph ends")];
@@ -230,6 +297,8 @@ fn spots(xml: &str) -> Vec<Spot> {
                 if says { "p" } else { "blank" }
             }
             "lnRef" | "fillRef" | "effectRef" if tag.contains("idx=\"0\"") => "noRef",
+            "Choice" if tag.contains("Requires=\"v\"") => "forVml",
+            "Fallback" if xml[..start].rsplit("Requires=").next().is_some_and(|c| c.starts_with("\"v\"")) => "taken",
             name => name,
         };
         open.push((name_here.to_owned(), start));

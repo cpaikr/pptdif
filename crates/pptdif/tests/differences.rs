@@ -66,8 +66,8 @@ fn the_deck_itself_is_compared() {
             "Harbour Sans",
             "Harbour Serif",
             vec![
-                r#"deck embeddedFonts.Harbour Sans: "regular" => null"#,
-                r#"deck embeddedFonts.Harbour Serif: null => "regular""#,
+                r#"deck embeddedFonts.Harbour Sans: "regular, bold, italic, boldItalic" => null"#,
+                r#"deck embeddedFonts.Harbour Serif: null => "regular, bold, italic, boldItalic""#,
             ],
         ),
         (
@@ -86,7 +86,7 @@ fn the_deck_itself_is_compared() {
         assert_eq!(said_of(&[(part, from, to)]), expected);
     }
     // A slide size PowerPoint only calls something else is the same size.
-    assert_eq!(said_of(&[(PRESENTATION, r#"cy="6858000""#, r#"cy="6858000" type="custom""#)]), [""; 0]);
+    assert_eq!(said_of(&[(PRESENTATION, r#" type="custom""#, r#" type="screen16x10""#)]), [""; 0]);
 }
 
 #[test]
@@ -111,7 +111,8 @@ fn a_background_is_compared_like_a_fill_on_slides_layouts_and_masters() {
 fn links_on_text_are_part_of_what_it_says_and_links_on_shapes_of_the_shape() {
     let linked = r#"<a:rPr><a:hlinkClick r:id="rIdWeb" tooltip="Supplier"/></a:rPr>"#;
     let there = "from the supplier (https://example.com/timber, tooltip=Supplier); ";
-    let rest = "as costed (slide 3); here (ppaction://hlinkshowjump?jump=nextslide)";
+    let rest = "as costed (slide 3); here (ppaction://hlinkshowjump?jump=nextslide); \
+                in short (custom show \"Short\", return=true)";
     assert_eq!(said_of(&[(SHAPES, linked, "")]), [format!("text link: {:?} => {rest:?}", format!("{there}{rest}"))]);
     // On a whole paragraph the target says enough.
     let rels = "ppt/slides/_rels/slide3.xml.rels";

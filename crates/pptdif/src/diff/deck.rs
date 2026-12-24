@@ -12,7 +12,9 @@ use super::values::Names;
 use super::{
     Change, Kind, ObjectChange, Paired, Property, Status, Work, pair_copies, pair_shapes, shape_ref, shape_text,
 };
-use crate::model::{LayoutDef, LevelStyle, Levels, MasterDef, Page, Presentation, Shape, Size, Template, Theme};
+use crate::model::{
+    Format, LayoutDef, LevelStyle, Levels, MasterDef, Page, Presentation, Shape, Size, Template, Theme,
+};
 use crate::node::Hash;
 
 fn object(kind: Kind, id: String, base: Option<&str>, other: Option<&str>, properties: Vec<Property>) -> ObjectChange {
@@ -161,12 +163,16 @@ fn order_property(name: &'static str, a: &[String], b: &[String]) -> Option<Prop
     (!pairs.is_sorted_by_key(|p| p.1)).then(|| Property::new(name, json!(a), json!(b)))
 }
 
-fn levels_json(levels: &Levels, only: &[usize]) -> Value {
-    json!(
-        only.iter()
-            .filter_map(|&n| levels.get(n).map(|l| json!({"level": n + 1, "paragraph": l.paragraph, "run": l.run})))
-            .collect::<Vec<_>>()
-    )
+/// These levels of one side's list style.
+fn levels_json(levels: &Levels, only: &[usize], names: &Names<'_>, side: usize, detail: usize) -> Value {
+    let shown = |format: &Format| -> Map<String, Value> {
+        format.iter().map(|(k, v)| (k.to_string(), names.shown(side, v, detail).into())).collect()
+    };
+    let one = |&n: &usize| {
+        let level = levels.get(n)?;
+        Some(json!({"level": n + 1, "paragraph": shown(&level.paragraph), "run": shown(&level.run)}))
+    };
+    only.iter().filter_map(one).collect()
 }
 
 /// The levels two list styles differ at.
@@ -176,9 +182,9 @@ fn differing_levels(a: &Levels, b: &Levels) -> Vec<usize> {
 }
 
 /// A list style's differing levels as one property.
-fn levels_property(name: &'static str, a: &Levels, b: &Levels) -> Option<Property> {
+fn levels_property(name: &'static str, a: &Levels, b: &Levels, names: &Names<'_>) -> Option<Property> {
     let levels = differing_levels(a, b);
-    (!levels.is_empty()).then(|| Property::new(name, levels_json(a, &levels), levels_json(b, &levels)))
+    Names::told_apart(name.into(), |side, detail| levels_json([a, b][side], &levels, names, side, detail))
 }
 
 /// Which shape of a layout or master an entry is about, and where it is.
@@ -214,13 +220,15 @@ fn shape_property(
         return None;
     }
     let mut entries = [shape_json(x), shape_json(y)];
-    if x.placeholder.is_some() {
-        for (entry, style) in entries.iter_mut().zip(styles) {
-            entry.insert("style".to_owned(), levels_json(style, &levels));
+    let written = levels_property("style", styles[0], styles[1], &work.names);
+    if let Some(Property { base, other, .. }) = written {
+        let name = if x.placeholder.is_some() { "style" } else { "listStyle" };
+        for (entry, style) in entries.iter_mut().zip([base, other]) {
+            entry.insert(name.to_owned(), style);
         }
-    } else if !levels.is_empty() {
-        for (entry, style) in entries.iter_mut().zip(styles) {
-            entry.insert("listStyle".to_owned(), levels_json(style, &levels));
+    } else if x.placeholder.is_some() {
+        for entry in &mut entries {
+            entry.insert("style".to_owned(), Value::Array(Vec::new()));
         }
     }
     let same_place = entries[0]["geometry"] == entries[1]["geometry"];
@@ -387,7 +395,7 @@ fn master_properties(a: &MasterDef, b: &MasterDef, tolerance: i64, work: &mut Wo
         ("bodyStyle", &a.body_style, &b.body_style),
         ("otherStyle", &a.other_style, &b.other_style),
     ] {
-        props.extend(levels_property(name, x, y));
+        props.extend(levels_property(name, x, y, &work.names));
     }
     props
 }
@@ -412,7 +420,7 @@ fn template_changes(
     for key in kb.iter().filter(|k| !ka.contains(k)) {
         changes.push(object(Kind::Master, format!("master:-:{key}"), None, Some(key), Vec::new()));
     }
-    if let Some(p) = levels_property("defaultTextStyle", &ta.default_style, &tb.default_style) {
+    if let Some(p) = levels_property("defaultTextStyle", &ta.default_style, &tb.default_style, &work.names) {
         changes.push(object(Kind::Master, "defaultTextStyle".to_owned(), None, None, vec![p]));
     }
     // Layouts no master lists pair among themselves, under master `-`.
