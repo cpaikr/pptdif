@@ -319,10 +319,20 @@ pub(crate) enum FileContent {
         size: u64,
         hash: u64,
     },
+    /// XML, by what in it counts. Its size says nothing: another program
+    /// writes the same with other spaces.
+    Xml {
+        hash: u64,
+    },
     /// The deck names it and doesn't hold it.
     Missing,
     /// It could not be read, which a warning says.
     Unread,
+}
+
+/// `5f3a90c1`: enough of a hash to tell two contents apart.
+pub(crate) fn short(hash: u64) -> String {
+    format!("{:08x}", hash >> 32)
 }
 
 /// `12,288 bytes, 5f3a90c1`: what tells two files of one name apart.
@@ -335,19 +345,19 @@ pub(crate) fn size_and_hash(size: u64, hash: u64) -> String {
         }
         grouped.push(c);
     }
-    format!("{grouped} bytes, {:08x}", hash >> 32)
+    format!("{grouped} bytes, {}", short(hash))
 }
 
 impl std::fmt::Display for File {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = self.part.rsplit('/').next().unwrap_or(&self.part);
+        // The name is the file's own, which saving renumbers: only what kind
+        // of file it is tells a person something.
+        let kind = name.rsplit('.').next().unwrap_or(name);
         match self.content {
-            FileContent::Read { hash, .. } if self.image => write!(f, "image:{hash:016x}"),
-            // The name is the file's own, which saving renumbers: only what
-            // kind of file it is tells a person something.
-            FileContent::Read { size, hash } => {
-                write!(f, "{}, {}", name.rsplit('.').next().unwrap_or(name), size_and_hash(size, hash))
-            }
+            FileContent::Read { hash, .. } | FileContent::Xml { hash } if self.image => write!(f, "image:{hash:016x}"),
+            FileContent::Read { size, hash } => write!(f, "{kind}, {}", size_and_hash(size, hash)),
+            FileContent::Xml { hash } => write!(f, "{kind}, {}", short(hash)),
             FileContent::Missing if self.image => write!(f, "{} (missing)", self.part),
             FileContent::Unread if self.image => write!(f, "{} (not read)", self.part),
             FileContent::Missing => write!(f, "{name}, missing"),

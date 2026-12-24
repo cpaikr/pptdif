@@ -352,9 +352,9 @@ pub struct ChartRef {
     /// The chart part's data, when it could be read (`chartex` charts are
     /// not).
     pub data: Option<Chart>,
-    /// The size of the chart part and a hash of all it holds that counts,
-    /// for what the data doesn't say.
-    pub content: Option<(u64, u64)>,
+    /// A hash of all in the chart part that counts, for what the data doesn't
+    /// say.
+    pub content: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

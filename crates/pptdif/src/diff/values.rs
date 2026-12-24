@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{Property, fingerprint, title_of};
 use crate::model::{Animation, Format, Key, Page, Presentation, Shape};
-use crate::node::Reference;
+use crate::node::{Reference, short};
 
 /// A shape as the values of its slide name it.
 struct Named {
@@ -86,7 +86,7 @@ impl<'a> Names<'a> {
                 if let Some(slide) = self.decks[side].slides.get(n.wrapping_sub(1)).filter(|_| detail > 0) {
                     out.extend(title_of(slide).map(|title| format!(" \"{title}\"")));
                     if detail > 1 {
-                        let _ = write!(out, " ({:08x})", fingerprint(slide) >> 32);
+                        let _ = write!(out, " ({})", short(fingerprint(slide)));
                     }
                 }
                 out

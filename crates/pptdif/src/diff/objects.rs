@@ -22,7 +22,7 @@ use crate::model::{
     Cell, Chart, ChartRef, Comment, Geometry, Image, Line, Paragraph, Series, Shape, ShapeKind, ShapeStyle,
     TABLE_OPTIONS, Table,
 };
-use crate::node::{Hash, size_and_hash};
+use crate::node::{Hash, short, size_and_hash};
 
 const EMU_PER_POINT: f64 = 12_700.0;
 
@@ -62,7 +62,7 @@ fn geometry_properties(a: Option<Geometry>, b: Option<Geometry>, tolerance: i64)
     };
     let mut props = Vec::new();
     for (name, x, y) in [("x", a.x, b.x), ("y", a.y, b.y), ("width", a.cx, b.cx), ("height", a.cy, b.cy)] {
-        if (x - y).abs() > tolerance {
+        if x.abs_diff(y) > tolerance.unsigned_abs() {
             props.push(points_apart(name, x, y));
         }
     }
@@ -75,9 +75,13 @@ fn geometry_properties(a: Option<Geometry>, b: Option<Geometry>, tolerance: i64)
     if a.flip_v != b.flip_v {
         props.push(Property::new("flipV", a.flip_v, b.flip_v));
     }
-    // A group that stays where it is and maps its members' coordinates
-    // another way draws them elsewhere. One that moved says so already.
-    if props.is_empty() && a.child != b.child {
+    // A group draws its members where its own frame and the one their
+    // positions are in put them. One that is moved takes both along.
+    let apart = |g: Geometry| {
+        let along = |inner: i64, own: i64| inner.wrapping_sub(own);
+        g.child.map(|(x, y, cx, cy)| [along(x, g.x), along(y, g.y), along(cx, g.cx), along(cy, g.cy)])
+    };
+    if a.child != b.child && apart(a) != apart(b) {
         let frame = |g: Geometry| {
             g.child.map(
                 |(x, y, cx, cy)| json!({"x": points(x), "y": points(y), "width": points(cx), "height": points(cy)}),
@@ -312,7 +316,7 @@ fn size_property(
     tolerance: i64,
 ) -> Option<Property> {
     let differs = pairs.any(|(i, j)| match (a.get(i), b.get(j)) {
-        (Some(x), Some(y)) => (x - y).abs() > tolerance,
+        (Some(x), Some(y)) => x.abs_diff(*y) > tolerance.unsigned_abs(),
         (x, y) => x.is_some() != y.is_some(),
     });
     let all = |sizes: &[i64]| sizes.iter().map(|&s| points(s)).collect::<Value>();
@@ -362,7 +366,7 @@ fn table_changes(
         let hashes = [content(ta), content(tb)];
         if hashes[0] != hashes[1] {
             let rows = [ta.rows.len(), tb.rows.len()];
-            let shown = |side: usize| format!("{} rows, {:08x}", rows[side], hashes[side] >> 32);
+            let shown = |side: usize| format!("{} rows, {}", rows[side], short(hashes[side]));
             let p = if rows[0] == rows[1] {
                 Property::new("cells", shown(0), shown(1))
             } else {
@@ -503,11 +507,10 @@ fn unique<'a>(s: &'a Series, n: &HashMap<&str, usize>) -> Option<&'a str> {
     s.name.as_deref().filter(|x| n.get(x) == Some(&1))
 }
 
-/// `barChart, 3 series, 12,288 bytes, 5f3a90c1`.
+/// `barChart, 3 series, 5f3a90c1`.
 fn chart_shown(chart: &ChartRef) -> String {
     let data = chart.data.iter().map(|d| format!("{}, {} series", d.kinds.join(" and "), d.series.len()));
-    let content = chart.content.iter().map(|&(size, hash)| size_and_hash(size, hash));
-    data.chain(content).collect::<Vec<_>>().join(", ")
+    data.chain(chart.content.map(short)).collect::<Vec<_>>().join(", ")
 }
 
 /// Series pair by name where it is unique on both sides, the rest by

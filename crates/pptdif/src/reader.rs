@@ -169,7 +169,7 @@ struct Listing {
 /// Relationships that say nothing by being there: the reader follows them,
 /// an id in the XML names them, or what they lead to doesn't count (settings
 /// of the program, notes pages' and handouts' looks, custom XML, the record
-/// of who edited what). A part of any other kind is compared as a file.
+/// of who edited what). What any other leads to is compared as a file.
 const FOLLOWED: &[&str] = &[
     "activeXControlBinary",
     "audio",
@@ -209,7 +209,6 @@ const FOLLOWED: &[&str] = &[
     "tags",
     "theme",
     "themeOverride",
-    "vbaProject",
     "video",
     "viewProps",
     "vmlDrawing",
@@ -269,10 +268,8 @@ impl<R: Read + Seek> Reader<'_, R> {
     fn start(&mut self, rels: &Relationships, e: Element) -> Result<Node, Error> {
         let mut attrs = Vec::with_capacity(e.attrs.len());
         for a in e.attrs {
-            let target = match rels.get(&a.value).filter(|_| a.prefixed) {
-                Some(rel) => Some(self.target(rel)?),
-                None => None,
-            };
+            let rel = if a.prefixed { rels.get(&a.value) } else { None };
+            let target = rel.map(|rel| self.target(rel)).transpose()?;
             attrs.push(Attribute { name: a.name, value: a.value, prefixed: a.prefixed, target });
         }
         Ok(Node { name: e.name, attrs, ..Node::default() })
@@ -337,13 +334,13 @@ impl<R: Read + Seek> Reader<'_, R> {
                 // XML (ink) by what it says, however it is written.
                 let is_xml = Path::new(part).extension().is_some_and(|e| e.eq_ignore_ascii_case("xml"));
                 let text = is_xml.then(|| std::str::from_utf8(&bytes).ok()).flatten();
-                let hash = match text {
-                    // Nothing it refers to is followed: files could refer to
-                    // one another without end.
-                    Some(text) => self.hash_text(text, part, &Relationships::default()).ok(),
-                    None => None,
-                };
-                FileContent::Read { size: bytes.len() as u64, hash: hash.unwrap_or_else(|| fnv(&[&bytes])) }
+                // Nothing it refers to is followed: files could refer to one
+                // another without end.
+                let said = text.and_then(|text| self.hash_text(text, part, &Relationships::default()).ok());
+                match said {
+                    Some(hash) => FileContent::Xml { hash },
+                    None => FileContent::Read { size: bytes.len() as u64, hash: fnv(&[&bytes]) },
+                }
             }
             Ok(None) => FileContent::Missing,
             Err(e) if image => return Err(e),
@@ -358,11 +355,11 @@ impl<R: Read + Seek> Reader<'_, R> {
         Ok(file)
     }
 
-    /// The size of an XML part and a hash of all in it that counts.
-    fn part_content(&mut self, part: &str) -> Result<(u64, u64), Error> {
+    /// A hash of all in an XML part that counts.
+    fn part_content(&mut self, part: &str) -> Result<u64, Error> {
         let text = self.text(part)?;
         let rels = self.pkg.relationships(part)?;
-        Ok((text.len() as u64, self.hash_text(&text, part, &rels)?))
+        self.hash_text(&text, part, &rels)
     }
 
     fn hash_text(&mut self, text: &str, part: &str, rels: &Relationships) -> Result<u64, Error> {
@@ -452,10 +449,6 @@ impl<R: Read + Seek> Reader<'_, R> {
             name_table_styles(&mut slide.shapes, &table_styles);
             slides.push(slide);
         }
-        for rel in rels.iter().filter(|r| r.kind == "vbaProject" && !r.external) {
-            let macros = self.file(&rel.target, false)?;
-            listing.properties.insert("macros".into(), macros.to_string());
-        }
         self.other_parts(&rels, &mut listing.properties)?;
         self.budget.take_n(listing.properties.len())?;
 
@@ -477,11 +470,19 @@ impl<R: Read + Seek> Reader<'_, R> {
         })
     }
 
-    /// Parts of a kind the reader doesn't know, as files.
+    /// What a part leads to by a relationship of its own: its macros, and
+    /// files of a kind the reader doesn't know. Relationships have no order,
+    /// so all of one kind are one value.
     fn other_parts(&mut self, rels: &Relationships, properties: &mut Format) -> Result<(), Error> {
-        for rel in rels.iter().filter(|r| !r.external && !FOLLOWED.contains(&r.kind.as_str())) {
-            let file = self.file(&rel.target, false)?;
-            properties.insert(format!("parts.{}", rel.kind).into(), file.to_string());
+        let mut kinds: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for rel in rels.iter().filter(|r| !FOLLOWED.contains(&r.kind.as_str())) {
+            let shown = self.target(rel)?.to_string();
+            kinds.entry(&rel.kind).or_default().push(shown);
+        }
+        for (kind, mut all) in kinds {
+            all.sort_unstable();
+            let name = if kind == "vbaProject" { "macros".to_owned() } else { format!("parts.{kind}") };
+            node::file(properties, name, all.join("; "));
         }
         Ok(())
     }
@@ -834,9 +835,8 @@ impl<R: Read + Seek> Reader<'_, R> {
                 // TODO.md).
                 let look = node.children.iter().position(|c| c.name != "sndAc").map(|at| node.children.remove(at));
                 if let Some(look) = look {
-                    let name = look.name.clone();
+                    properties.insert("transition.effect".into(), look.name.clone());
                     node::rest(properties, "transition.effect", look);
-                    properties.insert("transition.effect".into(), name);
                 }
                 node::rest(properties, "transition", node);
             }
@@ -1181,15 +1181,15 @@ impl<R: Read + Seek> Reader<'_, R> {
         } else {
             None
         };
-        let (mut size, mut hash) = self.part_content(&rel.target)?;
+        let mut hash = self.part_content(&rel.target)?;
         // A chart pasted with its colours has a theme of its own, which
         // nothing in it names.
         let own = self.pkg.relationships(&rel.target)?;
         for theme in own.iter().filter(|r| r.kind == "themeOverride" && !r.external) {
-            let (more, content) = self.part_content(&theme.target)?;
-            (size, hash) = (size + more, fnv(&[&hash.to_le_bytes(), &content.to_le_bytes()]));
+            let content = self.part_content(&theme.target)?;
+            hash = fnv(&[&hash.to_le_bytes(), &content.to_le_bytes()]);
         }
-        Ok(ChartRef { data, content: Some((size, hash)) })
+        Ok(ChartRef { data, content: Some(hash) })
     }
 
     /// A `SmartArt` diagram by a hash over its parts: the data, layout, style,
@@ -1227,13 +1227,11 @@ impl<R: Read + Seek> Reader<'_, R> {
         if parts.is_empty() {
             return Ok(None);
         }
-        let (mut size, mut hash) = (0, Hash::new());
+        let mut hash = Hash::new();
         for part in parts {
-            let (bytes, own) = self.part_content(&part)?;
-            size += bytes;
-            let _ = write!(hash, "{own:016x}");
+            let _ = write!(hash, "{:016x}", self.part_content(&part)?);
         }
-        Ok(Some(format!("{name}, {}", node::size_and_hash(size, hash.finish()))))
+        Ok(Some(format!("{name}, {}", node::short(hash.finish()))))
     }
 
     /// A picture's `blipFill`: its image, any crop, and what is done to it.

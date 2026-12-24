@@ -221,6 +221,28 @@ fn a_groups_own_fill_is_its_formatting() {
     );
 }
 
+/// A group's members are drawn where its own frame and the one their
+/// positions are in put them. Moving a group moves both.
+#[test]
+fn a_group_that_draws_its_members_elsewhere_says_so() {
+    let frame = |x: i64, child_x: i64, child_width: i64| {
+        format!(
+            r#"<a:off x="{x}" y="3000000"/><a:ext cx="1000000" cy="200000"/><a:chOff x="{child_x}" y="0"/><a:chExt cx="{child_width}" cy="200000"/>"#
+        )
+    };
+    let was = frame(3_000_000, 0, 1_000_000);
+    let said = |to: String| said_of(&[(PICTURES, &was, &to)]);
+    assert_eq!(said(frame(3_254_000, 254_000, 1_000_000)), ["geometry x: 236.22 => 256.22"]);
+    // Less than the tolerance is no move, for the frame inside either.
+    assert_eq!(said(frame(3_001_000, 1_000, 1_000_000)), [""; 0]);
+    for (x, moved) in [(3_000_000, None), (3_254_000, Some("geometry x: 236.22 => 256.22"))] {
+        let inside = |width: f64| format!(r#"{{"x":0.0,"y":0.0,"width":{width},"height":15.75}}"#);
+        let scaled = format!("geometry childFrame: {} => {}", inside(78.74), inside(157.48));
+        let expected: Vec<String> = moved.map(str::to_owned).into_iter().chain([scaled]).collect();
+        assert_eq!(said(frame(x, 0, 2_000_000)), expected);
+    }
+}
+
 #[test]
 fn transitions_compare_by_effect_and_settings() {
     assert_eq!(
@@ -414,6 +436,55 @@ fn embedded_files_compare_by_what_is_in_them() {
     ] {
         let said = said_of(&[(part, from, to)]);
         assert!(said.len() == 1 && said[0].starts_with(says), "{said:?}");
+    }
+}
+
+/// Another program writes the same XML with other spaces and quotes.
+#[test]
+fn a_part_written_another_way_is_the_same() {
+    let edits = [
+        ("ppt/charts/chart1.xml", "<c:plotArea>", "<c:plotArea >\n"),
+        ("ppt/drawings/drawing1.xml", r#"name="Note""#, "name='Note' "),
+        ("ppt/theme/themeOverride1.xml", "<a:clrScheme ", "<a:clrScheme  "),
+        ("ppt/diagrams/data1.xml", "<dgm:ptLst>", "<dgm:ptLst\n>"),
+        ("ppt/diagrams/layout1.xml", "<dgm:layoutDef ", "<dgm:layoutDef  "),
+        ("ppt/ink/ink1.xml", "<trace>", "<trace >"),
+    ];
+    assert_eq!(said_of(&edits), [""; 0]);
+}
+
+/// Nothing but a relationship names these files, and relationships have no
+/// order.
+#[test]
+fn every_file_of_a_kind_pptdif_does_not_know_is_compared() {
+    const FILES: [&str; 2] = ["widgets/widget1.bin", "widgets/widget2.bin"];
+    let with = |order: [usize; 2], contents: [&str; 2]| {
+        let slide = order.iter().fold(titled(""), |slide, &n| {
+            slide.part(&format!("rIdW{n}"), "widget", FILES[n], contents[n].as_bytes()).external(
+                &format!("rIdS{n}"),
+                "gadget",
+                contents[n],
+            )
+        });
+        read(&order.iter().fold(RawDeck::new().slide(slide), |deck, &n| deck.presentation_rel("widget", FILES[n])))
+    };
+    let base = with([0, 1], ["one", "two"]);
+    assert_eq!(said(&compare(&base, &with([1, 0], ["one", "two"]))), [""; 0]);
+    for (contents, files, addresses) in [
+        (["ONE", "two"], "bin, 3 bytes, 1c0739bf; bin, 3 bytes, 74faa9ef", "ONE; two"),
+        (["one", "TWO"], "bin, 3 bytes, 071558b4; bin, 3 bytes, 89ea8afa", "TWO; one"),
+    ] {
+        let other = with([0, 1], contents);
+        assert_mirrors(&base, &other);
+        let was = "bin, 3 bytes, 071558b4; bin, 3 bytes, 74faa9ef";
+        assert_eq!(
+            said(&compare(&base, &other)),
+            [
+                format!(r#"slide parts.gadget: "one; two" => "{addresses}""#),
+                format!(r#"slide parts.widget: "{was}" => "{files}""#),
+                format!(r#"deck parts.widget: "{was}" => "{files}""#),
+            ]
+        );
     }
 }
 

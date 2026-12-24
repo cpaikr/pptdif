@@ -82,9 +82,9 @@ for Korean, colours, and the line, fill, and effect styles).
 A property pptdif has a plain name for carries it. The rest keep the names of
 the file format as a path, such as `scene3d.camera.prst`; describe those to the
 user in their words. `null` means that this side says nothing of the kind. A
-file inside the deck reads as its kind or name, its size, and the start of a
-hash (`xlsx, 12,288 bytes, 5f3a90c1`): it tells that the content differs, not
-what in it does. To find that out, have the user save the two files from
+file inside the deck reads as its kind or name, its size unless it is XML, and
+the start of a hash (`xlsx, 12,288 bytes, 5f3a90c1`): it tells that the content
+differs, not what in it does. To find that out, have the user save the two files from
 PowerPoint and compare them.
 
 ## What doesn't count
