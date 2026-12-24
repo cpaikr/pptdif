@@ -53,21 +53,26 @@ the CLI. See [PLAN.md](PLAN.md).
   paragraphs align, so a new bullet is one change. Each change has a stable id and both sides' slide, shape,
   paragraph, and text. Fields (slide numbers, dates) compare by kind, so
   renumbered footers are not changes. Beyond text it reports geometry
-  (beyond a tolerance, half a point by default; a placeholder that writes
-  no position of its own is not compared until inheritance is resolved), formatting as written
-  (runs and paragraphs of unchanged text, a shape's outline, fill,
-  line, and shape style), z-order and grouping, tables (columns and rows aligned, then
-  cells; a cell's own fill and the formatting of its text are `format`
-  changes located at the cell; a table's style, style options, and
-  background as one change on the table), pictures by image content, charts' cached series, comments with
-  their authors and replies, and the deck's sections. Formatting and
+  (beyond a tolerance, half a point by default), formatting (of the text both
+  sides say, and a shape's outline, fill, line, effects, shape style, and
+  text box), links, alternative text, z-order and grouping, tables (columns
+  and rows aligned, then cells; a cell's fill, borders, and margins and the
+  formatting of its text are `format` changes located at the cell; a table's
+  style, style options, and background are one change on the table), pictures
+  by image content, charts' cached series, comments with their authors and
+  replies, a slide's background, transition, and animations, and the deck's
+  size, sections, and custom shows. SmartArt, embedded objects, media, ink,
+  and macros are compared by their content and listed as different, not by
+  what differs in them. Whatever else differs is listed under the file
+  format's own name for it;
+  [comparing.md](skills/pptdif/references/comparing.md#what-doesnt-count)
+  says what doesn't count. Formatting and
   geometry show the values in effect, inherited through the layout,
   master, theme, and default style; a slide reports them only where it
   writes something different, and a changed layout, master, or theme is
   one change under `objects`. A slide that moves to another layout reports
-  what it now inherits as well. Cell borders, what a table style gives each
-  cell, and a shape's own effects are not read (see
-  [TODO.md](TODO.md)).
+  what it now inherits as well. What a table style gives each cell is not
+  resolved (see [TODO.md](TODO.md)).
   `--format html -o FILE` writes a self-contained report: each slide pair
   side by side with every difference drawn on both slides (shapes, changed
   words, table cells), `j` and `k` to step through them (with Shift, from

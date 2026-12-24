@@ -75,20 +75,15 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   checks the tag and the executable, and packs the notices of the 74 crates in
   it, which `check.py` tests with every commit.
 
+- No difference goes unsaid (item 1 of the list below as it was). The reader
+  files whatever it has no field for by path and value, and one list says what
+  doesn't count. Of about 6,000 single edits to three decks, each is listed or
+  stands on that list, which `tests/unsaid.rs` holds against a list of its own.
+  1,000,000 formatted runs compare in 430 MB instead of 3.9 GB.
+
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
 order. What is said here on how to fix them is decided, but not yet tried.
 
-1. **No difference goes unsaid** (1, 2, 4 to 11, 13 to 19, 25, 27, 29, 30, 33,
-   54). The reader keeps every attribute, text, and element it has no field for,
-   by its path and value (`textBox.anchor`, `effects.outerShdw.blurRad`), and
-   the comparison lists each one that differs. What doesn't count (ids, language
-   and proofing marks, locks, editing aids) stands in one list, in the reader
-   and in comparing.md. Embedded parts compare by a hash of their content. A
-   test changes each distinct place in the two PowerPoint-saved fixtures and
-   expects a change unless the place is on that list. No property says the same
-   on both sides. Formatting of a paragraph whose text changed compares over the
-   words its marks call the same. A run's formats are held once each
-   (`Arc`), which is what makes `max_records` true.
 2. **Charts and SmartArt by the same rule** (3, 12, 26). A chart's axes, legend,
    and labels keep their paths, a series' own ones go with the series, and the
    test covers `charts/` and `diagrams/`. Categories are one change where all
@@ -97,7 +92,7 @@ order. What is said here on how to fix them is decided, but not yet tried.
    `cx:chartData`, marked unverified until PowerPoint has saved one. SmartArt's
    text is read from the points of its data part (`dgm:pt`), in the order of its
    connections, as the paragraphs of the shape.
-3. **Pairing** (20 to 24, 28, 31, 32, 35). A shape's text or picture found once
+3. **Pairing** (20 to 24, 28, 31, 32, 35, 55). A shape's text or picture found once
    on each side pairs ahead of an id and name that say otherwise. Shapes without
    text pair by kind, outline, and place. Groups pair by their members, masters
    by their theme's name and then their layouts, sections by their slides.
@@ -178,14 +173,16 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
 
 - **`reader`:** `presentation.xml` (slide order from `sldIdLst`, slide size,
   sections, default text style), each slide and its notes and comments,
-  layouts, masters, and the theme, into the model. Content with no place in
-  the model is counted for a `not_compared` warning.
+  layouts, masters, and the theme, into the model. Content with no field in
+  the model is kept by path and value (`node`), but for one list of what
+  doesn't count.
 - **`model`:** an immutable `Presentation` → `Slide` → shape tree.
 - **`inherit`** (M3): placeholder and text-style inheritance, resolved into
   comparable properties.
 - **`pair`:** shape pairing within a slide pair (a set, not a sequence).
-- **`diff`, `diff_objects`:** the comparison's result types, slide and
-  shape changes, layouts, masters, theme, and the `compare` listing.
+- **`diff`** and the modules under it: the comparison's result types, slide
+  and shape changes, the deck's settings, layouts, masters, theme, and the
+  `compare` listing.
 - **`html`:** the self-contained report.
 - **`views`:** `inspect` and `text` results.
 
@@ -200,8 +197,8 @@ exit codes are `dif-cli`'s.
   slides in each), the default text style, the list of masters and layouts,
   and a theme fingerprint.
 - **Slide:** its `sldId` and part name, layout (by layout name), hidden flag
-  (`show="0"`), section, notes text, comments, transition kind (presence and
-  type only), and the shape tree.
+  (`show="0"`), section, notes text, comments, background, transition, colour
+  map, animations as a list of effects, and the shape tree.
 - **Shape:** kind (`sp`, `grpSp`, `pic`, `graphicFrame` holding a table,
   chart, diagram, or OLE object, `cxnSp`), `cNvPr` id, name, alt text,
   hidden flag, placeholder type and index, geometry (offset, extent,
@@ -217,10 +214,11 @@ exit codes are `dif-cli`'s.
   values (`c:strCache`, `c:numCache`) with their number formats, which
   `text` shows and `compare` ignores. The embedded workbook is not read;
   the skill may hand it to xldif.
-- **Not compared (v1), named in the warning:** SmartArt (`dgm`), OLE
-  objects, media, ink, other graphic frames, animations (`p:timing`),
-  custom shows, and VBA. Extension lists are not named: PowerPoint writes
-  them in every deck, and the ones that matter (sections) are read.
+- **By content only:** SmartArt (`dgm`), OLE objects, media, ink, other
+  graphic frames, and VBA hold a size and a hash.
+- **Everything else** an element says is kept under its path in the file.
+  Extension lists are read like the rest: what PowerPoint writes in them by
+  itself is on the list of what doesn't count.
 
 ## Alignment
 
@@ -280,22 +278,36 @@ exit codes are `dif-cli`'s.
 
 ## Comparison
 
-- **Kinds:** `slide`, `shape`, `text`, `table`, `picture`, `chart`,
+- **What is listed:** every difference, unless it stands on the one list of
+  what doesn't count: ids, proofing marks, what PowerPoint computes, editing
+  aids, and what nothing on a slide uses
+  ([comparing.md](skills/pptdif/references/comparing.md) has it in full). A list
+  of what doesn't count can be tested against the files and fails loudly when
+  PowerPoint adds something; a list of what is read, which it replaced, failed
+  silently.
+- **Kinds:** `deck`, `slide`, `shape`, `text`, `table`, `picture`, `chart`,
   `notes`, `comment`, `geometry`, `format`, `layout`, `master`, `theme`,
-  `section`, `transition`. One vocabulary for `--kind` and the output.
+  `section`. One vocabulary for `--kind` and the output. A transition, a
+  background, and animations are properties of a `slide` change.
+- **Names:** what readers meet often has a plain name (`altText`,
+  `background`, `borderLeft`). The rest keeps the file's own names as a path
+  (`scene3d.camera.prst`), a repeated sibling with its position (`path[2]`) or
+  its key (`majorFont.Hang`). An element one side lacks is one property.
 - **Text:** compared exactly after paragraph alignment; a changed paragraph
   carries both texts and word marks. Fields compare by type, not by their
-  cached text.
+  cached text. A link is part of what the text says, so another target is a
+  `text` change. Blank lines don't count.
 - **Geometry:** offset, extent, rotation, and flips in EMU, with a tolerance
   (default to be tuned in M2; 1 pt is 12,700 EMU) so a nudge is not noise.
   Reported in points.
-- **Formatting:** v1 compares run and paragraph properties as written
-  (font, size, bold, italic, underline, strike, colour kept symbolic,
-  highlight; alignment, level, bullet, spacing) and shape fill and line.
+- **Formatting:** run and paragraph properties (font, size, bold, italic,
+  underline, strike, colour kept symbolic, highlight; alignment, level,
+  bullet, spacing) and a shape's fill, line, effects, adjustments, and text
+  box. In a paragraph whose words changed, over the words both sides share.
   Inside a table, a cell's own fill and the formatting of its text are
   `format` changes that carry the cell's row and column, so the report's
   formatting toggle hides them with the rest.
-  M3 resolves the effective value through the chain: run, paragraph, the
+  Values are the effective ones, resolved through the chain: run, paragraph, the
   shape's list styles, the layout placeholder, the master placeholder, the
   master's text styles, the presentation's default text style, and theme
   fonts and colours.

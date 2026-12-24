@@ -44,6 +44,11 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   - [reader.rs](crates/pptdif/src/reader.rs): `presentation.xml`, masters,
     layouts, and each slide's shape tree, notes, and comments, into the
     model;
+  - [node.rs](crates/pptdif/src/node.rs): an element read whole, the one
+    function that files what the reader has no field for by its path and
+    value, and the one list of what doesn't count;
+  - [animation.rs](crates/pptdif/src/animation.rs): a slide's timeline as a
+    list of effects, each with the shape it is on;
   - [model.rs](crates/pptdif/src/model.rs): the immutable presentation
     model;
   - [views.rs](crates/pptdif/src/views.rs): the `inspect` and `text`
@@ -55,9 +60,9 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     build time, and [html/number.rs](crates/pptdif/src/html/number.rs)
     gives the difference between two texts that are each one number;
   - [inherit.rs](crates/pptdif/src/inherit.rs): each slide shape's
-    effective geometry, fill, line, and text formatting, through the layout placeholder,
-    the master placeholder and text styles, the default style, and theme
-    fonts;
+    effective geometry, fill, line, text box, and text formatting, through
+    the layout placeholder, the master placeholder and text styles, the
+    default style, and theme fonts;
   - [chart.rs](crates/pptdif/src/chart.rs): a chart part's cached data
     (kinds, title, series names, categories, values);
   - [diff.rs](crates/pptdif/src/diff.rs): the comparison: slide pairing
@@ -67,9 +72,14 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     conservative row and column matching for inferred slides or tables in
     [diff/axes.rs](crates/pptdif/src/diff/axes.rs),
     paragraph changes, ids, and the `compare` listing, over
-    [diff/objects.rs](crates/pptdif/src/diff/objects.rs) (geometry,
-    formatting of unchanged text, pictures, tables, charts, z-order and
-    groups, comments, sections).
+    [diff/objects.rs](crates/pptdif/src/diff/objects.rs) (geometry, looks,
+    pictures, tables, charts, z-order and groups, comments),
+    [diff/text.rs](crates/pptdif/src/diff/text.rs) (links on text, and the
+    formatting of what two paragraphs both say),
+    [diff/deck.rs](crates/pptdif/src/diff/deck.rs) (the deck's settings,
+    sections, layouts, masters, themes), and
+    [diff/values.rs](crates/pptdif/src/diff/values.rs) (two sets of
+    properties, and what a value that names a slide or a shape means).
 - The [`pptdif` skill](skills/pptdif/SKILL.md) never reads decks itself:
   it chooses commands, reads envelopes, and owns what to report.
 - [`crates/pptdif-cli`](crates/pptdif-cli/src/main.rs) declares the command
@@ -118,10 +128,29 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   its root fails with `invalid_xml`, and so do two relationships of one id;
   two members of one name that differ fail with `invalid_archive`. Read as
   far as it goes, such a deck would compare as one with less in it.
-- **Say what is not read.** Content pptdif does not compare (SmartArt, OLE
-  objects, video and audio, ink, other graphic frames, animations, custom
-  shows, VBA) is counted while reading and named in one `not_compared`
-  warning per deck.
+- **No difference goes unsaid.** What the reader has no field for it files by
+  path and value (`node::rest`), and the comparison lists each path whose
+  values differ. What may differ without a word is in one list
+  (`node::UNCOUNTED`), which comparing.md gives users in their words.
+  Nothing else in the reader skips content, apart from the four things that
+  list's comment names, such as the fallback of a markup-compatibility block.
+  Nothing in the comparison drops a difference except what is on neither side
+  to see: a line drawn on neither, blank text's formatting, a table style not
+  in use. Files inside a deck (pictures, media,
+  embedded objects, SmartArt) compare by a hash. `inspect` and `text` name in
+  one `not_compared` warning what they don't show, and `compare` a file it
+  could not read.
+- **No property says the same on both sides.** Where two values that differ
+  would read alike, the property says more, down to a hash.
+- **References follow the pairing.** A link to a slide, a custom show, and an
+  effect on a shape hold what they name, not its number or id, so they are
+  the same where the two are a pair.
+- **A part that is named and missing is an error** where the reader would
+  open it, like a damaged one. A missing picture, video, or embedded file is a
+  difference: PowerPoint opens such a deck.
+- **Equal properties are held once.** Runs, paragraphs, and shapes that say
+  the same share one set (`Arc`, through a table kept while reading), so a run
+  costs about 200 bytes.
 - **One shape per element.** A markup-compatibility block contributes its
   first choice; its fallback, which repeats the content for older readers,
   is skipped. A shape element inside a non-group shape (an OLE frame's
@@ -140,11 +169,12 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   PowerPoint saved for it.
 - **Inherited once.** Formatting and geometry compare as they take
   effect, but a slide reports them only where what the slide itself writes
-  (its runs, paragraphs, list styles, fill, line, and `xfrm`) differs; what changed in
-  a layout, master, or theme is one change there, not one per slide.
-  Formatting compares only on paragraphs whose text did not change. A
-  table's style is one change on the table, never one per cell: what the
-  style gives each cell is not resolved.
+  (its runs, paragraphs, list styles, fill, line, text box, and `xfrm`)
+  differs; what changed in a layout, master, or theme is one change there,
+  not one per slide. In a paragraph whose text changed, formatting compares
+  over the characters its marks call the same. A table's style is one change
+  on the table, never one per cell: what the style gives each cell is not
+  resolved.
 - **Pictures by content.** An image compares by a hash of its bytes, so
   the same picture under another part name is no change.
 
@@ -191,6 +221,16 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - [`crates/pptdif/tests/reader.rs`](crates/pptdif/tests/reader.rs) reads
   synthetic decks, including shapes writer libraries never produce
   (markup-compatibility blocks, OLE previews, nested groups).
+- [`crates/pptdif/tests/unsaid.rs`](crates/pptdif/tests/unsaid.rs) changes
+  every distinct attribute, text, and element of the two decks PowerPoint
+  saved and of one that holds what they lack
+  ([`everything.rs`](crates/pptdif-fixtures/src/everything.rs)), about 6,000
+  edits, each on its own, and expects a change both ways round. Its list of
+  what may go unsaid is written apart from the reader's, with a reason for each
+  entry, and an entry that excuses nothing fails.
+- [`crates/pptdif/tests/common/mod.rs`](crates/pptdif/tests/common/mod.rs)
+  is where the other test files compare decks. It checks each time that no
+  property says the same on both sides.
 - [`crates/pptdif/tests/damaged.rs`](crates/pptdif/tests/damaged.rs)
   empties, swaps, and doubles every part the reader opens and expects an
   error each time, and does the same with members and relationships that

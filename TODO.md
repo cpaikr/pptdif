@@ -22,41 +22,16 @@ was found by reading and needs reproducing before it is fixed. Each fix gets a
 regression test, or a note here on why it waits. Numbers are never reused; a
 missing one has landed.
 
-### Reproduced: differences nobody is told about
+### Reproduced: differences listed without what differs
 
-`compare` says that nothing changed, and no warning names what differs. Each
-attribute, text, and element of the two PowerPoint-saved fixtures was changed
-on its own: of 6,282 such edits, 4,205 went unsaid. Many of them don't matter
-(ids, language tags, proofing marks). These do:
+`compare` lists the chart as changed, by the size and hash of its part, and
+says no more.
 
-1. The slide size.
-2. The background of a slide, a layout, or a master (`p:bg`).
-3. The newer chart kinds (waterfall, treemap, histogram: `cx:chartSpace`). A
-   waterfall whose figure went from 140 to 90 reads as the same deck.
-4. Links on text and shapes (`a:hlinkClick`, `a:hlinkHover`).
-5. How a preset shape is adjusted (`a:avLst`): an arrow's head, a pie's angle.
-6. The number a numbered list starts at (`startAt`), and a bullet's colour and
-   size.
-7. The text box itself (`a:bodyPr`): vertical text, anchoring, insets, columns,
-   wrapping.
-8. A group's own fill.
-9. Transitions, which PLAN.md lists among the kinds.
-10. Alternative text.
-11. Whether a comment is resolved.
+3. The newer chart kinds (waterfall, treemap, histogram: `cx:chartSpace`):
+   nothing of them is described, not even a figure that went from 140 to 90.
 12. In a chart: axis scale, stacking, bar direction, data labels, legend, series
-    colours, and the number format of its values.
-13. In a table: column widths, row heights, and a cell's borders, margins,
-    anchoring, and text direction.
-14. The colour map of a slide or master, and whether a slide or layout shows
-    its master's shapes (`p:clrMapOvr`, `p:clrMap`, `showMasterSp`).
-15. The theme's fonts by script (Korean text takes its font there) and its line,
-    fill, and effect styles.
-16. A picture that was recoloured, brightened, or made transparent.
-17. A shape's effects (`a:effectLst`) and 3-D settings.
-18. What only one deck has: a table, a chart, a picture, or a position that is
-    gone from its frame. `shape_changes` compares them where both have one.
-19. What the warning names (SmartArt, embedded objects, media, animations): it
-    says that they are there, not that they differ.
+    colours, and the number format of its values. Where the chart's data
+    changed too, only the data is listed.
 
 ### Reproduced: wrong or noisy results
 
@@ -73,19 +48,11 @@ on its own: of 6,282 such edits, 4,205 went unsaid. Many of them don't matter
     theme's name tells them apart.
 24. **Blank cells** count as something two table rows share, so a line that
     replaced another reads as that line changed (`Travel => Training`).
-25. **A picture with other bytes under the same name** reads as
-    `image1.png => image1.png`, and a changed shape on a master or layout as
-    `shapes: 1 => 1`.
 26. **Charts.** A changed category is listed once for each series, dates in the
     categories show as serial numbers, a series that moved to another plot of a
     combined chart reads as a changed kind or as a wrong place, and the
     paragraphs of a title are joined without a space.
-27. **Formatting on a paragraph whose text changed too** is not reported.
 28. **A renamed section** reads as one removed and one added.
-29. **A field's own paragraph properties** (`a:fld/a:pPr`) are taken for the
-    paragraph's, which gives false `bullet` and `lineSpacing` changes.
-30. **An empty `p:timing`** counts as an animation. Whether PowerPoint saves one
-    is not known.
 31. **A long slide without a title, every paragraph of it edited,** reads as one
     removed and one added. Only the pass for rewritten slides pairs it, and that
     gives up on a deck with more than 1 MB of text.
@@ -93,11 +60,12 @@ on its own: of 6,282 such edits, 4,205 went unsaid. Many of them don't matter
     that pass is left out, but the warning says that slides were paired near
     their positions.
 
+55. **A slide that holds nothing but a picture** reads as one removed and one
+    added when the picture is replaced. One line of text beside it is enough
+    for the two to pair.
+
 ### Reproduced: hostile input, speed, and memory
 
-33. A run takes about 1.6 KB in memory, not the 100 bytes that `max_records`
-    counts on: 1,000,000 formatted runs (a file of 1.7 MB) take 1.6 GB to
-    inspect and 3.9 GB to compare, and 20,000,000 are allowed.
 34. Groups nested 240 deep overflow a stack of 1 MB, which is what Windows gives
     the main thread: pptdif ends without an answer. 250 are refused cleanly.
 35. 40,000 comments on one slide in another order take 9.8 s; the time grows
@@ -107,10 +75,6 @@ on its own: of 6,282 such edits, 4,205 went unsaid. Many of them don't matter
 37. The report's script places the number tags by trying each spot against each
     tag: a slide with 500 changed boxes answers after 6 s, one with 2,000 after
     101 s.
-
-54. A part that a relationship names and the file lacks (a chart, the theme, a
-    layout, notes, comments, a picture) reads as one with nothing in it. A deck
-    without its chart compares as the same deck.
 
 ### Reproduced: the command line
 
@@ -167,13 +131,30 @@ no number, an output path that links to a deck.
   published archive's.
 
 Facts the code relies on that need a PowerPoint-saved deck before they
-count as verified:
+count as verified (the synthetic deck in `everything.rs` has most of them, as
+ECMA-376 gives them):
 
-- markup-compatibility blocks in shape trees, read from the first choice
-  (PowerPoint wrote none in the current fixture);
+- markup-compatibility blocks, read from the first choice (the fixtures have
+  one, in a chart; PowerPoint's own `.thmx` themes have them around
+  transitions);
+- which marks PowerPoint writes on its own. Save a deck twice without a
+  change: `compare` must list nothing. If it does, that place belongs on the
+  list in `node.rs`;
 - legacy comment lists (`p:cmLst`, one `p:cm` each, a reply marked by
   `p15:threadingInfo/p15:parentCm`); only modern comments were observed;
-- video and audio pictures (`videoFile`, `audioFile`, `p14:media`);
+- video and audio pictures (`videoFile`, `audioFile`, `p14:media`), embedded
+  objects (`p:oleObj`), and ink (`p14:contentPart`);
+- transitions (`p:transition`), and a slide's or layout's own colour map
+  (`a:overrideClrMapping`);
+- links (`a:hlinkClick`, `a:hlinkHover`, `a:hlinkMouseOver`): the actions for another slide
+  (`ppaction://hlinksldjump`) and for the next one or a show, and tooltips;
+- table cells' borders (`a:lnL` and so on) and the margins of a cell that
+  writes none, taken from the schema's defaults;
+- embedded fonts (`p:embeddedFontLst`);
+- a modern comment that is resolved or closed (`status`, `complete`), or
+  pinned to a shape, a text, or a table's cells (`deMkLst`, `txMkLst`, and
+  their like; `sldMkLst` was observed). What it is pinned to doesn't count;
+- the formatting of an equation's characters (`a:rPr` inside `m:r`);
 - `.pptm`, template, and show content types, and the `vbaProject`
   relationship;
 - `custShowLst` for custom shows;

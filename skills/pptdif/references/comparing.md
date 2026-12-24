@@ -60,21 +60,63 @@ One that moved may have changed too, so read both texts.
 
 | kind | meaning |
 |---|---|
-| `slide` | a slide added, removed, or moved, or its visibility or layout changed |
-| `shape` | a shape added or removed, or its kind, name, visibility, z-order, or group changed |
-| `text` | a paragraph of a shape's text changed, added, removed, or moved |
+| `slide` | a slide added, removed, or moved, or its visibility, layout, `background`, `transition`, `animations`, `colorMap`, or `masterShapes` (whether the master's logo and the like show) changed |
+| `shape` | a shape added or removed, or its kind, name, visibility, z-order, group, `altText`, `link`, or `hoverLink` changed, or what it embeds: an `object` (a workbook), `media`, `ink`, or SmartArt (`diagram`) |
+| `text` | a paragraph of a shape's text changed, added, removed, or moved, or a `link` on it; `fields` where a number or date that was typed is now filled in by PowerPoint, or the other way round |
 | `notes` | a paragraph of the speaker notes |
-| `geometry` | position, size (points), rotation, or flip changed beyond `--tolerance` |
-| `format` | formatting of unchanged text (bold, size, font, colour, alignment, bullets, spacing), in a table cell too, or a shape's outline, fill, or line, or a table cell's own fill (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle` |
+| `geometry` | position, size (points), rotation, or flip changed beyond `--tolerance`; on a table, its `columnWidths` and `rowHeights` |
+| `format` | formatting of text that both sides say (bold, size, font, colour, alignment, bullets, spacing), in a table cell too; a shape's `outline`, `adjustments`, `fill`, `line`, `effects`, 3-D (`scene3d`, `sp3d`), and `textBox` (margins, anchoring, columns, direction); a table cell's fill, borders, margins, and anchoring (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle` |
 | `table` | a table's row or column added, removed, or moved, a cell's text or merge state; on the table itself, its style (by name), style options (`firstRow`, `bandRow`, ...), or background `fill` |
-| `picture` | a picture's image (compared by content) or crop |
-| `chart` | a chart's kinds or title, or a series added, removed, reordered, or its categories or values (as the chart last drew them) |
-| `comment` | a comment added, removed, or edited, or its author or replies |
+| `picture` | a picture's `image` (compared by content), crop, recolouring, or transparency |
+| `chart` | a chart's kinds or title, or a series added, removed, reordered, or its categories or values (as the chart last drew them); `chart` where none of these differ and something else in the chart does |
+| `comment` | a comment added, removed, or edited, or its author, replies, or `resolved` |
 
-Deck-level changes are under `objects`, not slides: `section` (renamed,
-added, removed, or holding other slides), `layout` and `master`
-(placeholders, text styles, decorations such as a logo, and the
-`defaultTextStyle`), and `theme` (fonts, colours).
+Deck-level changes are under `objects`, not slides: `deck` (`slideSize`,
+`firstSlideNumber`, `direction`, `embeddedFonts`, `customShows`, `macros`, and
+the `tableStyles` in use), `section` (renamed, added, removed, or holding other
+slides), `layout` and `master` (their background and other settings, an entry
+`placeholder` or `shape` for each shape that differs, text styles, and the
+`defaultTextStyle`), and `theme` (fonts, also by script as in `majorFont.Hang`
+for Korean, colours, and the line, fill, and effect styles).
+
+A property pptdif has a plain name for carries it. The rest keep the names of
+the file format as a path, such as `scene3d.camera.prst`; describe those to the
+user in their words. `null` means that this side says nothing of the kind. A
+file inside the deck reads as its kind or name, its size, and the start of a
+hash (`xlsx, 12,288 bytes, 5f3a90c1`): it tells that the content differs, not
+what in it does. To find that out, have the user save the two files from
+PowerPoint and compare them.
+
+## What doesn't count
+
+`compare` lists whatever differs, except this. When the user asks about one of
+these, say that pptdif does not report it.
+
+- **Ids and notes PowerPoint keeps for itself**: ids of shapes, slides, layouts,
+  and comments, and how it saved the file.
+- **Language and proofing**: the language text is marked with, and spelling marks.
+- **Blank text**: a blank line added or removed, and how blank text and the end
+  of a paragraph are formatted, apart from underline, strikethrough, and
+  highlight.
+- **What PowerPoint works out**: how far it shrank text to fit its box, and the
+  number or date a field shows.
+- **What matters only while editing**: locks on shapes, guides, tags of add-ins,
+  and what a fill, line, or effect that is off would look like.
+- **What nothing uses yet**: a list level without text, settings for shapes
+  drawn later, and a table style that no table of both decks uses.
+- **How a font is described** beyond its name, the data of an embedded font, and
+  the names of colour, font, and effect schemes, whose content compares.
+- **When and where a comment was made**: its date and the place of its marker,
+  and any formatting in it.
+- **The workbook behind a chart**, and how the chart prints. The chart holds the
+  figures it draws, and they compare.
+- **What isn't on a slide**: the look of notes pages and handouts, document
+  properties, how the show runs, view and print settings, how a shape prints in
+  black and white, and data that other programs stored in the file.
+- **What the file holds twice**: a simpler version of newer content, kept for
+  older versions of PowerPoint.
+- **The same value written another way**: a default, or what the layout gives
+  anyway, written down on one side.
 
 ## Judge a change
 
@@ -117,6 +159,11 @@ added, removed, or holding other slides), `layout` and `master`
   rows as edits; the HTML report shows it as one difference.
   Inspect unmatched rows and columns with `text`. Keep original units and
   reporting periods when quoting changes.
-- `not_compared` content (SmartArt, embedded objects, media, ink,
-  animations) can change without a change being listed; say so when it is
-  present and matters.
+- SmartArt, embedded objects, media, ink, and macros are listed as different
+  without what differs in them; say so when it matters. A `not_compared`
+  warning on a comparison names a file inside a deck that could not be read,
+  so it may differ without a change being listed.
+- Versions up to 0.0.18 list much less: no background, transition, link,
+  alternative text, effect, or column width, and nothing of what their
+  `not_compared` warning names. With one of these, don't tell the user that
+  nothing else changed.

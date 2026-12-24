@@ -35,10 +35,11 @@ listing to read as text (failures are still JSON), and `-o FILE`, whose
 document goes to the file while stdout carries a summary envelope. Exit 0
 means `ok: true`; 1 is a failure with `error.code`, `error.message`, and
 often `error.hint`; 2 is an invalid invocation. Read `warnings` before
-reporting: `not_compared` names content pptdif does not compare (SmartArt,
-embedded objects, media, ink, animations, custom shows, macros), and
-`alignment_fallback` says a pairing ran out of work and may be imperfect,
-or that a table over a million cells was compared by its text alone.
+reporting: `not_compared` names what `inspect` and `text` don't show
+(SmartArt, embedded objects, media, ink, animations, custom shows, macros),
+or a file in a deck that `compare` could not read, and `alignment_fallback`
+says a pairing ran out of work and may be imperfect, or that a table over a
+million cells was compared as a whole.
 A comparison may also carry an `advisories` entry, `update_available`: a
 newer pptdif is out. It says nothing about the decks and never changes the
 result. Mention it to the user after the result and see
