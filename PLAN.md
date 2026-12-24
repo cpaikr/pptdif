@@ -82,6 +82,11 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   Both PowerPoint-saved decks read the same after python-pptx has saved them
   again, and the demo pair lists what it did. 1,000,000 formatted runs compare in
   430 MB instead of 3.9 GB, and 500 slides in 0.32 s instead of 0.37 s.
+  Of the 719 test decks of Apache POI and LibreOffice, 17 are broken archives and
+  two lack a part they name. The other 700 equal themselves, and 686 of the 687
+  that python-pptx can save again equal the copy (it drops links from the last).
+  8,669 places of theirs that our fixtures lack were changed one at a time:
+  nothing crashed, and what went unsaid is on the list or doesn't show.
 
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
 order. What is said here on how to fix them is decided, but not yet tried.
@@ -130,8 +135,10 @@ order. What is said here on how to fix them is decided, but not yet tried.
   file of its own, once nobody runs those versions.
 - A deck that names a part and doesn't hold it, such as a chart's or a layout's,
   is refused with the part's name. Before, it compared as if the chart weren't
-  there. A missing picture, video, or embedded file is a difference. Alternative:
-  a warning, and the rest compares.
+  there. A missing picture, video, or embedded file is a difference. Of the 719
+  public decks two are refused for it, both cut down by hand, and one of them
+  lacks only SmartArt's drawings, which item 2 stops asking for. Alternative: a
+  warning, and the rest compares.
 - pptdif turns the date serials of a chart into dates itself (item 2).
   Alternative: xldif's number formats moved to `dif-core`. An earlier session of
   this run did that inside xldif's checkout, which was not its to change, and undid
