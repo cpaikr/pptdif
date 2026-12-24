@@ -74,10 +74,6 @@ missing one has landed.
 
 ### Reproduced: the command line
 
-38. `-o` naming a folder says that the output exists and offers `--force`, which
-    then fails after the whole comparison. A folder that doesn't exist is also
-    noticed only then. `--force` writes over the old report in place, so a write
-    that fails leaves neither.
 40. Two decks of one file name have the same warnings, and nothing tells whose
     each one is.
 

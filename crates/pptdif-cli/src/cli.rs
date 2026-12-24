@@ -192,8 +192,8 @@ Reading the result:
         align: Align,
         #[arg(long, value_enum, default_value_t = CompareFormat::Json)]
         format: CompareFormat,
-        /// Write the result here (required for html); stdout then carries a
-        /// summary envelope.
+        /// Write the result to this file (required for html), in a folder
+        /// that exists; stdout then carries a summary envelope.
         #[arg(short = 'o', long)]
         output: Option<PathBuf>,
         /// Replace an existing output file (never a compared deck).

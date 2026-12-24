@@ -20,7 +20,8 @@ Start broad, then narrow:
    the pair's `other.index` (and use `base.index` with `text BASE`).
 4. `pptdif compare BASE OTHER --format html -o REPORT.html` when a person
    will review the result. Name it after the decks
-   (`<base>-vs-<other>.html`) beside them unless the user says otherwise;
+   (`<base>-vs-<other>.html`) beside them unless the user says otherwise,
+   in a folder that exists;
    if that file exists, pick a new name rather than `--force` unless the
    user wants it replaced. The report shows what `--slide` and `--kind`
    select, every such change whatever `--limit` says, and never replaces a

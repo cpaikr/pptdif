@@ -19,6 +19,7 @@ pptdif.workspace = true
 same-file.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
@@ -26,5 +27,4 @@ workspace = true
 [dev-dependencies]
 pptdif-fixtures.workspace = true
 sha2.workspace = true
-tempfile.workspace = true
 zip.workspace = true

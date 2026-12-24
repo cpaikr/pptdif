@@ -544,3 +544,51 @@ fn the_listing_uses_one_word_for_each_status() {
         "{listing}"
     );
 }
+
+/// What can be told of the output before a deck is read is told then: the one
+/// named here is none, and nobody notices.
+#[test]
+fn an_output_with_no_place_to_go_fails_first() {
+    let work = Work::new();
+    let junk = work.file("junk.pptx", b"not a deck");
+    let old = work.file("old.html", b"the last report");
+    let output = |path: &str, force: bool| {
+        let run = if force {
+            pptdif(["compare", s(&junk), s(&junk), "-o", path, "--force"])
+        } else {
+            pptdif(["compare", s(&junk), s(&junk), "-o", path])
+        };
+        assert_eq!((run.code, run.stderr.as_str()), (1, ""));
+        envelope(&run)["error"].clone()
+    };
+    let slash = format!("{}/", s(&work.0.join("new")));
+    let missing = work.0.join("missing").join("report.html");
+    for force in [false, true] {
+        for (path, says) in [(s(&work.0), "names a folder"), (&slash, "names a folder"), (s(&missing), "no folder")] {
+            let error = output(path, force);
+            assert_eq!(error["code"], "invalid_argument", "{path}");
+            assert!(error["message"].as_str().unwrap().contains(says), "{error}");
+            assert!(!error["hint"].as_str().unwrap().contains("--force"), "{error}");
+        }
+    }
+    assert_eq!(output(s(&old), false)["code"], "output_exists");
+    assert_eq!(output(s(&old), true)["code"], "invalid_archive", "nothing is wrong with the output");
+    assert_eq!(output(s(&junk), true)["code"], "output_exists", "a deck");
+    assert_eq!(std::fs::read(&old).unwrap(), b"the last report");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let link = work.0.join("link.html");
+        symlink("nowhere.html", &link).unwrap();
+        assert!(output(s(&link), true)["message"].as_str().unwrap().contains("leads nowhere"));
+        std::fs::remove_file(&link).unwrap();
+        let closed = work.0.join("closed");
+        std::fs::create_dir(&closed).unwrap();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert_eq!(output(s(&closed.join("report.html")), false)["code"], "io_error");
+    }
+    let mut left: Vec<_> = std::fs::read_dir(&work.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+    left.retain(|name| name != "closed");
+    left.sort();
+    assert_eq!(left, ["junk.pptx", "old.html"]);
+}

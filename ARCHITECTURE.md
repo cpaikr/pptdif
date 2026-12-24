@@ -119,7 +119,10 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
 ## Invariants
 
 - **No writes to inputs.** pptdif only reads presentations. A report
-  written with `-o` never replaces a compared deck, even with `--force`.
+  written with `-o` never replaces a compared deck, even with `--force`. That
+  it can't be written is said before a deck is read, where that can be told by
+  then, and it is written whole or not at all: a new one takes the old one's
+  place in one step ([output.rs](crates/pptdif-cli/src/output.rs)).
 - **One pairing.** The HTML report draws the slide pairs and changes the
   comparison made; it never pairs anything again, so it cannot disagree
   with the JSON. A table the comparison marks `replaced` is drawn as one

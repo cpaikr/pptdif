@@ -10,8 +10,8 @@ use pptdif::views::{self, Inspection, TextListing};
 use pptdif::{Error, ErrorCode};
 use serde::Serialize;
 
-use crate::APP;
 use crate::cli::{Align, Command, CompareFormat, Format, Kind};
+use crate::{APP, output};
 
 /// The warnings of a command that reads no deck.
 const NONE: Vec<Warning> = Vec::new();
@@ -58,12 +58,12 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             tolerance,
             align,
             format,
-            output,
+            output: file,
             force,
             images,
             no_images,
         } => {
-            if format == CompareFormat::Html && output.is_none() {
+            if format == CompareFormat::Html && file.is_none() {
                 return Err(Error::new(ErrorCode::InvalidArgument, "--format html needs -o FILE")
                     .with_hint("for example: pptdif compare a.pptx b.pptx --format html -o report.html")
                     .into());
@@ -80,13 +80,14 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             // The HTML report has PowerPoint draw the changed slides unless
             // --no-images asks for the schematic.
             let images = !no_images;
-            if let Some(path) = &output {
-                check_output(path, &[&base, &other], force)?;
-            }
             if !(tolerance >= 0.0 && tolerance.is_finite()) {
                 return Err(
                     Error::new(ErrorCode::InvalidArgument, "--tolerance must be a finite number of 0 or more").into()
                 );
+            }
+            let decks = [base.as_path(), other.as_path()];
+            if let Some(path) = &file {
+                output::check(path, decks, force)?;
             }
             let (a, b) = (pptdif::read_path(&base)?, pptdif::read_path(&other)?);
             check_slide(slide, &[&a, &b])?;
@@ -124,7 +125,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                     warnings.push(Warning { code: "alignment_fallback", message: message.to_owned() });
                 }
             }
-            let Some(path) = output else {
+            let Some(path) = file else {
                 return Ok(match format {
                     CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
                     _ => Output::json(listing, warnings),
@@ -179,7 +180,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                     pptdif::html::render(&selected, &a, &b, &report)
                 }
             };
-            write_output(&path, &document, force, &[&base, &other])?;
+            output::write(&path, decks, force, &document)?;
             let output = path.display().to_string();
             Ok(Output::json(Saved { output, summary: listing.summary, listed: listing.listed }, warnings))
         }
@@ -205,24 +206,6 @@ struct Saved {
     output: String,
     summary: Summary,
     listed: usize,
-}
-
-/// An output path must not be a compared deck (even with `--force`) and
-/// must not exist unless `--force` says to replace it. "The same deck" is
-/// the same file, by identity: a symbolic or hard link to a deck is the
-/// deck.
-fn check_output(path: &Path, inputs: &[&std::path::PathBuf], force: bool) -> Result<(), Failure> {
-    if inputs.iter().any(|i| same_file::is_same_file(path, i).unwrap_or(false)) {
-        return Err(Error::new(ErrorCode::OutputExists, format!("{} is a compared deck", path.display()))
-            .with_hint("choose another output file; a compared deck is never replaced")
-            .into());
-    }
-    if path.exists() && !force {
-        return Err(Error::new(ErrorCode::OutputExists, format!("{} already exists", path.display()))
-            .with_hint("pass --force to replace it")
-            .into());
-    }
-    Ok(())
 }
 
 const fn kind_of(kind: Kind) -> diff::Kind {
@@ -477,28 +460,4 @@ fn escape(text: &str) -> String {
         }
     }
     out
-}
-
-/// Writes the document: without `--force` the file must not exist (checked
-/// as it is created, so nothing created meanwhile is replaced); with it,
-/// the file is replaced, after making sure once more it is not a deck.
-fn write_output(path: &Path, text: &str, force: bool, inputs: &[&std::path::PathBuf]) -> Result<(), Failure> {
-    use std::io::Write as _;
-    let io =
-        |e: std::io::Error| Failure::from(Error::new(ErrorCode::IoError, format!("writing {}: {e}", path.display())));
-    if force {
-        check_output(path, inputs, true)?;
-        return std::fs::write(path, text).map_err(io);
-    }
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::AlreadyExists {
-            Failure::from(
-                Error::new(ErrorCode::OutputExists, format!("{} already exists", path.display()))
-                    .with_hint("pass --force to replace it"),
-            )
-        } else {
-            io(e)
-        }
-    })?;
-    file.write_all(text.as_bytes()).map_err(io)
 }
