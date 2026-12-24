@@ -96,8 +96,9 @@ the CLI. See [PLAN.md](PLAN.md).
   Grouped tables and tables without matching measurements use the saved
   layout. With `--no-images`, or without PowerPoint, slides are drawn
   schematically, and so is a single slide that PowerPoint gives no image of. The
-  report never replaces a compared deck, and another file only with `--force`; one
-  that can't be written leaves the old file as it was. Its folder has to exist.
+  report never replaces a compared deck, and another file only with `--force`. That
+  file stays as it was where the report can't be written, unless pptdif is ended
+  in the very moment of writing. The folder has to exist.
 
 - `pptdif version [--check]` prints the version, release target, and how
   pptdif was installed; with `--check`, how it compares with the latest

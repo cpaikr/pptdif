@@ -2,7 +2,7 @@
 //! by then, and written so that a write that fails leaves what was there.
 
 use std::fs::{File, Metadata, OpenOptions};
-use std::io::{self, ErrorKind, Write as _};
+use std::io::{self, ErrorKind, Read as _, Seek as _, Write as _};
 use std::path::Path;
 
 use dif_cli::Failure;
@@ -60,7 +60,7 @@ pub fn check(path: &Path, decks: [&Path; 2], force: bool) -> Result<(), Failure>
     let tried = match old {
         Some(_) if !force => return Err(already_exists(path)),
         Some(old) if !old.is_file() => Ok(()),
-        Some(_) => OpenOptions::new().write(true).open(path).map(drop),
+        Some(_) => open(path).map(drop),
         None if path.is_symlink() => {
             return refused(
                 ErrorCode::InvalidArgument,
@@ -77,7 +77,7 @@ pub fn check(path: &Path, decks: [&Path; 2], force: bool) -> Result<(), Failure>
 /// after, so it looks once more.
 pub fn write(path: &Path, decks: [&Path; 2], force: bool, text: &str) -> Result<(), Failure> {
     check(path, decks, force)?;
-    put(path, force, |file| file.write_all(text.as_bytes())).map_err(|e| {
+    put(path, force, text.as_bytes()).map_err(|e| {
         if !force && e.kind() == ErrorKind::AlreadyExists { already_exists(path) } else { failed(path, &e) }
     })
 }
@@ -116,41 +116,88 @@ fn beside(path: &Path) -> io::Result<tempfile::NamedTempFile> {
     file.tempfile_in(folder_of(path))
 }
 
-/// Puts what `write` writes at `path`. All of it is written beside `path`
-/// first, so that one that fails, or is ended on the way, leaves an old file
-/// as it was and no half of a new one.
-fn put(path: &Path, force: bool, mut write: impl FnMut(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let old = if force { existing(path)? } else { None };
-    if old.as_ref().is_some_and(|old| !old.is_file()) {
-        return write(&mut OpenOptions::new().write(true).open(path)?);
+/// An old file, to be read and written over.
+fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new().read(true).write(true).open(path)
+}
+
+fn put(path: &Path, force: bool, text: &[u8]) -> io::Result<()> {
+    match if force { existing(path)? } else { None } {
+        Some(old) if old.is_file() => over(path, text),
+        Some(_) => OpenOptions::new().write(true).open(path)?.write_all(text),
+        None => new(path, text),
     }
-    let over = || OpenOptions::new().write(true).truncate(true).open(path);
-    let mut new = match beside(path) {
-        Ok(new) => new,
-        // A file can take what its folder doesn't, a new one.
-        Err(_) if old.is_some() => return write(&mut over()?),
-        Err(e) => return Err(e),
-    };
-    write(new.as_file_mut())?;
-    if old.is_some() {
-        // Then into the old file, which stays whose it was, closed to whom it
-        // was, and at the end of every link to it. Only where it doesn't take
-        // all of it, on a full disk, does the new file go into its place.
-        if write(&mut over()?).is_ok() {
-            return Ok(());
-        }
-        return new.persist(std::fs::canonicalize(path)?).map(drop).map_err(|e| e.error);
-    }
+}
+
+/// Writes a new file: all of it beside `path` first, so that one that fails, or
+/// is ended on the way, leaves no half of a report under its name.
+fn new(path: &Path, text: &[u8]) -> io::Result<()> {
+    let mut new = beside(path)?;
+    new.write_all(text)?;
+    taken(new.as_file())?;
     // Under its name in one step, unless somebody else put a file there since
     // the check: that one stays as it is.
-    match new.persist_noclobber(path) {
-        Ok(_) => Ok(()),
-        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => Err(e.error),
-        // Some file systems can't do that.
-        Err(_) => {
-            let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-            write(&mut file).inspect_err(|_| drop(std::fs::remove_file(path)))
-        }
+    let Err(refused) = new.persist_noclobber(path) else { return Ok(()) };
+    if refused.error.kind() == ErrorKind::AlreadyExists {
+        return Err(refused.error);
+    }
+    // Some file systems can't do that.
+    drop(refused);
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let written = file.write_all(text).and_then(|()| taken(&file));
+    written.inspect_err(|_| drop(std::fs::remove_file(path)))
+}
+
+/// Writes over an old file, which so keeps its owner, its rights, and every link
+/// to it. One that fails puts back what was there.
+///
+/// Only a run that is ended from outside in the moment this takes leaves
+/// neither: the old report with something behind it, or the new one over a part
+/// of the old.
+fn over(path: &Path, text: &[u8]) -> io::Result<()> {
+    let mut file = open(path)?;
+    let mut old = Vec::new();
+    (&file).take(text.len() as u64).read_to_end(&mut old)?;
+    let length = file.metadata()?.len();
+    let (first, rest) = text.split_at(old.len());
+    // What is longer than the old report goes behind it first: that alone takes
+    // room, so a full disk shows here, where nothing is lost yet.
+    let grown = file.write_all(rest).and_then(|()| taken(&file));
+    let done = grown.and_then(|()| {
+        file.rewind()?;
+        file.write_all(first)?;
+        taken(&file)?;
+        if length > text.len() as u64 { file.set_len(text.len() as u64) } else { Ok(()) }
+    });
+    done.map_err(|e| match back(&mut file, &old, length) {
+        Ok(()) => e,
+        Err(not) => io::Error::new(e.kind(), format!("{e}, and a part of what was there is lost: {not}")),
+    })
+}
+
+/// Gives a file its old length and its old beginning again.
+fn back(file: &mut File, old: &[u8], length: u64) -> io::Result<()> {
+    if file.metadata()?.len() > length {
+        file.set_len(length)?;
+    }
+    // No more than what is another by now: the rest may be refused just as the
+    // new text was.
+    let mut now = Vec::new();
+    file.rewind()?;
+    (&*file).take(old.len() as u64).read_to_end(&mut now)?;
+    let end = old.iter().zip(&now).rposition(|(old, now)| old != now).map_or(0, |last| last + 1);
+    file.rewind()?;
+    file.write_all(&old[..end])?;
+    taken(file)
+}
+
+/// Asks whether what was written has its place on the disk: a share, for one,
+/// may take it first and look for room later. Any other answer says nothing of
+/// that, such as that of a share which doesn't know the question.
+fn taken(file: &File) -> io::Result<()> {
+    match file.sync_all() {
+        Err(e) if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) => Err(e),
+        _ => Ok(()),
     }
 }
 
@@ -166,40 +213,30 @@ mod tests {
         read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
     }
 
+    /// The new text over the old, whichever is the longer.
     #[test]
-    fn a_write_that_fails_leaves_the_old_file_and_no_other() {
+    fn an_old_file_is_written_over_to_its_end() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("report.html");
-        let partly = |file: &mut File| {
-            file.write_all(b"<!doctype")?;
-            Err(io::Error::other("the disk is full"))
-        };
-        for force in [false, true] {
-            assert!(put(&path, force, partly).is_err());
-            assert_eq!(names(folder.path()), [""; 0], "force {force}");
-        }
         write(&path, "the last report").unwrap();
-        assert!(put(&path, true, partly).is_err());
-        assert_eq!(read_to_string(&path).unwrap(), "the last report");
+        for text in ["the new report, which is longer", "short", "", "again"] {
+            super::write(&path, DECKS.map(Path::new), true, text).unwrap();
+            assert_eq!(read_to_string(&path).unwrap(), text);
+        }
         assert_eq!(names(folder.path()), ["report.html"]);
     }
 
-    /// Where the old file doesn't take the new content after all, the new file
-    /// is there in whole.
+    /// The deck may have got its name since the check, minutes ago.
     #[test]
-    fn a_disk_that_fills_up_on_the_way_costs_nothing() {
+    fn a_deck_is_not_written_over_after_the_check_either() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("report.html");
-        write(&path, "the last report").unwrap();
-        let mut times = 0;
-        put(&path, true, |file| {
-            times += 1;
-            file.write_all(b"the new")?;
-            if times == 2 { Err(io::Error::other("the disk is full")) } else { file.write_all(b" report") }
-        })
-        .unwrap();
-        assert_eq!((times, read_to_string(&path).unwrap().as_str()), (2, "the new report"));
-        assert_eq!(names(folder.path()), ["report.html"]);
+        let deck = folder.path().join("a.pptx");
+        write(&deck, "a deck").unwrap();
+        for force in [false, true] {
+            let refused = super::write(&deck, [&deck, Path::new("b.pptx")], force, "the report").unwrap_err();
+            assert_eq!(refused.code, "output_exists");
+            assert_eq!(read_to_string(&deck).unwrap(), "a deck", "force {force}");
+        }
     }
 
     #[test]
@@ -209,10 +246,9 @@ mod tests {
         check(&path, DECKS.map(Path::new), false).unwrap();
         assert_eq!(names(folder.path()), [""; 0], "the check leaves nothing");
         write(&path, "theirs").unwrap();
-        let ours = |file: &mut File| file.write_all(b"ours");
-        assert_eq!(put(&path, false, ours).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(put(&path, false, b"ours").unwrap_err().kind(), ErrorKind::AlreadyExists);
         assert_eq!(read_to_string(&path).unwrap(), "theirs");
-        put(&path, true, ours).unwrap();
+        put(&path, true, b"ours").unwrap();
         assert_eq!(read_to_string(&path).unwrap(), "ours");
         assert_eq!(names(folder.path()), ["report.html"]);
     }

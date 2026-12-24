@@ -609,6 +609,49 @@ fn an_output_with_no_place_to_go_fails_first() {
     assert_eq!(left, ["junk.pptx", "old.html"]);
 }
 
+/// A disk that takes no more than the first 1,024 bytes of a file, or 512, as
+/// some shells count: the write fails in the middle, behind the old report or
+/// over it.
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_leaves_what_was_there() {
+    let work = Work::new();
+    let deck = |name: &str, word: &str| {
+        let slides =
+            (1..=20).map(|n| pptdif_fixtures::content_slide(&format!("Year {n}"), &[&format!("{word} of {n}")]));
+        let deck = slides.fold(pptdif_fixtures::RawDeck::new(), pptdif_fixtures::RawDeck::slide);
+        work.file(name, &deck.to_bytes())
+    };
+    let (base, other) = (deck("a.pptx", "Costs"), deck("b.pptx", "Sales"));
+    let folder = work.0.join("reports");
+    std::fs::create_dir(&folder).unwrap();
+    let report = folder.join("report.txt");
+    let run = |shell: &str| {
+        let out = Command::new("sh")
+            .args(["-c", &format!(r#"trap '' XFSZ; {shell} exec "$0" "$@""#), env!("CARGO_BIN_EXE_pptdif"), "compare"])
+            .args([&base, &other])
+            .args(["--format", "text", "--force", "-o", s(&report)])
+            .env("PPTDIF_NO_UPDATE_CHECK", "1")
+            .output()
+            .unwrap();
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(run("ulimit -f 1;")["error"]["code"], "io_error");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "no half of a new one");
+    for length in [0, 300, 40_000] {
+        let old: Vec<u8> = (b'a'..=b'z').cycle().take(length).collect();
+        std::fs::write(&report, &old).unwrap();
+        let error = &run("ulimit -f 1;")["error"];
+        assert_eq!(error["code"], "io_error");
+        assert!(!error["message"].as_str().unwrap().contains("lost"), "{error}");
+        assert!(std::fs::read(&report).unwrap() == old, "an old report of {length} bytes");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "and no other file");
+    }
+    assert_eq!(run("")["ok"], true);
+    let text = std::fs::read_to_string(&report).unwrap();
+    assert!(text.len() > 1_024 && text.contains("Sales of 20") && !text.contains("xyz"), "{text}");
+}
+
 /// A deck with a drawing that cannot be read, which is a warning.
 fn half_read() -> Vec<u8> {
     let mut members = pptdif_fixtures::members(&pptdif_fixtures::everything().to_bytes());
