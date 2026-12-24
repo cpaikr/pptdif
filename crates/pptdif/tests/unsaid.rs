@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::{assert_mirrored, compare, count};
+use pptdif::diff::SlidePair;
 use pptdif::model::Presentation;
 use pptdif_fixtures::{everything, members, stored};
 
@@ -45,9 +46,9 @@ const WHOLE: &[&str] = &[
 const UNCOUNTED_PARTS: &[(&str, &str)] = &[
     ("ppt/theme/theme2.xml", "how the notes pages look"),
     ("ppt/notesMasters/", "how the notes pages look"),
-    ("ppt/charts/style", "how a part added to the chart later would look"),
     ("ppt/handoutMasters/", "how handouts look"),
     ("ppt/tags/", "what an add-in noted for itself"),
+    ("ppt/charts/style", "how a part added to the chart later would look"),
     ("ppt/charts/colors", "how a part added to the chart later would look"),
     ("ppt/presProps.xml", "how the show runs and prints"),
     ("ppt/viewProps.xml", "how the window looked"),
@@ -59,8 +60,8 @@ const UNCOUNTED_PARTS: &[(&str, &str)] = &[
 const UNCOUNTED_FILES: &[(&str, &str)] = &[
     ("docProps/", "a picture of the first slide for the file manager"),
     ("ppt/fonts/", "an embedded font is cut down to the letters in use; which fonts are embedded counts"),
-    ("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", "the workbook behind a chart; the chart holds its figures"),
     ("ppt/drawings/vmlDrawing", "what PowerPoint 2007 draws; the picture of an object that has it there alone counts"),
+    ("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", "the workbook behind a chart; the chart holds its figures"),
 ];
 
 /// What may stay unsaid, and why. An entry is the end of a place:
@@ -83,10 +84,10 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "fld@id",
             "cTn@id",
             "section@id",
-            "sldId@id",
             "sldZmObj@cId",
             "zmPr@id",
             "compatExt/*",
+            "sldId@id",
             "sldMasterId@id",
             "sldLayoutId@id",
             "oleObj@spid",
@@ -120,17 +121,17 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "spLocks/*",
             "picLocks/*",
             "graphicFrameLocks/*",
-            "cNvSpPr@txBox",
             "grpSpLocks/*",
             "cxnSpLocks/*",
             "cpLocks/*",
-            "ph@sz",
+            "cNvSpPr@txBox",
             "cNvPicPr@preferRelativeResize",
             "sldGuideLst/*",
             "custDataLst/*",
+            "ph@sz",
             "sldLayout@type",
-            "@preserve",
             "sldLayout@matchingName",
+            "@preserve",
             "@userDrawn",
         ],
     ),
@@ -215,17 +216,17 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "cm@id",
             "cm@idx",
             "cm@created",
-            "cm/pos/*",
             "cm@dt",
+            "cm/pos/*",
             "reply@id",
             "reply@created",
             "sldMkLst/*",
-            "threadingInfo@timeZoneBias",
             "deMkLst/*",
             "txMkLst/*",
             "tcMkLst/*",
             "trMkLst/*",
             "gridColMkLst/*",
+            "threadingInfo@timeZoneBias",
         ],
     ),
     (
@@ -460,15 +461,42 @@ struct Unsaid {
     shown: String,
 }
 
-/// Whether the comparison of the deck with this edit made says anything. An
-/// edit that leaves no deck to read does not go unnoticed either.
+/// The slide that a part belongs to, by its place in the show: the slide's
+/// own part, or one that its relationships name (notes, comments, a chart).
+/// The files of these decks are numbered in the order of the show.
+fn slide_of(deck: &Deck, part: &str) -> Option<usize> {
+    if part.starts_with("ppt/slideLayouts/") {
+        return None;
+    }
+    let number = |name: &str| name.strip_prefix("ppt/slides/slide")?.strip_suffix(".xml")?.parse().ok();
+    let file = part.rsplit('/').next()?;
+    number(part).or_else(|| {
+        let names = |bytes: &[u8]| {
+            let rels = std::str::from_utf8(bytes).unwrap();
+            rels.contains(&format!("/{file}\""))
+        };
+        let (rels, _) =
+            deck.members.iter().find(|(name, bytes)| name.starts_with("ppt/slides/_rels/") && names(bytes))?;
+        number(&rels.replace("_rels/", "").replace(".rels", ""))
+    })
+}
+
+/// Whether the comparison of the deck with this edit made says anything, and
+/// for a part of a slide, says it on that slide. An edit that leaves no deck
+/// to read does not go unnoticed either.
 fn is_said(deck: &Deck, member: usize, content: Vec<u8>) -> bool {
     let mut members = deck.members.clone();
     members[member].1 = content;
     let Ok(edited) = pptdif::read_bytes(stored(&members)) else { return true };
     let (there, back) = (compare(&deck.read, &edited), compare(&edited, &deck.read));
     assert_mirrored(&there, &back);
-    count(&there) > 0
+    match slide_of(deck, &deck.members[member].0) {
+        None => count(&there) > 0,
+        Some(n) => {
+            let here = |p: &&SlidePair| [&p.base, &p.other].into_iter().flatten().any(|slide| slide.index == n);
+            there.slides.iter().filter(here).any(|pair| !pair.changes.is_empty())
+        }
+    }
 }
 
 #[test]

@@ -806,4 +806,52 @@ mod tests {
         }
         assert_eq!(filed["odd"], "1");
     }
+
+    /// An entry that no deck of these tests has anything for would stand
+    /// untested, and could leave out more than its reason says.
+    #[test]
+    fn every_uncounted_entry_has_an_example() {
+        let saved = |name: &str| {
+            let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/powerpoint");
+            std::fs::read(format!("{folder}/{name}")).unwrap()
+        };
+        let decks =
+            [saved("powerpoint-saved.pptx"), saved("powerpoint-styled.pptx"), pptdif_fixtures::everything().to_bytes()];
+        let unread = ["ppt/notesMasters/", "ppt/presProps", "ppt/viewProps", "ppt/theme/theme2", "docProps/"];
+        let mut left: Vec<&str> = UNCOUNTED.iter().flat_map(|(_, entries)| *entries).copied().collect();
+        for (name, bytes) in decks.iter().flat_map(|deck| pptdif_fixtures::members(deck)) {
+            let is_xml = name.rsplit_once('.').is_some_and(|(_, extension)| extension == "xml");
+            if !is_xml || name.starts_with('[') || unread.iter().any(|part| name.starts_with(part)) {
+                continue;
+            }
+            let mut xml = Parser::new(std::str::from_utf8(&bytes).unwrap(), &name);
+            let mut open: Vec<String> = Vec::new();
+            loop {
+                match xml.next().unwrap() {
+                    Event::Start(e) => {
+                        // Extension lists don't stand between two elements.
+                        let around = open.iter().rev().find(|name| !matches!(name.as_str(), "ext" | "extLst"));
+                        let around = around.map_or("", String::as_str);
+                        left.retain(|entry| match entry.split_once('@') {
+                            Some((element, attribute)) => {
+                                !((element.is_empty() || element == e.name)
+                                    && e.attrs.iter().any(|a| a.name == attribute))
+                            }
+                            None => match entry.split_once('/') {
+                                Some((parent, element)) => !(parent == around && element == e.name),
+                                None => *entry != e.name,
+                            },
+                        });
+                        open.push(e.name);
+                    }
+                    Event::End(_) => {
+                        open.pop();
+                    }
+                    Event::Text(_) => {}
+                    Event::Eof => break,
+                }
+            }
+        }
+        assert!(left.is_empty(), "no deck has anything for {left:?}");
+    }
 }
