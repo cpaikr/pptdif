@@ -56,3 +56,15 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.zip]
 opt-level = 3
+
+# So does the test that compares thousands of decks (`tests/unsaid.rs`).
+[profile.dev.package.dif-core]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+[profile.dev.package.pptdif]
+opt-level = 2
+[profile.dev.package.quick-xml]
+opt-level = 3
+[profile.dev.package.serde_json]
+opt-level = 3
