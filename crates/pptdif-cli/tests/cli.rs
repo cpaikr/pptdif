@@ -421,3 +421,22 @@ fn what_is_not_shown_is_named_where_it_is_not_compared() {
     let env = envelope(&pptdif(["compare", s(&all), s(&all)]));
     assert_eq!((&env["warnings"], &env["result"]["listed"]), (&serde_json::json!([]), &0.into()));
 }
+
+/// A name in the file can't end a record of the listing, or start one.
+#[test]
+fn a_name_with_a_line_break_stays_on_its_line() {
+    let work = Work::new();
+    let showing = |slide: usize| {
+        let name = "Short&#10;warning&#9;none&#x2028;";
+        let show = format!(
+            r#"<p:custShowLst><p:custShow name="{name}" id="0"><p:sldLst><p:sld r:id="rId{}"/></p:sldLst></p:custShow></p:custShowLst>"#,
+            slide + 1
+        );
+        pptdif_fixtures::basic().presentation_xml(&show).to_bytes()
+    };
+    let (base, other) = (work.file("a.pptx", &showing(1)), work.file("b.pptx", &showing(2)));
+    let run = pptdif(["compare", s(&base), s(&other), "--format", "text"]);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{}", run.stdout);
+    assert!(lines[1].contains(r"customShows.Short\nwarning\tnone\u{2028}: "), "{}", lines[1]);
+}

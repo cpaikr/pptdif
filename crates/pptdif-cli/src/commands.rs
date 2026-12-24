@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use dif_cli::{Failure, Output, release_check, upgrade};
-use pptdif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Side, Status, Summary};
+use pptdif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Property, Side, Status, Summary};
 use pptdif::model::{Presentation, Warning};
 use pptdif::views::{self, Inspection, TextListing};
 use pptdif::{Error, ErrorCode};
@@ -345,6 +345,12 @@ fn side_label(side: &Side) -> String {
     out
 }
 
+/// A property's name may hold one that the file gives, such as a custom
+/// show's.
+fn property_text(p: &Property) -> String {
+    format!("\t{}: {} => {}", escape(&p.name), escape(&p.base.to_string()), escape(&p.other.to_string()))
+}
+
 fn change_line(c: &Change) -> String {
     let status = match c.status {
         Status::Changed => "changed",
@@ -370,7 +376,7 @@ fn change_line(c: &Change) -> String {
         _ => {}
     }
     for p in &c.properties {
-        let _ = write!(line, "\t{}: {} => {}", p.name, escape(&p.base.to_string()), escape(&p.other.to_string()));
+        line.push_str(&property_text(p));
     }
     line
 }
@@ -422,7 +428,7 @@ fn compare_text(listing: &Listing, warnings: &[Warning]) -> String {
     for o in &listing.objects {
         let mut line = format!("{}\t{}\t{:?}", escape(&o.id), o.kind.as_str(), o.status);
         for p in &o.properties {
-            let _ = write!(line, "\t{}: {} => {}", p.name, escape(&p.base.to_string()), escape(&p.other.to_string()));
+            line.push_str(&property_text(p));
         }
         let _ = writeln!(out, "{line}");
     }
@@ -440,8 +446,8 @@ fn write_warnings(out: &mut String, warnings: &[Warning]) {
     }
 }
 
-/// Keeps one record per line: tabs, newlines, and control characters in
-/// names are escaped.
+/// Keeps one record per line: tabs, control characters, and whatever some
+/// program takes for the end of a line are escaped.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -450,7 +456,7 @@ fn escape(text: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
-            c if c.is_control() => {
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
                 let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
             }
             c => out.push(c),
