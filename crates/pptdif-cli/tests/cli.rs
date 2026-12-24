@@ -518,6 +518,22 @@ fn text_says_which_slides_are_hidden() {
     assert_eq!(slides, ["slide 1\tid 256", "slide 2\tid 257\thidden"]);
 }
 
+#[test]
+fn the_listing_names_a_moved_slide() {
+    let work = Work::new();
+    let deck = |name: &str, titles: [&str; 4]| {
+        let slides = titles.map(|title| pptdif_fixtures::content_slide(title, &[&format!("What to know of {title}")]));
+        work.file(
+            name,
+            &slides.into_iter().fold(pptdif_fixtures::RawDeck::new(), pptdif_fixtures::RawDeck::slide).to_bytes(),
+        )
+    };
+    let a = deck("a.pptx", ["Rent", "Travel", "Training", "Styles"]);
+    let b = deck("b.pptx", ["Styles", "Rent", "Travel", "Training"]);
+    let run = pptdif(["compare", s(&a), s(&b), "--format", "text"]);
+    assert!(run.stdout.contains("\tslide\tmoved\tslide 4 -> slide 1\tStyles\n"), "{}", run.stdout);
+}
+
 /// One word for what became of a thing, whether it is on a slide or not, and
 /// the text of what only moved, so that one sees which it was.
 #[test]
@@ -628,6 +644,18 @@ fn a_warning_and_an_error_say_whose_they_are() {
     let junk = work.file("junk.pptx", b"not a deck");
     let error = |args: [&str; 3]| envelope(&pptdif(args))["error"]["message"].as_str().unwrap().to_owned();
     assert!(error(["compare", s(&last), s(&junk)]).starts_with("junk.pptx: the file is not"));
+    // By how it begins: a deck may be called like the start of a part's name.
+    let mut damaged = pptdif_fixtures::members(&whole);
+    damaged.iter_mut().find(|(name, _)| name == "ppt/slides/slide1.xml").unwrap().1 = b"<p:sld".to_vec();
+    work.file("p", &pptdif_fixtures::stored(&damaged));
+    let run = Command::new(env!("CARGO_BIN_EXE_pptdif"))
+        .args(["compare", "p", s(&last)])
+        .current_dir(&work.0)
+        .env("PPTDIF_NO_UPDATE_CHECK", "1")
+        .output()
+        .unwrap();
+    let said: Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert!(said["error"]["message"].as_str().unwrap().starts_with("p: ppt/slides/slide1.xml is not"), "{said}");
     let missing = work.0.join("missing.pptx");
     assert_eq!(error(["compare", s(&missing), s(&last)]), format!("{} does not exist", missing.display()));
 }

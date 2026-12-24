@@ -1306,7 +1306,9 @@ pub fn compare(
             }
         };
         if moved {
-            let (from, to) = (Side::slide(i + 1), Side::slide(by_base[&i] + 1));
+            let j = by_base[&i];
+            let from = Side { text: title_of(a), ..Side::slide(i + 1) };
+            let to = Side { text: title_of(&other.slides[j]), ..Side::slide(j + 1) };
             changes.insert(0, Change::new(Kind::Slide, Status::Moved, Some(from), Some(to)));
         }
         slides.push(SlidePair {

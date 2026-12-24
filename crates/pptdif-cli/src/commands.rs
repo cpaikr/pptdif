@@ -21,7 +21,10 @@ const NONE: Vec<Warning> = Vec::new();
 /// be either's.
 fn read_deck(path: &Path, name: &str) -> Result<Presentation, Failure> {
     pptdif::read_path(path).map_err(|e| {
-        let named = e.message.contains(&path.display().to_string());
+        // Those about the file itself begin with where it is.
+        let shown = path.display().to_string();
+        let place = e.message.strip_prefix("reading ").unwrap_or(&e.message);
+        let named = place.strip_prefix(&shown).is_some_and(|rest| rest.starts_with([' ', ':']));
         let message = if named { e.message } else { format!("{name}: {}", e.message) };
         Error { message, ..e }.into()
     })
