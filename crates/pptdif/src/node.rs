@@ -354,8 +354,7 @@ impl std::fmt::Write for Hash {
 
 /// An open wrapper that [`Source`] doesn't show.
 enum Wrapper {
-    /// `mc:AlternateContent`, and which of its choices are still to take
-    /// (blocks in shape trees are unverified; TODO.md).
+    /// `mc:AlternateContent`, and which of its choices are still to take.
     Alternatives(Choices),
     /// An `extLst`, whose `ext` elements are wrappers too.
     Extensions,

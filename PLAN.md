@@ -92,7 +92,11 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   what a merged cell spans, where a zoom leads), defaults that were listed where
   one side wrote them out, and small files that took minutes because they named
   one part many times. Of 1,190 defaults written out in 40 of the public decks,
-  442 were listed before, and none is now.
+  442 were listed before, and none is now. ActiveX controls say when they were
+  moved, resized, or renamed. 692 pairs of different public decks compare with
+  the same changes both ways round and no id twice, and 469 decks damaged at
+  random are refused or compared without a crash. What the public decks show of
+  the file format is in [TODO.md](TODO.md#verification).
 
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
 order. What is said here on how to fix them is decided, but not yet tried.
@@ -156,6 +160,7 @@ order. What is said here on how to fix them is decided, but not yet tried.
 - The release after v0.0.18 and an upgrade to it and from it
   ([TODO.md](TODO.md#verification)). Nothing is tagged: the owner pushes the
   tag.
+- That slide export through COM renders hidden slides and honours the slide size.
 
 ## Decisions
 
@@ -645,19 +650,3 @@ pedantic, tests, and a CLI smoke run.
   never a hang.
 - **Report size.** Slide images embedded as data URIs can make a large
   deck's report heavy.
-
-## Unverified facts
-
-A file-format fact counts as verified only after it is observed in a
-PowerPoint-saved file:
-
-- a placeholder with no `xfrm` takes its geometry from the layout, then the
-  master;
-- where modern (threaded) comments are stored and how legacy comments sit
-  beside them;
-- `show="0"` as the only hidden-slide mark;
-- which values autofit writes (`fontScale`, `lnSpcReduction`) and when
-  PowerPoint rewrites them;
-- the field types PowerPoint writes for slide numbers and dates;
-- that slide export through COM renders hidden slides and honours the
-  slide size.

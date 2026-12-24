@@ -64,6 +64,13 @@ says no more.
 55. **A slide that holds nothing but a picture** reads as one removed and one
     added when the picture is replaced. One line of text beside it is enough
     for the two to pair.
+57. **Rare cases that a review left:** the order of two elements with different
+    names inside something pptdif has no field for goes unsaid. A link to a
+    slide that is not in the show gives the name of its part, and a section
+    that lists a slide the deck lacks says nothing of it. The picture of an
+    object that PowerPoint 2007 wrote compares by its image, and not by its crop
+    or outline in the VML drawing. No PowerPoint-saved deck seen so far has the
+    first three.
 
 ### Reproduced: hostile input, speed, and memory
 
@@ -134,61 +141,67 @@ no number, an output path that links to a deck.
   `pptdif upgrade` from it and check that the executable matches the
   published archive's.
 
-Facts the code relies on that need a PowerPoint-saved deck before they
-count as verified (the synthetic deck in `everything.rs` has most of them, as
-ECMA-376 gives them):
+Facts the code relies on that no PowerPoint-saved deck has shown yet:
 
-- markup-compatibility blocks, read from the first choice (the fixtures have
-  one, in a chart; PowerPoint's own `.thmx` themes have them around
-  transitions);
 - which marks PowerPoint writes on its own. Save a deck twice without a
   change: `compare` must list nothing. If it does, that place belongs on the
   list in `node.rs`;
-- legacy comment lists (`p:cmLst`, one `p:cm` each, a reply marked by
-  `p15:threadingInfo/p15:parentCm`); only modern comments were observed;
-- video and audio pictures (`videoFile`, `audioFile`, `p14:media`), and ink
-  (`p14:contentPart`);
-- embedded objects (`p:oleObj`) and ActiveX controls (`p:control`), with the
-  picture in the element (2010) or in a VML drawing, under the shape id that
-  `spid` names (2007). Public decks that PowerPoint saved have both forms (111
-  objects and controls in 29 decks have the first, 17 objects the second), but
-  no fixture has either;
-- zooms, which name slides and sections by their ids (`sldZmObj`,
-  `sectionZmObj`, `summaryZm`), and links that start a custom show
-  (`ppaction://customshow?id=`);
-- the password to modify a deck (`p:modifyVerifier`);
-- that a line without a fill, after the theme's, isn't drawn whatever its width
-  and dash, and that lines join round where nothing says how;
-- transitions (`p:transition`), and a slide's or layout's own colour map
-  (`a:overrideClrMapping`);
-- links (`a:hlinkClick`, `a:hlinkHover`, `a:hlinkMouseOver`): the actions for another slide
-  (`ppaction://hlinksldjump`) and for the next one or a show, and tooltips;
-- table cells' borders (`a:lnL` and so on) and the margins of a cell that
-  writes none, taken from the schema's defaults;
-- embedded fonts (`p:embeddedFontLst`);
 - a modern comment that is resolved or closed (`status`, `complete`), or
   pinned to a shape, a text, or a table's cells (`deMkLst`, `txMkLst`, and
   their like; `sldMkLst` was observed). What it is pinned to doesn't count;
-- the formatting of an equation's characters (`a:rPr` inside `m:r`);
-- `.pptm`, template, and show content types, and the `vbaProject`
-  relationship;
-- `custShowLst` for custom shows;
-- a chart point with its own number format (`c:pt` `formatCode`); the
-  fixture has one format per value cache (`c:numCache` `c:formatCode`);
-- a paragraph's own `a:defRPr`: PowerPoint applied one added by hand, after
-  the run's own properties and before the list style (size and bold, drawn
-  and reported, 2026-12-14), but wrote none itself in the fixtures;
-- a placeholder with no `xfrm` taking its geometry from the layout, then
-  the master;
-- which autofit values PowerPoint writes (`fontScale`, `lnSpcReduction`)
-  and when it rewrites them, and the field types for slide numbers and
-  dates.
+- zooms, which name slides and sections by their ids (`sldZmObj`,
+  `sectionZmObj`, `summaryZm`), and links that start a custom show
+  (`ppaction://customshow?id=`);
+- ink (`p14:contentPart`);
+- the margins of a table cell that writes none, taken from the schema's
+  defaults;
+- that a line without a fill, after the theme's, isn't drawn whatever its
+  width and dash, and that lines join round where nothing says how;
+- when PowerPoint rewrites the autofit values (`fontScale`,
+  `lnSpcReduction`);
+- the content type of a macro-enabled template (`.potm`);
+- newer charts other than the funnel and the waterfall.
 
-Observed in `fixtures/powerpoint/powerpoint-saved.pptx` (2026-11-26) and
-asserted in `crates/pptdif/tests/powerpoint_saved.rs`: `show="0"` on hidden
-slides, `<p:timing>` only on animated slides, sections in the `p14`
-extension listing `sldId` ids, modern comments, and the `graphicData` URIs
-for tables, charts, and SmartArt. In `powerpoint-styled.pptx`
-(2026-12-14): table style ids and names, style options, table and cell
-fills, merged cells, shape styles, and placeholders without a fill or line whose master
-has one.
+Observed in decks that PowerPoint saved:
+
+- `fixtures/powerpoint/powerpoint-saved.pptx` (2026-11-26), asserted in
+  `crates/pptdif/tests/powerpoint_saved.rs`: `show="0"` on hidden slides,
+  `<p:timing>` only on animated slides, sections in the `p14` extension
+  listing `sldId` ids, modern comments, and the `graphicData` URIs for
+  tables, charts, and SmartArt.
+- `powerpoint-styled.pptx` (2026-12-14): table style ids and names, style
+  options, table and cell fills, merged cells, shape styles, and
+  placeholders without a fill or line whose master has one.
+- A paragraph's own `a:defRPr` added by hand (2026-12-14): PowerPoint applied
+  its size and bold after the run's own properties and before the list style.
+
+Observed in public test decks that PowerPoint 2007 to 2024 saved
+(2026-12-24). None is in this repository. They are in
+`test-data/slideshow` of [Apache POI](https://github.com/apache/poi) at
+`fbc5252`, and, marked LO, in
+[LibreOffice's core](https://github.com/LibreOffice/core) at `1f5b19a`:
+
+| Fact | Deck |
+| --- | --- |
+| A block with choices (`mc:AlternateContent`) around a transition, an equation, or a newer chart | `bug64693.pptx`, `import-mce.pptx` (LO), `funnel-pp1.pptx` (LO), `forum-mso-de-138303.pptx` (LO) |
+| The same around an object or a control, whose picture is only in the `Fallback` | `bug62513.pptx` (embedded), `bug54570.pptx` (linked), `activex_checkbox.pptx` (LO) |
+| A control has no frame: its place and name are in that picture | `activex_checkbox.pptx` (LO) |
+| PowerPoint 2007's object and control, whose `spid` names a shape in the VML drawing: by `id`, or by `o:spid` where the shape has a name, which every control has | `45541_Footer.pptx`, `PPTWithAttachments.pptm`, `keyframes.pptx` |
+| Around a control's picture in that drawing, `<![if gte mso 9]>` and `<![endif]>`, which isn't XML | `keyframes.pptx` |
+| Legacy comments, one `p:cm` each, and a reply that names its `p15:parentCm` | `45545_Comment.pptx`, `sections-replies-saved-by-powerpoint.pptx` |
+| A video or sound named twice, both times the same file | `EmbeddedVideo.pptx`, `EmbeddedAudio.pptx` |
+| A transition's look as one element, and a link to another slide | `51187.pptx` |
+| A page's own colour map, all twelve colours | `60810.pptx` (slide), `ArtisticEffectSample.pptx` (layout) |
+| Links to the last slide, with a tooltip, and on mouse-over | `tdf141704.pptx` (LO), `customGeo.pptx`, `keyframes.pptx` |
+| Cell borders | `2411-Performance_Up.pptx` |
+| The formatting of an equation's characters (`a:rPr` inside `m:r`) | `import-characters.pptx` (LO) |
+| Embedded fonts | `placeholder-layout-color.pptx` |
+| The password to modify a deck (`p:modifyVerifier`) | `tdf144943.pptx` (LO) |
+| The content types of `.pptm` (with `vbaProject`), `.potx`, `.ppsx`, and `.ppsm` | `PPTWithAttachments.pptm`, `bug59273.potx`, `testPPT.ppsx`, `testPPT.ppsm` |
+| Custom shows | `tdf125071.pptx` (LO) |
+| A chart point with its own number format | `aascu.org_workarea_downloadasset.aspx_id=5864.pptx` |
+| A paragraph's own `a:defRPr` with attributes | `45541_Footer.pptx` |
+| `fontScale` with `lnSpcReduction` | `60810.pptx` |
+| The field types `slidenum`, `datetimeFigureOut`, and `datetime1`, `4`, and `5` | in 503 decks |
+| An empty timeline, a background's empty `effectLst`, and `textNoShape` | `2411-Performance_Up.pptx` |
+| A placeholder without a position takes the layout's, and the master's where the layout has none: PowerPoint's own picture of the first slide shows the text there | `SampleShow.pptx`, `2411-Performance_Up.pptx`; `bar-chart.pptx`, `bug65523.pptx` |

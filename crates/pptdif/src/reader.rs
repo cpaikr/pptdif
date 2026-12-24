@@ -105,9 +105,8 @@ impl Budget {
     }
 }
 
-/// The main part's content type. Only `.pptx` has been observed in a
-/// PowerPoint-saved file; the macro-enabled, template, and show types are
-/// taken from ECMA-376 and Office's registrations (unverified; TODO.md).
+/// The main part's content type. That of a macro-enabled template is
+/// unverified; TODO.md.
 fn format_of(content_type: Option<&str>) -> Result<DeckFormat, Error> {
     let format = match content_type {
         Some("application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml") => DeckFormat::Pptx,
@@ -969,8 +968,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                 }
                 "notesSlide" => slide.notes = Some(self.notes(&rel.target)?),
                 // Legacy comment lists and modern comments both end their
-                // relationship type in `comments` (modern observed, legacy
-                // unverified; TODO.md).
+                // relationship type in `comments`.
                 "comments" => slide.comments.extend(self.comments(&rel.target)?),
                 _ => {}
             }
@@ -1020,8 +1018,7 @@ impl<R: Read + Seek> Reader<'_, R> {
             "clrMap" => node::rest(properties, "colorMap", node),
             "clrMapOvr" => {
                 // `masterClrMapping`, which PowerPoint writes on every
-                // slide, says what an override that is missing says. The
-                // override itself is unverified; TODO.md.
+                // slide, says what an override that is missing says.
                 node.child("masterClrMapping");
                 if let Some(map) = node.child("overrideClrMapping") {
                     node::rest(properties, "colorMap", map);
@@ -1029,8 +1026,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                 parts.left.put(node);
             }
             "transition" => {
-                // What it looks like is an element of that name (unverified;
-                // TODO.md).
+                // What it looks like is an element of that name.
                 let look = node.children.iter().position(|c| c.name != "sndAc").map(|at| node.children.remove(at));
                 if let Some(look) = look {
                     properties.insert("transition.effect".into(), look.name.clone());
@@ -1155,7 +1151,7 @@ impl<R: Read + Seek> Reader<'_, R> {
 
     /// A slide's comments, each with its replies. A modern comment keeps its
     /// replies in `p188:replyLst`; a legacy reply is a `cm` of its own whose
-    /// `p15:threadingInfo` names a `parentCm` (unverified; TODO.md).
+    /// `p15:threadingInfo` names a `parentCm`.
     fn comments(&mut self, part: &str) -> Result<Vec<Comment>, Error> {
         let text = self.text(part)?;
         let rels = self.pkg.relationships(part)?;
@@ -1639,7 +1635,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                     (format, default) = (style.paragraph, style.run);
                 }
                 // An equation: its letters and figures as one run, and how
-                // they are set as that run's formatting (unverified; TODO.md).
+                // they are set as that run's formatting.
                 "m" => {
                     self.budget.take()?;
                     let mut text = String::new();
@@ -1946,7 +1942,7 @@ fn identity(node: Node, shape: &mut Shape, about: &mut Format) {
 }
 
 /// A video or sound: the file, or its address. PowerPoint names an embedded
-/// one twice, for older and for newer versions (unverified; TODO.md).
+/// one twice, for older and for newer versions.
 fn media(mut node: Node, about: &mut Format) {
     for id in ["embed", "link"] {
         let Some((rid, target)) = node.target(id) else { continue };
@@ -1960,8 +1956,7 @@ fn media(mut node: Node, about: &mut Format) {
 }
 
 /// Where a link leads, and what else it says: an address, a slide of the
-/// deck, or an action such as `ppaction://hlinkshowjump?jump=nextslide`
-/// (unverified; TODO.md).
+/// deck, or an action such as `ppaction://hlinkshowjump?jump=nextslide`.
 fn link(mut node: Node) -> Option<String> {
     let mut parts = Vec::new();
     match node.target("id") {
@@ -2105,9 +2100,9 @@ fn plain_borders(style: &Node) -> bool {
 }
 
 /// Takes a cell's borders, margins, anchoring, and text direction. One that
-/// is written as it would be anyway is left out (borders and the default
-/// margins are unverified; TODO.md): a border's own defaults only where the
-/// table's style has `plain` ones, which it would take otherwise.
+/// is written as it would be anyway is left out (the default margins are
+/// unverified; TODO.md): a border's own defaults only where the table's style
+/// has `plain` ones, which it would take otherwise.
 fn cell_look(node: &mut Node, plain: bool, look: &mut Format) {
     for (name, key) in [
         ("lnL", "borderLeft"),
