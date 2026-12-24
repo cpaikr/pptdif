@@ -60,7 +60,10 @@ const UNCOUNTED_PARTS: &[(&str, &str)] = &[
 const UNCOUNTED_FILES: &[(&str, &str)] = &[
     ("docProps/", "a picture of the first slide for the file manager"),
     ("ppt/fonts/", "an embedded font is cut down to the letters in use; which fonts are embedded counts"),
-    ("ppt/drawings/vmlDrawing", "what PowerPoint 2007 draws; the picture of an object that has it there alone counts"),
+    (
+        "ppt/drawings/vmlDrawing",
+        "what PowerPoint 2007 draws; the picture of an object, or the picture and place of a control, that is there alone counts",
+    ),
     ("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", "the workbook behind a chart; the chart holds its figures"),
 ];
 
@@ -188,12 +191,14 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "oleObj/pic/spPr/prstGeom/*",
             "oleObj@imgW",
             "oleObj@imgH",
-            "control/pic/nvPicPr/*",
-            "control/pic/spPr/xfrm/*",
             "control/pic/spPr/prstGeom/*",
             "control@imgW",
             "control@imgH",
         ],
+    ),
+    (
+        "the name a control has itself, and an id",
+        &["control/pic/nvPicPr", "nvPicPr/cNvPr", "control/pic/nvPicPr/cNvPr@id"],
     ),
     ("a video is named twice", &["nvPr/videoFile"]),
     ("a slide names its comments, which compare themselves", &["commentRel", "sld/extLst", "sld/extLst/ext"]),

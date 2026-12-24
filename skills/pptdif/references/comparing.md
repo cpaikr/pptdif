@@ -60,7 +60,7 @@ One that moved may have changed too, so read both texts.
 
 | kind | meaning |
 |---|---|
-| `slide` | a slide added, removed, or moved, or its visibility, layout, `background`, `transition`, `animations`, `colorMap`, `masterShapes` (whether the master's logo and the like show), or ActiveX controls (state and picture) changed |
+| `slide` | a slide added, removed, or moved, or its visibility, layout, `background`, `transition`, `animations`, `colorMap`, `masterShapes` (whether the master's logo and the like show), or ActiveX controls (state, picture, place, and name) changed |
 | `shape` | a shape added or removed, or its kind, name, visibility, z-order, group, `altText`, `link`, or `hoverLink` changed, or what it embeds: an `object` (a workbook, with the picture it shows as `object.preview`), `media`, `ink`, or SmartArt (`diagram`); also where a zoom leads |
 | `text` | a paragraph of a shape's text changed, added, removed, or moved, or a `link` on it; `fields` where a number or date that was typed is now filled in by PowerPoint, or the other way round |
 | `notes` | a paragraph of the speaker notes |

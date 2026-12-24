@@ -278,8 +278,8 @@ struct Reader<'p, R> {
     /// Files by part and what they are read as, so one used on many slides
     /// is read once.
     files: HashMap<(String, FileKind), Arc<File>>,
-    /// The images of each VML drawing, by the id of the shape they are on.
-    drawings: HashMap<String, Arc<HashMap<String, String>>>,
+    /// What each VML drawing has, by the number of the shape.
+    drawings: HashMap<String, Arc<HashMap<String, Drawn>>>,
     /// What a part says, by its name, however many frames, relationships, and
     /// slides name it: a hash of it all, a chart with the records it costs,
     /// what a diagram's part names in turn (by the `r:` attribute that led to
@@ -434,34 +434,36 @@ impl<R: Read + Seek> Reader<'_, R> {
         Ok(file)
     }
 
-    /// The images of the page's VML drawings, by the id of the shape each is
-    /// on. PowerPoint 2007 kept the picture of an object there, and its
-    /// `spid` names the shape. One that cannot be read leaves the objects
-    /// without pictures, which a warning says.
-    fn drawing(&mut self, rels: &Relationships, shape: &str) -> Result<Option<String>, Error> {
+    /// What the page's VML drawings have for the shape that an object or a
+    /// control names by its `spid`. PowerPoint 2007 kept their pictures there.
+    /// A drawing that cannot be read leaves them without, which a warning says.
+    fn drawing(&mut self, rels: &Relationships, spid: &str) -> Result<Option<Drawn>, Error> {
         for rel in rels.iter().filter(|r| !r.external && r.kind == "vmlDrawing") {
             if !self.drawings.contains_key(&rel.target) {
-                let images = match self.pkg.read_text(&rel.target) {
+                let shapes = match self.pkg.read_text(&rel.target) {
                     Ok(Some(text)) => {
                         let own = self.pkg.relationships(&rel.target)?;
-                        images_by_shape(&text, &rel.target, &own).ok()
+                        vml_shapes(&without_conditions(&text), &rel.target, &own).ok()
                     }
                     _ => None,
                 };
                 let mut found = HashMap::new();
-                match images {
-                    Some(images) => {
-                        for (shape, part) in images {
+                match shapes {
+                    Some(shapes) => {
+                        for (number, mut drawn) in shapes {
                             self.budget.take()?;
-                            found.insert(shape, self.file(&part, FileKind::Image)?.to_string());
+                            if let Some(part) = &drawn.image {
+                                drawn.image = Some(self.file(part, FileKind::Image)?.to_string());
+                            }
+                            found.insert(number, drawn);
                         }
                     }
                     None => self.unread.push(rel.target.clone()),
                 }
                 self.drawings.insert(rel.target.clone(), Arc::new(found));
             }
-            if let Some(image) = self.drawings[&rel.target].get(shape) {
-                return Ok(Some(image.clone()));
+            if let Some(drawn) = self.drawings[&rel.target].get(vml_number(spid)) {
+                return Ok(Some(drawn.clone()));
             }
         }
         Ok(None)
@@ -469,9 +471,11 @@ impl<R: Read + Seek> Reader<'_, R> {
 
     /// Puts what an embedded object or a control shows where [`node::rest`]
     /// files it as its `preview`: the image, and how its picture is cropped,
-    /// filled, and outlined.
+    /// filled, and outlined. The frame of an object says where it is and what
+    /// it is called. A control has none, so that is in its picture as well.
     fn preview(&mut self, rels: &Relationships, node: &mut Node) -> Result<(), Error> {
         let mut preview = Node { name: "preview".to_owned(), ..Node::default() };
+        let (mut place, mut about) = (None, None);
         if let Some(picture) = node.children.iter_mut().find(|c| c.name == "pic") {
             if let Some(mut fill) = picture.child("blipFill") {
                 if let Some(mut blip) = fill.child("blip") {
@@ -483,6 +487,8 @@ impl<R: Read + Seek> Reader<'_, R> {
                 preview.children.append(&mut fill.children);
             }
             let mut own = picture.child("spPr").unwrap_or_default();
+            place = own.child("xfrm").map(|mut at| placed(geometry(&mut at)));
+            about = picture.child("nvPicPr").and_then(|mut names| names.child("cNvPr"));
             own.children.retain(|c| match c.name.as_str() {
                 "ln" => !line(c).is_none() && line(c) != Line::default(),
                 "noFill" => false,
@@ -491,14 +497,27 @@ impl<R: Read + Seek> Reader<'_, R> {
             });
             preview.children.append(&mut own.children);
         } else if let Some(shape) = node.attrs.iter().find(|a| a.name == "spid")
-            && let Some(image) = self.drawing(rels, &shape.value)?
+            && let Some(drawn) = self.drawing(rels, &shape.value)?
         {
-            preview.text = image;
-            // As a picture says it: this one fills the frame too.
-            let whole = Node { name: "fillRect".to_owned(), ..Node::default() };
-            preview.children.push(Node { name: "stretch".to_owned(), children: vec![whole], ..Node::default() });
+            if let Some(image) = drawn.image {
+                preview.text = image;
+                // As a picture says it: this one fills the frame too.
+                let whole = Node { name: "fillRect".to_owned(), ..Node::default() };
+                preview.children.push(Node { name: "stretch".to_owned(), children: vec![whole], ..Node::default() });
+            }
+            place = drawn.place;
         }
         node.put(preview);
+        if node.name == "control" {
+            node.children.extend(place);
+            if let Some(mut about) = about {
+                // PowerPoint gives both the same name.
+                let own = node.attrs.iter().find(|a| a.name == "name").map(|a| a.value.clone());
+                about.attrs.retain(|a| a.name != "id" && (a.name != "name" || Some(&a.value) != own.as_ref()));
+                node.attrs.append(&mut about.attrs);
+                node.put(about);
+            }
+        }
         Ok(())
     }
 
@@ -1704,29 +1723,105 @@ fn called(what: &str, name: &str, seen: &mut HashMap<String, usize>) -> String {
     if *k == 1 { format!("{what} {name:?}") } else { format!("{what} {name:?} ({k})") }
 }
 
-/// The image part of each shape in a VML drawing that has one, by the
-/// shape's id.
-fn images_by_shape(text: &str, part: &str, rels: &Relationships) -> Result<Vec<(String, String)>, Error> {
+/// What a VML drawing has for an object or a control.
+#[derive(Debug, Clone, Default)]
+struct Drawn {
+    image: Option<String>,
+    place: Option<Node>,
+}
+
+/// The number of a VML shape: an object names it as `_x0000_s1026`, a control
+/// as `1026`.
+fn vml_number(id: &str) -> &str {
+    id.strip_prefix("_x0000_s").unwrap_or(id)
+}
+
+/// Around the picture of a control PowerPoint writes `<![if gte mso 9]>` and
+/// `<![endif]>`, which isn't XML.
+fn without_conditions(mut text: &str) -> String {
+    let mut xml = String::with_capacity(text.len());
+    while let Some((before, after)) = text.split_once("<![") {
+        xml.push_str(before);
+        text = if after.starts_with("if") || after.starts_with("endif") {
+            after.split_once("]>").map_or("", |(_, rest)| rest)
+        } else {
+            xml.push_str("<![");
+            after
+        };
+    }
+    xml.push_str(text);
+    xml
+}
+
+/// The shapes of a VML drawing by their number, which is `o:spid` where the
+/// shape has a name (its `id` then) and else `id`: the part each one's picture
+/// is in, and its place.
+fn vml_shapes(text: &str, part: &str, rels: &Relationships) -> Result<Vec<(String, Drawn)>, Error> {
     let mut xml = Parser::new(text, part);
-    let mut images = Vec::new();
-    // The ids of the open elements.
-    let mut open: Vec<Option<String>> = Vec::new();
+    let mut shapes: Vec<(String, Drawn)> = Vec::new();
+    // Which of them each open element is.
+    let mut open: Vec<Option<usize>> = Vec::new();
     loop {
         match xml.next()? {
             Event::Start(e) => {
                 let image = e.attr("relid").filter(|_| e.name == "imagedata").and_then(|id| rels.get(id));
-                if let (Some(rel), Some(shape)) = (image, open.iter().rev().flatten().next()) {
-                    images.push((shape.clone(), rel.target.clone()));
+                if let (Some(rel), Some(&shape)) = (image, open.iter().rev().flatten().next()) {
+                    shapes[shape].1.image = Some(rel.target.clone());
                 }
-                open.push(e.plain_attr("id").map(str::to_owned));
+                let number = e.prefixed_attr("spid").or_else(|| e.plain_attr("id"));
+                open.push(number.map(|number| {
+                    let place = e.plain_attr("style").and_then(placed_by_style);
+                    shapes.push((vml_number(number).to_owned(), Drawn { place, ..Drawn::default() }));
+                    shapes.len() - 1
+                }));
             }
             Event::End(_) => {
                 open.pop();
             }
             Event::Text(_) => {}
-            Event::Eof => return Ok(images),
+            Event::Eof => return Ok(shapes),
         }
     }
+}
+
+/// A control's place on the page, named and rounded like that of a shape.
+fn place_node(values: impl IntoIterator<Item = (&'static str, String)>) -> Node {
+    let attribute =
+        |(name, value): (&str, String)| Attribute { name: name.to_owned(), value, prefixed: false, target: None };
+    Node { name: "geometry".to_owned(), attrs: values.into_iter().map(attribute).collect(), ..Node::default() }
+}
+
+fn hundredths(points: f64) -> String {
+    ((points * 100.0).round() / 100.0).to_string()
+}
+
+fn placed(at: Geometry) -> Node {
+    let points = |emu: i64| hundredths(emu as f64 / 12_700.0);
+    let frame = [("x", at.x), ("y", at.y), ("width", at.cx), ("height", at.cy)].map(|(name, emu)| (name, points(emu)));
+    let turned = (at.rotation != 0).then(|| ("rotation", (at.rotation as f64 / 60_000.0).to_string()));
+    let flipped = [("flipH", at.flip_h), ("flipV", at.flip_v)].into_iter().filter(|(_, flip)| *flip);
+    place_node(frame.into_iter().chain(turned).chain(flipped.map(|(name, _)| (name, "1".to_owned()))))
+}
+
+/// The place in a VML shape's style, which PowerPoint gives in points or
+/// inches: `position:absolute;left:95pt;top:2in;width:144pt;height:118pt`.
+fn placed_by_style(style: &str) -> Option<Node> {
+    let values = style.split(';').filter_map(|part| {
+        let (name, value) = part.split_once(':')?;
+        let name = match name.trim() {
+            "left" => "x",
+            "top" => "y",
+            "width" => "width",
+            "height" => "height",
+            _ => return None,
+        };
+        let value = value.trim();
+        let length = |unit: &str| value.strip_suffix(unit)?.parse::<f64>().ok();
+        let points = length("pt").or_else(|| Some(length("in")? * 72.0));
+        Some((name, points.map_or_else(|| value.to_owned(), hundredths)))
+    });
+    let place = place_node(values);
+    (!place.attrs.is_empty()).then_some(place)
 }
 
 /// Files whether a slide or layout shows its master's shapes, which it does

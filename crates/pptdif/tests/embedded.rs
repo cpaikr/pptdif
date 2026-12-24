@@ -13,6 +13,7 @@ const PRESENTATION: &str = "ppt/presentation.xml";
 const SHAPES: &str = "ppt/slides/slide1.xml";
 const FRAMES: &str = "ppt/slides/slide3.xml";
 const ZOOMS: &str = "ppt/slides/slide4.xml";
+const DRAWING: &str = "ppt/drawings/vmlDrawing1.vml";
 
 /// The deck that holds everything, with each of these edits made wherever a
 /// part says the first text.
@@ -97,6 +98,41 @@ fn an_object_is_the_same_in_each_form_it_is_written_in() {
     // And another object in a block of that kind does not go unsaid.
     let other = with(&[(FRAMES, &[(&block, &choice_only.replace("Excel.Sheet.12", "Word.Document.12"))])]);
     assert_eq!(said_between(&base, &other), [r#"shape object.progId: "Excel.Sheet.12" => "Word.Document.12""#]);
+}
+
+/// A control is not in a frame: where it is, what it is called, and what it
+/// shows are in its picture, or in the drawing for PowerPoint 2007.
+#[test]
+fn the_place_and_name_of_a_control_are_compared() {
+    let base = read(&everything());
+    let control = |from: &str, to: &str| said_between(&base, &with(&[(FRAMES, &[(from, to)])]));
+    assert_eq!(
+        control(r#"<a:off x="914400" y="914400"/>"#, r#"<a:off x="1828800" y="914400"/>"#),
+        [r#"slide cSld.controls.control.geometry.x: "72" => "144""#]
+    );
+    assert_eq!(
+        control(r#"name="TextBox1"/>"#, r#"name="TextBox1" descr="Region" hidden="1"/>"#),
+        [
+            r#"slide cSld.controls.control.altText: null => "Region""#,
+            r#"slide cSld.controls.control.hidden: null => "1""#
+        ]
+    );
+    assert_eq!(control(r#" name="TextBox1""#, r#" name="Region""#).len(), 1);
+
+    let slide =
+        String::from_utf8(members(&everything().to_bytes()).into_iter().find(|(n, _)| n == FRAMES).unwrap().1).unwrap();
+    let block = between(&slide, "<p:controls>", "</p:controls>");
+    let older = ["<p:controls>", between(block, "<p:control ", "</mc:Choice>")].concat();
+    let older = |drawing: &[(&str, &str)]| with(&[(FRAMES, &[(block, &older)]), (DRAWING, drawing)]);
+    assert_eq!(older(&[]).warnings.len(), 0);
+    assert_eq!(said_between(&base, &older(&[])), [""; 0]);
+    assert_eq!(
+        said_between(&base, &older(&[("left:1in;top:72pt", "left:2in;top:90.5pt")])),
+        [
+            r#"slide cSld.controls.control.geometry.x: "72" => "144""#,
+            r#"slide cSld.controls.control.geometry.y: "72" => "90.5""#
+        ]
+    );
 }
 
 /// A choice for the Mac's drawing, or two that are for other programs.

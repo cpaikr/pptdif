@@ -160,26 +160,26 @@ const CHART_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.
 const CHART_DRAWING: &str = r#"<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing"><cdr:relSizeAnchor><cdr:from><cdr:x>0.1</cdr:x><cdr:y>0.1</cdr:y></cdr:from><cdr:to><cdr:x>0.3</cdr:x><cdr:y>0.2</cdr:y></cdr:to><cdr:sp><cdr:nvSpPr><cdr:cNvPr id="2" name="Note"/><cdr:cNvSpPr/></cdr:nvSpPr><cdr:spPr/><cdr:txBody><a:bodyPr/><a:p><a:r><a:t>Estimate</a:t></a:r></a:p></cdr:txBody></cdr:sp></cdr:relSizeAnchor></c:userShapes>"#;
 
 /// The picture of an object or a control, as PowerPoint 2010 and later write
-/// it.
-fn preview(image: &str) -> String {
+/// it. That of a control says what the control is called and where it is.
+fn preview(named: &str, image: &str) -> String {
     format!(
-        r#"<p:pic><p:nvPicPr><p:cNvPr id="0" name=""/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{image}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
+        r#"<p:pic><p:nvPicPr><p:cNvPr {named}/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="{image}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#
     )
 }
 
 /// An object or a control as PowerPoint 2010 and later write it: for
 /// PowerPoint 2007, which reads VML, without its picture, and in the fallback
 /// with it.
-fn with_fallback(element: &str, spid: &str, attrs: &str, inner: &str, image: &str) -> String {
+fn with_fallback(element: &str, spid: &str, attrs: &str, inner: &str, picture: &str) -> String {
     format!(
-        r#"<mc:AlternateContent {MC}><mc:Choice xmlns:v="urn:schemas-microsoft-com:vml" Requires="v"><p:{element} spid="{spid}" {attrs}>{inner}</p:{element}></mc:Choice><mc:Fallback><p:{element} {attrs}>{inner}{}</p:{element}></mc:Fallback></mc:AlternateContent>"#,
-        preview(image)
+        r#"<mc:AlternateContent {MC}><mc:Choice xmlns:v="urn:schemas-microsoft-com:vml" Requires="v"><p:{element} spid="{spid}" {attrs}>{inner}</p:{element}></mc:Choice><mc:Fallback><p:{element} {attrs}>{inner}{picture}</p:{element}></mc:Fallback></mc:AlternateContent>"#
     )
 }
 
 /// The VML drawing of the frames' slide, for PowerPoint 2007: a shape for
-/// each object and control, with its picture.
-const VML: &str = r##"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:p="urn:schemas-microsoft-com:office:powerpoint"><o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout><v:shape id="_x0000_s1026" type="#_x0000_t75" style="position:absolute"><v:imagedata o:relid="rId1" o:title=""/></v:shape><v:shape id="_x0000_s1027" type="#_x0000_t75" style="position:absolute"><v:imagedata o:relid="rId2" o:title=""/></v:shape><v:shape id="_x0000_s1028" type="#_x0000_t75" style="position:absolute"><v:imagedata o:relid="rId3" o:title=""/></v:shape></xml>"##;
+/// each object and control, with its picture. One that has a name keeps its
+/// number apart from it, as every control does.
+const VML: &str = r##"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:p="urn:schemas-microsoft-com:office:powerpoint"><o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout><v:shape id="_x0000_s1026" type="#_x0000_t75" style="position:absolute"><v:imagedata o:relid="rId1" o:title=""/></v:shape><v:shape id="_x0000_s1027" type="#_x0000_t75" style="position:absolute"><v:imagedata o:relid="rId2" o:title=""/></v:shape><v:shape id="TextBox1" o:spid="_x0000_s1028" type="#_x0000_t201" style="position:absolute;left:1in;top:72pt;width:100pt;height:100pt"><![if gte mso 9]><v:imagedata o:relid="rId3" o:title=""/><![endif]></v:shape></xml>"##;
 const VML_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image2.emf"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image3.emf"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image4.wmf"/></Relationships>"#;
 const CONTROL: &str = r#"<ax:ocx xmlns:ax="http://schemas.microsoft.com/office/2006/activeX" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ax:classid="{8BD21D10-EC42-11CE-9E0D-00AA006002F3}" ax:persistence="persistStreamInit" r:id="rId1"/>"#;
 const CONTROL_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2006/relationships/activeXControlBinary" Target="activeX1.bin"/></Relationships>"#;
@@ -187,7 +187,8 @@ const CONTROL_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformat
 /// The control on the frames' slide, which stands after the shapes.
 fn controls() -> String {
     let attrs = r#"name="TextBox1" r:id="rIdControl" imgW="914400" imgH="457200""#;
-    format!("<p:controls>{}</p:controls>", with_fallback("control", "_x0000_s1028", attrs, "", "rIdTyped"))
+    let picture = preview(r#"id="9" name="TextBox1""#, "rIdTyped");
+    format!("<p:controls>{}</p:controls>", with_fallback("control", "1028", attrs, "", &picture))
 }
 
 /// A table, a chart with a note of its own, `SmartArt`, a workbook as
@@ -214,7 +215,7 @@ fn frames_slide() -> RawSlide {
             "_x0000_s1026",
             r#"name="Worksheet" showAsIcon="1" r:id="rIdOle" imgW="1270000" imgH="1270000" progId="Excel.Sheet.12""#,
             r#"<p:embed followColorScheme="full"/>"#,
-            "rIdSheet",
+            &preview(r#"id="0" name="""#, "rIdSheet"),
         ),
     )
     .replacen(

@@ -106,7 +106,8 @@ pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
     ("the group around all shapes of a slide, which nobody can name", &["spTree/nvGrpSpPr"]),
     ("effects of a background, which has none: PowerPoint writes the list empty", &["bgPr/effectLst"]),
     (
-        "the picture of an embedded object or a control, but for its image, crop, fill, and outline",
+        "the picture of an embedded object or a control, but for its image, crop, fill, and outline, and for the place and \
+         name of a control, which has no frame",
         &["oleObj/pic", "oleObj@imgW", "oleObj@imgH", "control/pic", "control@imgW", "control@imgH"],
     ),
     (
@@ -165,7 +166,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("hf", "sldNum=1 hdr=1 ftr=1 dt=1"),
     ("bgPr", "shadeToTitle=0"),
     ("sld sldLayout", "showMasterPhAnim=1"),
-    ("cNvPr", "descr= title="),
+    ("cNvPr", "descr= title= hidden=0"),
     ("nvPr", "isPhoto=0"),
     ("ph", "orient=horz hasCustomPrompt=0"),
     ("sp", "useBgFill=0 macro= textlink="),
@@ -852,8 +853,8 @@ fn join(path: &str, name: &str) -> String {
 /// they mean.
 fn plain<'n>(parent: &str, name: &'n str) -> &'n str {
     match (parent, name) {
-        ("cNvPr", "descr") => "altText",
-        ("cNvPr", "title") => "altTitle",
+        ("cNvPr" | "control", "descr") => "altText",
+        ("cNvPr" | "control", "title") => "altTitle",
         (_, "kern") => "kerning",
         (_, "effectLst") => "effects",
         (_, name) => name,
