@@ -108,10 +108,32 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   doesn't show. 701 of the 719 equal themselves. In 541 pairs of consecutive
   revisions of public decks, nine SmartArts read as another hash. Six now say which
   words and boxes changed, and three, whose connections only stood in another order
-  in the file, say nothing.
+  in the file, say nothing. A review before the push found what those edits, made
+  one at a time, had not: an axis that changed along with the chart's kind, two
+  boxes merged into one, a colour said to be gone that the box still had, numbers
+  that another program writes with more digits, and files of 70 KB that took
+  450 MB or 19 s.
+
+- The command line and PowerPoint (item 5 of the list below as it was). A deck
+  with 248 groups in one another no longer ends the program on Windows. Where a
+  report goes is checked before a deck is read. A new one gets its name once it is
+  complete, and one that `--force` replaces stays the same file, with its rights.
+  Each warning and error says which of the two decks it is about. PowerPoint draws
+  slide by slide with macros off, for one run at a time. pptdif asks again while
+  PowerPoint is busy, closes only what it opened, and names a copy that it had to
+  leave behind. The tests run the scripts against a stand-in: nobody has run them
+  with PowerPoint yet ("Waiting for Windows" below).
 
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
-order. What is said here on how to fix them is decided, but not yet tried.
+order, and 2b, which the review of item 1 and the revisions of public decks
+found. What is said here on how to fix them is decided, but not yet tried.
+
+- 2b. **What takes effect.** A shape's style gives its text a font and a colour,
+  and the presentation's default style gives a table's cells their size: both show
+  as values before and after. `--tolerance` covers every length. Four kinds of
+  small files no longer take seconds or 150 MB. What programs write and nobody can
+  see goes: a transition without an effect, the colour of a bullet that isn't
+  there, a font for letters that the paragraph lacks.
 
 3. **Pairing** (20 to 24, 28, 31, 32, 35, 55). A shape's text or picture found once
    on each side pairs ahead of an id and name that say otherwise. Shapes without
@@ -127,14 +149,7 @@ order. What is said here on how to fix them is decided, but not yet tried.
    its title, kind, and figures. xldif has the rest to follow: a policy that
    lets only the report's own script run, a bound on its size that says what was
    left out, and `scripts/report_check.py`, which runs it in a browser. Tags are
-   placed over a grid of taken places, not against each other. The library gives
-   warnings as data, and the command line and the report each word them.
-5. **The command line, deep nesting, and PowerPoint** (34, 38 to 41, 47 to 50).
-   Commands run on a thread with a 16 MB stack, as docdif's do. The output path
-   is checked before the comparison and replaced in one step. Warnings say
-   `base` or `other`. The copy PowerPoint opens keeps its extension, macros are
-   off, the limit grows with the number of slides, a slide without an image is
-   drawn schematically by itself, and a copy left behind is named.
+   placed over a grid of taken places, not against each other.
 6. **Tests that would pass while the feature is broken, and docs** (53). Match
    each sentence of comparing.md and each invariant of ARCHITECTURE.md with a
    test, and sample `cargo-mutants`, as xldif did.
