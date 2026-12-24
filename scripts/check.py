@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Repository checks: skill package rules, Rust format/lint/tests, a CLI
-smoke run of the built executable, and reader parity against python-pptx.
+smoke run of the built executable, the licence notices of a release, and
+reader parity against python-pptx.
 
 Usage: python scripts/check.py
 
@@ -131,6 +132,18 @@ def cli_smoke() -> None:
         report.unlink(missing_ok=True)
     if len(errors) == before:
         print("ok   cli smoke")
+
+
+def licence_notices() -> None:
+    """The release workflow can gather the notices of all that pptdif.exe links:
+    a dependency without a licence file shows here, not at a release's tag."""
+    packaged = TARGET / "pptdif-notices.md"
+    shutil.copyfile(ROOT / "LICENSE.md", packaged)
+    proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "notices.py"), str(packaged)])
+    if proc.returncode != 0:
+        fail("licence notices")
+    else:
+        print("ok   licence notices")
 
 
 def private_decks() -> list[Path]:
@@ -264,6 +277,7 @@ def main() -> int:
         check_skill(skill)
     run_cargo()
     cli_smoke()
+    licence_notices()
     parity()
     compare_smoke()
     format_parity()

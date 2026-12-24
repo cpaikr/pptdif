@@ -231,7 +231,10 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - [`scripts/parity.py`](scripts/parity.py) compares each slide's id,
   layout, visibility, notes, and shape counts with python-pptx, an
   independent reader.
+- [`scripts/notices.py`](scripts/notices.py) gathers the licence notices of
+  what `pptdif.exe` links, for the release archive's `LICENSE.md`, and fails
+  when a dependency has none.
 - [`scripts/check.py`](scripts/check.py) runs fmt, clippy, tests, a CLI
-  smoke run, and parity over the public fixtures and, when present, the
-  private corpus, plus a compare smoke run there: self-compares and
-  swapped pairs (counts only).
+  smoke run, the notices, and parity over the public fixtures and, when
+  present, the private corpus, plus a compare smoke run there:
+  self-compares and swapped pairs (counts only).

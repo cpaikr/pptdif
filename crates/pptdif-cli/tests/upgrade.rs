@@ -101,14 +101,22 @@ fn sha256_hex(bytes: &[u8]) -> String {
     })
 }
 
-/// A release archive as the release workflow packs it.
+/// The files the release workflow packs, as its Package step lists and checks
+/// them.
+fn packed_files() -> Vec<&'static str> {
+    let workflow = include_str!("../../../.github/workflows/release.yml");
+    let files = workflow.lines().find_map(|line| line.trim().strip_prefix("files=(")?.strip_suffix(')'));
+    files.expect("the Package step lists its files").split_whitespace().collect()
+}
+
+/// A release archive as the workflow packs it.
 fn archive(root: &str, executable: &[u8]) -> Vec<u8> {
     let options = zip::write::SimpleFileOptions::default();
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.add_directory(format!("{root}/"), options).unwrap();
-    for (name, bytes) in [("pptdif.exe", executable), ("README.md", b"readme"), ("LICENSE.md", b"license")] {
+    for name in packed_files() {
         writer.start_file(format!("{root}/{name}"), options).unwrap();
-        writer.write_all(bytes).unwrap();
+        writer.write_all(if name == "pptdif.exe" { executable } else { b"document" }).unwrap();
     }
     writer.finish().unwrap().into_inner()
 }
@@ -127,6 +135,12 @@ fn envelope(output: &Output, ok: bool) -> Value {
     let value: Value = serde_json::from_slice(&output.stdout).expect("one JSON envelope");
     assert_eq!((&value["ok"], &value["command"]), (&Value::Bool(ok), &Value::from("upgrade")));
     value
+}
+
+/// pptdif 0.0.2 to 0.0.18 upgrade only to an archive of exactly these files.
+#[test]
+fn the_release_workflow_packs_what_released_versions_accept() {
+    assert_eq!(packed_files(), ["pptdif.exe", "README.md", "LICENSE.md"]);
 }
 
 #[test]

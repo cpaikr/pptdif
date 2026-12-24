@@ -44,7 +44,8 @@ Status:
   when PowerPoint reflows them during export.
 - M5 is done: the `pptdif` agent skill (`skills/pptdif`, with evals on the
   invented demo pair) and a release workflow that builds the Windows x64
-  archive when a `v*` tag is pushed. v0.0.1 to v0.0.18 are released.
+  archive, with the C runtime linked in, when a `v*` tag is pushed. v0.0.1
+  to v0.0.18 are released.
 - Update checks (2026-12-06; see "Update checks") first ship in v0.0.2
   (released 2026-12-07). v0.0.1 has neither the check nor a release
   manifest, so its users are never notified. The published v0.0.2
@@ -333,8 +334,9 @@ install anything; `pptdif upgrade` (below) does, on request.
   go through the Windows system proxy.
 - **Release.** The release workflow writes `release-manifest.json`
   (version, tag, source revision, one `{target, archive, sha256}` per
-  archive) and creates the release as a draft, publishing it once every
-  asset is attached.
+  archive) and creates the release with every asset at once, which `gh`
+  publishes only when all are attached. It takes a tag only when it is a
+  plain version on `main`, as a prerelease here would break every check.
 
 ## Upgrade
 
@@ -364,7 +366,9 @@ only the releases after v0.0.18.
   rests on these checks and the maintainer-only release workflow.
 - **What released versions accept.** v0.0.2 to v0.0.18 upgrade only to an
   archive of exactly `pptdif.exe`, `README.md`, and `LICENSE.md`, under the
-  name the manifest gives. So the release workflow packs these three.
+  name the manifest gives. So the release workflow packs these three, and
+  `scripts/notices.py` appends the licence notices to the packaged
+  `LICENSE.md` where a file of their own would stop every upgrade.
 - **Replacement.** Stage beside the executable as `.pnew.exe`, no longer
   than `pptdif.exe`, since Windows starts no program whose path has 260
   characters; refuse when its canonical path leaves the directory (a

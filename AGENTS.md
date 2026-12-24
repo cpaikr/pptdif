@@ -52,22 +52,28 @@
 ## Release
 
 - `.github/workflows/release.yml` builds and publishes the Windows x64
-  archive when a `v*` tag matching the workspace version in `Cargo.toml` is
-  pushed. The workspace version is the version authority. The workflow runs
-  only for tags pushed by `sjunepark` (the maintainer); change the `if:` on
-  its `verify` and `build` jobs to add others. Never push tags or create
-  releases as part of ordinary implementation work.
+  archive when a tag `v<x>.<y>.<z>` is pushed for a commit of `main` whose
+  workspace version in `Cargo.toml` it names. The workspace version is the
+  version authority. The workflow runs only for tags pushed by `sjunepark`
+  (the maintainer); change the `if:` on its `verify` and `build` jobs to add
+  others. Never push tags or create releases as part of ordinary
+  implementation work.
 - To release: set the version in `Cargo.toml`, run `cargo update
   --workspace` so `Cargo.lock` carries it (the workflow builds with
   `--locked`), commit both, then push the `v*` tag for that commit.
 - The workflow publishes only after `ci.yml` passes on the tagged commit on
   every CI platform. If they fail, nothing is published. Rerun a runner
   failure; otherwise fix the cause and release a new version.
+- The archive holds exactly `pptdif.exe`, `README.md`, and `LICENSE.md`,
+  because v0.0.2 to v0.0.18 upgrade to nothing else. So `scripts/notices.py`
+  appends the notices of everything the executable links to the packaged
+  `LICENSE.md`.
 
 ## Validation
 
 - `python scripts/check.py` runs skill package checks, `cargo fmt`, `clippy`
-  (pedantic, warnings denied), `test`, a CLI smoke run, and reader parity
-  against python-pptx on the public fixtures and, when `fixtures/private/`
-  exists, the private corpus (counts only).
+  (pedantic, warnings denied), `test`, a CLI smoke run, `scripts/notices.py`
+  (a dependency without a licence file fails here, not at a release), and
+  reader parity against python-pptx on the public fixtures and, when
+  `fixtures/private/` exists, the private corpus (counts only).
 - Run it after any change to code, the skill, or fixtures.
