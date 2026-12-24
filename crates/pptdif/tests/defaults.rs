@@ -6,43 +6,79 @@ mod common;
 
 use common::{assert_mirrors, compare, count, edited, read, said};
 use pptdif::model::Presentation;
-use pptdif_fixtures::{RawDeck, RawSlide, everything, members, placeholder_def, stored, table};
+use pptdif_fixtures::{RawDeck, RawSlide, charts, everything, members, placeholder_def, stored, table};
 
 /// The defaults and the attributes that are true or false, taken from the
 /// schemas and written apart from what the reader goes by.
 const SCHEMA: &str = include_str!("defaults.txt");
 
-/// The attributes of `element` in [`SCHEMA`], each with its default.
-fn attributes(element: &str) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
-    let name = if element.starts_with("lvl") { "lvlNpPr" } else { element }.to_owned();
+/// The attributes of `element` in [`SCHEMA`], each with its default. The
+/// elements of slides are there without a prefix.
+fn attributes(element: &str, parent: &str) -> impl Iterator<Item = (&'static str, Option<&'static str>)> {
+    let own = |name: &str| {
+        let name = name.strip_prefix("a:").or_else(|| name.strip_prefix("p:")).unwrap_or(name);
+        if name.starts_with("lvl") { "lvlNpPr" } else { name }.to_owned()
+    };
+    let name = own(element);
+    let inside = format!("{parent}/{}", name.rsplit(':').next().unwrap());
     let lines = SCHEMA.lines().filter_map(|line| line.split_once(": "));
     lines
-        .filter(move |(elements, _)| elements.split(' ').any(|e| e == name))
+        .filter(move |(elements, _)| elements.split(' ').any(|e| e == name || e == inside))
         .flat_map(|(_, attributes)| attributes.split_whitespace())
         .map(|a| a.split_once('=').map_or((a, None), |(name, value)| (name, Some(value))))
 }
 
-/// The part with every attribute that `written` takes written out where an
-/// element leaves it out, and with `true` and `false` where it says `1` and
-/// `0`. Each place is named to `written` as `element@attribute`.
-fn spelled_out(xml: &str, written: &mut dyn FnMut(&str) -> bool) -> String {
+/// Two ways to write a part that say the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    /// Every default where an element leaves it out, and `true` and `false`
+    /// where it says `1` and `0`.
+    WrittenOut,
+    /// No attribute that says its default.
+    LeftOut,
+}
+
+/// The part written this way at the places that `takes` takes, each named as
+/// `element@attribute`.
+fn rewritten(xml: &str, way: Way, takes: &mut dyn FnMut(&str) -> bool) -> String {
     let mut out = String::new();
+    let mut open: Vec<&str> = Vec::new();
     for (i, piece) in xml.split('<').enumerate() {
         let (tag, rest) = piece.split_once('>').unwrap_or((piece, ""));
         let name = tag.split([' ', '/', '\n', '\r', '\t']).next().unwrap();
+        let is_empty = tag.ends_with('/');
         let mut tag = tag.to_owned();
-        if let Some(element) = name.strip_prefix("a:").or_else(|| name.strip_prefix("p:")) {
-            for (attribute, default) in attributes(element) {
-                let place = format!("{element}@{attribute}");
+        if name.contains(':') {
+            for (attribute, default) in attributes(name, open.last().unwrap_or(&"")) {
+                let place = format!("{name}@{attribute}");
                 let has = |value: &str| format!(r#" {attribute}="{value}""#);
-                if !tag.contains(&format!(" {attribute}=")) {
-                    if let Some(default) = default.filter(|_| written(&place)) {
+                let spelled = |value: &str| match value {
+                    "true" => vec![has("true"), has("1")],
+                    "false" => vec![has("false"), has("0")],
+                    value => vec![has(value), has(value.trim_end_matches('%'))],
+                };
+                let is_there = tag.contains(&format!(" {attribute}="));
+                match (way, default) {
+                    (Way::WrittenOut, Some(default)) if !is_there && takes(&place) => {
                         tag.insert_str(name.len(), &has(default));
                     }
-                } else if default.is_none_or(|d| d == "true" || d == "false") && written(&place) {
-                    tag = tag.replace(&has("1"), &has("true")).replace(&has("0"), &has("false"));
+                    (Way::WrittenOut, None | Some("true" | "false")) if is_there && takes(&place) => {
+                        tag = tag.replace(&has("1"), &has("true")).replace(&has("0"), &has("false"));
+                    }
+                    (Way::LeftOut, Some(default)) => {
+                        let said = spelled(default).into_iter().find(|said| tag.contains(said.as_str()));
+                        if let Some(said) = said.filter(|_| takes(&place)) {
+                            tag = tag.replace(&said, "");
+                        }
+                    }
+                    _ => {}
                 }
             }
+        }
+        if tag.starts_with('/') {
+            open.pop();
+        } else if !is_empty && i > 0 && !name.starts_with(['?', '!']) {
+            open.push(name);
         }
         out.push_str(if i == 0 { "" } else { "<" });
         out.push_str(&tag);
@@ -52,53 +88,62 @@ fn spelled_out(xml: &str, written: &mut dyn FnMut(&str) -> bool) -> String {
     out
 }
 
-/// The deck with what `written` takes written out in all its parts.
-fn all_spelled_out(deck: &[(String, Vec<u8>)], written: &mut dyn FnMut(&str) -> bool) -> Presentation {
-    let parts = ["ppt/slides/", "ppt/slideLayouts/", "ppt/slideMasters/", "ppt/theme/theme"];
+/// The deck with what `takes` takes written this way in all its parts.
+fn all_rewritten(deck: &[(String, Vec<u8>)], way: Way, takes: &mut dyn FnMut(&str) -> bool) -> Presentation {
+    let parts = [
+        "ppt/presentation.xml",
+        "ppt/tableStyles.xml",
+        "ppt/slides/slide",
+        "ppt/slideLayouts/slideLayout",
+        "ppt/slideMasters/slideMaster",
+        "ppt/theme/theme",
+        "ppt/charts/",
+        "ppt/drawings/drawing",
+    ];
     let mut deck = deck.to_vec();
     for (name, content) in &mut deck {
-        let whole = name.contains("/_rels/") || name.contains("themeOverride");
-        if (parts.iter().any(|p| name.starts_with(p))
-            || name == "ppt/presentation.xml"
-            || name == "ppt/tableStyles.xml")
-            && !whole
-        {
-            *content = spelled_out(std::str::from_utf8(content).unwrap(), written).into_bytes();
+        if !name.contains("/_rels/") && parts.iter().any(|part| name.starts_with(part)) {
+            *content = rewritten(std::str::from_utf8(content).unwrap(), way, takes).into_bytes();
         }
     }
     pptdif::read_bytes(stored(&deck)).unwrap()
 }
 
 #[test]
-fn a_default_written_out_is_no_difference() {
+fn a_default_written_out_or_left_out_is_no_difference() {
     let saved = |name: &str| std::fs::read(format!("{}/../../fixtures/powerpoint/{name}", env!("CARGO_MANIFEST_DIR")));
     let decks = [
         ("powerpoint-saved.pptx", saved("powerpoint-saved.pptx").unwrap()),
         ("powerpoint-styled.pptx", saved("powerpoint-styled.pptx").unwrap()),
         ("everything", everything().to_bytes()),
+        ("charts", charts().to_bytes()),
     ];
+    let mut tried = [0; 2];
     for (name, bytes) in decks {
         let deck = members(&bytes);
         let read = pptdif::read_bytes(bytes).unwrap();
-        let mut places = Vec::new();
-        let all = all_spelled_out(&deck, &mut |place| {
-            places.push(place.to_owned());
-            true
-        });
-        places.sort_unstable();
-        places.dedup();
-        assert!(places.len() > 100, "{name} leaves out {places:?}");
-        if count(&compare(&read, &all)) == 0 {
-            continue;
+        for way in [Way::WrittenOut, Way::LeftOut] {
+            let mut places = Vec::new();
+            let all = all_rewritten(&deck, way, &mut |place| {
+                places.push(place.to_owned());
+                true
+            });
+            places.sort_unstable();
+            places.dedup();
+            tried[usize::from(way == Way::LeftOut)] += places.len();
+            if count(&compare(&read, &all)) == 0 {
+                continue;
+            }
+            // Which of them it is takes a comparison for each.
+            let listed: Vec<_> = places
+                .iter()
+                .map(|place| (place, said(&compare(&read, &all_rewritten(&deck, way, &mut |p| p == place)))))
+                .filter(|(_, said)| !said.is_empty())
+                .collect();
+            panic!("{name}, {way:?}, lists what it said already: {listed:#?}");
         }
-        // Which of them it is takes a comparison for each.
-        let listed: Vec<_> = places
-            .iter()
-            .map(|place| (place, said(&compare(&read, &all_spelled_out(&deck, &mut |p| p == place)))))
-            .filter(|(_, said)| !said.is_empty())
-            .collect();
-        panic!("{name} lists what it said already: {listed:#?}");
     }
+    assert!(tried[0] > 600 && tried[1] > 30, "{tried:?}");
 }
 
 const SLIDE: &str = "ppt/slides/slide1.xml";

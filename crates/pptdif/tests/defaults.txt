@@ -71,3 +71,50 @@ lin: scaled
 link: updateAutomatic
 seq: concurrent
 stSnd: loop
+
+# The elements of charts and of shapes drawn on them, and of the newer charts
+# as MS-ODRAWXML has them, with their prefix. `c:lineChart/marker` is only the
+# marker in a line chart.
+c:applyToEnd c:applyToFront c:applyToSides c:auto c:autoTitleDeleted c:autoUpdate c:bubble3D c:chartObject c:data c:date1904 c:delete c:dispEq c:dispRSqr c:formatting c:invertIfNegative c:lineChart/marker c:noEndCap c:noMultiLvlLbl c:overlay c:plotVisOnly c:rAngAx c:roundedCorners c:selection c:showBubbleSize c:showCatName c:showDLblsOverMax c:showHorzBorder c:showKeys c:showLeaderLines c:showLegendKey c:showNegBubbles c:showOutline c:showPercent c:showSerName c:showVal c:showVertBorder c:smooth c:userInterface c:varyColors c:wireframe: val=true
+c:area3DChart/grouping c:areaChart/grouping c:line3DChart/grouping c:lineChart/grouping c:radarStyle: val=standard
+c:bar3DChart/grouping c:barChart/grouping: val=clustered
+c:barDir: val=col
+c:baseTimeUnit c:majorTimeUnit c:minorTimeUnit: val=days
+c:bubbleScale c:depthPercent c:hPercent c:lblOffset: val=100%
+c:builtInUnit: val=thousands
+c:dispBlanksAs: val=zero
+c:errBarType: val=both
+c:errValType: val=fixedVal
+c:firstSliceAng c:rotX c:rotY: val=0
+c:gapDepth c:gapWidth: val=150%
+c:hMode c:wMode c:xMode c:yMode: val=factor
+c:holeSize: val=10%
+c:layoutTarget: val=outer
+c:legendPos: val=r
+c:majorTickMark c:minorTickMark: val=cross
+c:numFmt: sourceLinked
+c:ofPieType: val=pie
+c:orientation: val=minMax
+c:overlap: val=0%
+c:period c:trendline/order: val=2
+c:perspective: val=30
+c:scatterStyle: val=marker
+c:secondPieSize: val=75%
+c:shape: val=box
+c:size: val=5
+c:sizeRepresents: val=area
+c:splitType: val=auto
+c:tickLblPos: val=nextTo
+c:trendlineType: val=linear
+cdr:cxnSp cdr:graphicFrame: fPublished=false
+cdr:pic: fPublished=false macro=
+cdr:sp: fLocksText=true fPublished=false
+cx:axis cx:series: hidden=0
+cx:chart/title: align=ctr overlay=0 pos=t
+cx:chartSpace: fallbackImg= featureList= version=0.0
+cx:dataLabel/visibility cx:dataLabels/visibility: categoryName seriesName value
+cx:externalData: autoUpdate
+cx:layoutPr/visibility: connectorLines meanLine meanMarker nonoutliers outliers
+cx:legend: align=ctr overlay=0 pos=r
+cx:numFmt: sourceLinked
+cx:valueColorPositions: count=2
