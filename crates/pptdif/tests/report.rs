@@ -6,7 +6,7 @@ use common::{compare, deck, edited, read, saved};
 use pptdif::diff::Kind;
 use pptdif::html::{Images, Report, SlideImage, TableLayout, render};
 use pptdif::model::{Presentation, Warning};
-use pptdif_fixtures::{RawSlide, content_slide, everything, paragraphs_shape, placed_box, text_shape};
+use pptdif_fixtures::{RawSlide, content_slide, everything, paragraphs_shape, placed_box, smartart, text_shape};
 
 const INCH: i64 = 914_400;
 
@@ -261,6 +261,32 @@ fn properties_and_the_deck_have_korean_names() {
     let labels = labels(&render(&c, &a, &saved("powerpoint-saved.pptx"), &Report::default()));
     let own_terms: Vec<&String> = labels.iter().filter(|l| l.starts_with(|c: char| c.is_ascii())).collect();
     assert_eq!(own_terms, ["hf", "kinsoku", "showSpecialPlsOnTitleSld"]);
+}
+
+/// The text of a `SmartArt` is drawn in its frame, box by box, and marked like
+/// any other.
+#[test]
+fn smartart_is_drawn_as_its_text() {
+    const DATA: &str = "ppt/diagrams/data1.xml";
+    let edits = [
+        (DATA, "Runs the port", "Runs the old port"),
+        (DATA, "00AAFF", "0055FF"),
+        (DATA, r#"custScaleX="150000""#, r#"custScaleX="50000""#),
+        (DATA, r#"<a:ln w="12700"/>"#, r#"<a:ln w="38100"/>"#),
+        (DATA, "layout/orgChart1", "layout/hierarchy1"),
+        (DATA, "colors/accent1_2", "colors/accent2_1"),
+    ];
+    let (a, b) = (read(&smartart()), pptdif::read_bytes(edited(&smartart(), &edits)).unwrap());
+    let html = render(&compare(&a, &b), &a, &b, &Report::default());
+    let boxes = html.split(r#"class="shape k-diagram"#).skip(1).filter_map(|shape| shape.split("</div>").next());
+    let people: Vec<&str> = boxes.filter(|shape| shape.contains("Harbour master")).collect();
+    assert!(people.len() == 2 && people.iter().all(|shape| shape.contains(">Clerk</p>")), "{html}");
+    assert!(people[0].contains(">Runs the port</p>"), "{}", people[0]);
+    assert!(people[1].contains(">Runs the <mark>old </mark>port</p>"), "{}", people[1]);
+    let labels: Vec<String> = labels(&html).into_iter().collect();
+    let expected =
+        ["SmartArt 레이아웃", "SmartArt 색", "상자 6 rootText 너비 배율", "상자 윗상자와의 연결선 선", "상자 채우기"];
+    assert_eq!(labels, expected);
 }
 
 /// A renamed shape or another layout is formatting in the report, unless
