@@ -244,6 +244,10 @@ const EXCUSED: &[(&str, &[&str])] = &[
             "notes: sp/nvSpPr/*",
         ],
     ),
+    (
+        "how notes are formatted, and the pictures and shapes on a notes page, but for their text",
+        &["notes: p/pPr/*", "notes: r/rPr/*", "notes: pic/*", "notes: sp/spPr/*"],
+    ),
     ("the slide's size says it", &["sldSz@type"]),
     (
         "the number, date, and picture of a notes page",

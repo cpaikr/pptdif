@@ -612,6 +612,34 @@ fn every_file_of_a_kind_pptdif_does_not_know_is_compared() {
     }
 }
 
+/// What comparing.md says of these: how notes pages and handouts look, how
+/// the show runs, prints, and is viewed, what other programs stored, who
+/// edited what, the slide library, and what PowerPoint 2007 draws.
+#[test]
+fn parts_that_do_not_count_are_not_listed() {
+    const KINDS: [&str; 11] = [
+        "notesMaster",
+        "handoutMaster",
+        "presProps",
+        "viewProps",
+        "printerSettings",
+        "tags",
+        "customXml",
+        "changesInfo",
+        "revisionInfo",
+        "slideUpdateInfo",
+        "vmlDrawing",
+    ];
+    let with = |kind: &'static str, content: &str| {
+        let slide = titled("").part("rIdW", kind, "other/part1.xml", content.as_bytes());
+        read(&RawDeck::new().slide(slide).presentation_rel(kind, "other/part1.xml"))
+    };
+    for kind in KINDS {
+        assert_eq!(said(&compare(&with(kind, "<a/>"), &with(kind, "<b/>"))), [""; 0], "{kind}");
+    }
+    assert_eq!(said(&compare(&with("widget", "<a/>"), &with("widget", "<b/>"))).len(), 2);
+}
+
 #[test]
 fn a_changed_picture_or_master_shape_never_reads_the_same_on_both_sides() {
     let one = |bytes: &[u8]| deck(vec![titled(&picture(4, "Pier")).part("rIdImg", "image", "media/image1.png", bytes)]);

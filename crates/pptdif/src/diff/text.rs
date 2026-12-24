@@ -1,5 +1,6 @@
 //! What two paired paragraphs differ in besides their words: the links on
-//! them, and the formatting of what both say.
+//! them, and the formatting of what both say and of words that gave way to
+//! others.
 
 use std::borrow::Cow;
 use std::collections::HashMap;

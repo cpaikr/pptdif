@@ -428,6 +428,9 @@ fn comments_slide() -> RawSlide {
         .part("rIdImg", "image", "media/image1.png", b"a picture")
 }
 
+/// The picture on the notes page.
+const NOTES_RELS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>"#;
+
 /// The deck described above.
 pub fn everything() -> RawDeck {
     let title_def = |id: u32, text_box: &str, body: &str| {
@@ -505,6 +508,12 @@ pub fn everything() -> RawDeck {
                 .replacen("</p:cSld>", own, 1)
         })
         .edit_part("ppt/slides/slide3.xml", |xml| xml.replacen("</p:spTree>", &format!("</p:spTree>{}", controls()), 1))
+        .text_part("ppt/notesSlides/_rels/notesSlide4.xml.rels", NOTES_RELS)
+        .edit_part("ppt/notesSlides/notesSlide4.xml", |xml| {
+            let formatted = r#"<a:p><a:pPr algn="ctr"/><a:r><a:rPr b="1"/>"#;
+            let sketch = [crate::picture(3, "Sketch"), crate::placed_box(4, "Label", "The crane", (0, 0, 914_400, 300_000), "<a:grpFill/>")];
+            xml.replacen("<a:p><a:r>", formatted, 1).replacen("</p:spTree>", &format!("{}</p:spTree>", sketch.concat()), 1)
+        })
         .edit_part("ppt/comments/comment2.xml", |xml| {
             xml.replacen(r#"idx="1""#, r#"dt="2026-01-05T09:00:00.000" idx="1""#, 1)
         })

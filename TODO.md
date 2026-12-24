@@ -8,7 +8,8 @@ holds what is left. Remove an item when it lands.
 - **Formatting not resolved:** what a table style gives each cell (a changed
   style, option, or background is one change on the table). A shape style
   (`p:style`) compares as written: what the theme gives for it is not
-  resolved.
+  resolved, except for its line, and that only to tell whether what a shape
+  writes about its line says anything new.
 - **Alignment on real decks.** Check inferred pairs across more templates
   and languages, especially repeated tables, split slides and decks where
   unrelated slides share the same header or logo. Check multi-level
@@ -145,8 +146,19 @@ ECMA-376 gives them):
   list in `node.rs`;
 - legacy comment lists (`p:cmLst`, one `p:cm` each, a reply marked by
   `p15:threadingInfo/p15:parentCm`); only modern comments were observed;
-- video and audio pictures (`videoFile`, `audioFile`, `p14:media`), embedded
-  objects (`p:oleObj`), and ink (`p14:contentPart`);
+- video and audio pictures (`videoFile`, `audioFile`, `p14:media`), and ink
+  (`p14:contentPart`);
+- embedded objects (`p:oleObj`) and ActiveX controls (`p:control`), with the
+  picture in the element (2010) or in a VML drawing, under the shape id that
+  `spid` names (2007). Public decks that PowerPoint saved have both forms (111
+  objects and controls in 29 decks have the first, 17 objects the second), but
+  no fixture has either;
+- zooms, which name slides and sections by their ids (`sldZmObj`,
+  `sectionZmObj`, `summaryZm`), and links that start a custom show
+  (`ppaction://customshow?id=`);
+- the password to modify a deck (`p:modifyVerifier`);
+- that a line without a fill, after the theme's, isn't drawn whatever its width
+  and dash, and that lines join round where nothing says how;
 - transitions (`p:transition`), and a slide's or layout's own colour map
   (`a:overrideClrMapping`);
 - links (`a:hlinkClick`, `a:hlinkHover`, `a:hlinkMouseOver`): the actions for another slide

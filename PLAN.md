@@ -87,6 +87,12 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   that python-pptx can save again equal the copy (it drops links from the last).
   8,669 places of theirs that our fixtures lack were changed one at a time:
   nothing crashed, and what went unsaid is on the list or doesn't show.
+  A review before the push found what those edits had not: differences that went
+  unsaid (the picture of an embedded object, the formatting of replaced words,
+  what a merged cell spans, where a zoom leads), defaults that were listed where
+  one side wrote them out, and small files that took minutes because they named
+  one part many times. Of 1,190 defaults written out in 40 of the public decks,
+  442 were listed before, and none is now.
 
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
 order. What is said here on how to fix them is decided, but not yet tried.

@@ -46,7 +46,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     model;
   - [node.rs](crates/pptdif/src/node.rs): an element read whole, the one
     function that files what the reader has no field for by its path and
-    value, and the one list of what doesn't count;
+    value, the list of what in it doesn't count, and what attributes say
+    where they are left out;
   - [animation.rs](crates/pptdif/src/animation.rs): a slide's timeline as a
     list of effects, each with the shape it is on;
   - [model.rs](crates/pptdif/src/model.rs): the immutable presentation
@@ -62,7 +63,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   - [inherit.rs](crates/pptdif/src/inherit.rs): each slide shape's
     effective geometry, fill, line, text box, and text formatting, through
     the layout placeholder, the master placeholder and text styles, the
-    default style, and theme fonts;
+    default style, theme fonts, and last what holds where none of them says
+    anything;
   - [chart.rs](crates/pptdif/src/chart.rs): a chart part's cached data
     (kinds, title, series names, categories, values);
   - [diff.rs](crates/pptdif/src/diff.rs): the comparison: slide pairing
@@ -75,7 +77,8 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     [diff/objects.rs](crates/pptdif/src/diff/objects.rs) (geometry, looks,
     pictures, tables, charts, z-order and groups, comments),
     [diff/text.rs](crates/pptdif/src/diff/text.rs) (links on text, and the
-    formatting of what two paragraphs both say),
+    formatting of what two paragraphs both say and of words that gave way to
+    others),
     [diff/deck.rs](crates/pptdif/src/diff/deck.rs) (the deck's settings,
     sections, layouts, masters, themes), and
     [diff/values.rs](crates/pptdif/src/diff/values.rs) (two sets of
@@ -130,10 +133,15 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   far as it goes, such a deck would compare as one with less in it.
 - **No difference goes unsaid.** What the reader has no field for it files by
   path and value (`node::rest`), and the comparison lists each path whose
-  values differ. What may differ without a word is in one list
-  (`node::UNCOUNTED`), which comparing.md gives users in their words.
-  Nothing else in the reader skips content, apart from the four things that
-  list's comment names, such as the fallback of a markup-compatibility block.
+  values differ. What may differ without a word is in two lists, by reason,
+  and comparing.md gives users both in their words: `node::UNCOUNTED` for what
+  is inside the parts the reader opens, and `UNREAD` in reader.rs for parts it
+  doesn't open, by the kind of the relationship that leads to them. A kind that
+  is neither there nor in `FOLLOWED`, the kinds the reader does know, compares as
+  a file. Apart from these the reader skips only the five things that
+  `UNCOUNTED`'s comment names, such as the rest of a markup-compatibility
+  block, and what the package names beside the deck (document properties, a
+  thumbnail).
   Nothing in the comparison drops a difference except what is on neither side
   to see: a line drawn on neither, blank text's formatting, a table style not
   in use. Files inside a deck (pictures, media,
@@ -142,18 +150,34 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   could not read.
 - **No property says the same on both sides.** Where two values that differ
   would read alike, the property says more, down to a hash.
-- **References follow the pairing.** A link to a slide, a custom show, and an
-  effect on a shape hold what they name, not its number or id, so they are
-  the same where the two are a pair.
+- **References follow the pairing.** A link to a slide or a custom show, a zoom,
+  a custom show's slides, and an effect on a shape hold what they name, not its
+  number or id, so they are the same where the two are a pair.
+- **Being there is filed apart from any value.** An element that says something
+  by being there gets a mark that XML can't hold, so it never reads like one
+  whose value is `1`.
+- **A default written out is no difference.** An attribute that nothing else in
+  the deck could give is dropped where it says what the standard says of leaving
+  it out (`node::DEFAULTS`). One that a layout, a list style, or the theme may
+  give gets its default last, after inheritance (inherit.rs), so that it counts
+  where it overrides something. Lines compare as they are drawn, with what the
+  theme's line gives, and one without a fill is no line. Defaults that neither
+  the deck nor the standard gives, such as an outline's own adjustments, are
+  listed.
 - **A part that is named and missing is an error** where the reader would
   open it, like a damaged one. A missing picture, video, or embedded file is a
   difference: PowerPoint opens such a deck.
 - **Equal properties are held once.** Runs, paragraphs, and shapes that say
   the same share one set (`Arc`, through a table kept while reading), so a run
   costs about 200 bytes.
-- **One shape per element.** A markup-compatibility block contributes its
-  first choice; its fallback, which repeats the content for older readers,
-  is skipped. A shape element inside a non-group shape (an OLE frame's
+- **A part is read once.** A few bytes are enough to name a part again, so what
+  is worked out from one (a file's hash, a chart, SmartArt, a theme override, how
+  a slide that links lead to is described) is kept for the next that names it,
+  and what a run inherits for the next one that asks the same.
+- **One shape per element.** A markup-compatibility block contributes its first
+  choice that doesn't ask for VML or the Mac's own drawing (`v`, `ma`), or else
+  its fallback. The rest, which repeats the content for other readers, is
+  skipped. A shape element inside a non-group shape (an OLE frame's
   preview picture) is part of that shape.
 - **No slide text in `inspect`.** Text appears only in commands that ask
   for it.
@@ -167,14 +191,14 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   changes share one.
 - **Fields are not edits.** A field compares by its kind, not the text
   PowerPoint saved for it.
-- **Inherited once.** Formatting and geometry compare as they take
-  effect, but a slide reports them only where what the slide itself writes
-  (its runs, paragraphs, list styles, fill, line, text box, and `xfrm`)
-  differs; what changed in a layout, master, or theme is one change there,
-  not one per slide. In a paragraph whose text changed, formatting compares
-  over the characters its marks call the same. A table's style is one change
-  on the table, never one per cell: what the style gives each cell is not
-  resolved.
+- **Inherited once.** Formatting and geometry compare as they take effect, but
+  a slide reports them only where what the slide itself writes (its runs,
+  paragraphs, list styles, fill, line, text box, and `xfrm`) differs; what
+  changed in a layout, master, or theme is one change there, not one per slide.
+  In a paragraph whose text changed, formatting compares over the characters
+  its marks call the same, and between words that gave way to others, where
+  each side's agree among themselves. A table's style is one change on the
+  table, never one per cell: what the style gives each cell is not resolved.
 - **Pictures by content.** An image compares by a hash of its bytes, so
   the same picture under another part name is no change.
 
@@ -228,6 +252,15 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   edits, each on its own, and expects a change both ways round. Its list of
   what may go unsaid is written apart from the reader's, with a reason for each
   entry, and an entry that excuses nothing fails.
+- [`crates/pptdif/tests/defaults.rs`](crates/pptdif/tests/defaults.rs) writes
+  every default of its own table
+  ([`defaults.txt`](crates/pptdif/tests/defaults.txt)) out in the same three
+  decks and expects no change, and checks that one that turns something off is a
+  change.
+- [`crates/pptdif/tests/embedded.rs`](crates/pptdif/tests/embedded.rs) covers
+  embedded objects and controls as PowerPoint 2010 and 2007 write them, what is
+  named by a number of its own (zooms, sections, custom shows), and that a part
+  named many times is read once.
 - [`crates/pptdif/tests/common/mod.rs`](crates/pptdif/tests/common/mod.rs)
   is where the other test files compare decks. It checks each time that no
   property says the same on both sides.

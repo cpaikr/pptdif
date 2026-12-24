@@ -60,24 +60,24 @@ One that moved may have changed too, so read both texts.
 
 | kind | meaning |
 |---|---|
-| `slide` | a slide added, removed, or moved, or its visibility, layout, `background`, `transition`, `animations`, `colorMap`, or `masterShapes` (whether the master's logo and the like show) changed |
-| `shape` | a shape added or removed, or its kind, name, visibility, z-order, group, `altText`, `link`, or `hoverLink` changed, or what it embeds: an `object` (a workbook), `media`, `ink`, or SmartArt (`diagram`) |
+| `slide` | a slide added, removed, or moved, or its visibility, layout, `background`, `transition`, `animations`, `colorMap`, `masterShapes` (whether the master's logo and the like show), or ActiveX controls (state and picture) changed |
+| `shape` | a shape added or removed, or its kind, name, visibility, z-order, group, `altText`, `link`, or `hoverLink` changed, or what it embeds: an `object` (a workbook, with the picture it shows as `object.preview`), `media`, `ink`, or SmartArt (`diagram`); also where a zoom leads |
 | `text` | a paragraph of a shape's text changed, added, removed, or moved, or a `link` on it; `fields` where a number or date that was typed is now filled in by PowerPoint, or the other way round |
 | `notes` | a paragraph of the speaker notes |
 | `geometry` | position, size (points), rotation, or flip changed beyond `--tolerance`; on a table, its `columnWidths` and `rowHeights` |
-| `format` | formatting of text that both sides say (bold, size, font, colour, alignment, bullets, spacing), in a table cell too; a shape's `outline`, `adjustments`, `fill`, `line`, `effects`, 3-D (`scene3d`, `sp3d`), and `textBox` (margins, anchoring, columns, direction); a table cell's fill, borders, margins, and anchoring (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle` |
-| `table` | a table's row or column added, removed, or moved, a cell's text or merge state; on the table itself, its style (by name), style options (`firstRow`, `bandRow`, ...), or background `fill` |
+| `format` | formatting of text that both sides say, and of words that gave way to others (bold, size, font, colour, alignment, bullets, spacing), in a table cell too; a shape's `outline`, `adjustments`, `fill`, `line`, `effects`, 3-D (`scene3d`, `sp3d`), and `textBox` (margins, anchoring, columns, direction); a table cell's fill, borders, margins, and anchoring (a change in a cell carries its `row` and `column`); another style from the shape gallery shows as `lineStyle`, `fillStyle`, `effectStyle`, and `fontStyle` |
+| `table` | a table's row or column added, removed, or moved, a cell's text, merge state, or `span` (how many columns and rows it covers); on the table itself, its style (by name), style options (`firstRow`, `bandRow`, ...), or background `fill` |
 | `picture` | a picture's `image` (compared by content), crop, recolouring, or transparency |
 | `chart` | a chart's kinds or title, or a series added, removed, reordered, or its categories or values (as the chart last drew them); `chart` where none of these differ and something else in the chart does |
 | `comment` | a comment added, removed, or edited, or its author, replies, or `resolved` |
 
 Deck-level changes are under `objects`, not slides: `deck` (`slideSize`,
-`firstSlideNumber`, `direction`, `embeddedFonts`, `customShows`, `macros`, and
-the `tableStyles` in use), `section` (renamed, added, removed, or holding other
-slides), `layout` and `master` (their background and other settings, an entry
-`placeholder` or `shape` for each shape that differs, text styles, and the
-`defaultTextStyle`), and `theme` (fonts, also by script as in `majorFont.Hang`
-for Korean, colours, and the line, fill, and effect styles).
+`firstSlideNumber`, `direction`, `embeddedFonts`, `customShows`, `macros`,
+`passwordToModify`, and the `tableStyles` in use), `section` (renamed, added,
+removed, or holding other slides), `layout` and `master` (their background and
+other settings, an entry `placeholder` or `shape` for each shape that differs,
+text styles, and the `defaultTextStyle`), and `theme` (fonts, also by script as
+in `majorFont.Hang` for Korean, colours, and the line, fill, and effect styles).
 
 A property pptdif has a plain name for carries it. The rest keep the names of
 the file format as a path, such as `scene3d.camera.prst`; describe those to the
@@ -97,7 +97,11 @@ these, say that pptdif does not report it.
 - **Language and proofing**: the language text is marked with, and spelling marks.
 - **Blank text**: a blank line added or removed, and how blank text and the end
   of a paragraph are formatted, apart from underline, strikethrough, and
-  highlight.
+  highlight. A blank line that has one of these, to sign on for example, counts
+  like a line with text.
+- **The formatting of words that only one side has**: there is nothing to compare
+  it with. Where words gave way to others, a property compares if each side's
+  words agree on it among themselves.
 - **What PowerPoint works out**: how far it shrank text to fit its box, and the
   number or date a field shows.
 - **What matters only while editing**: locks on shapes, guides, tags of add-ins,
@@ -110,13 +114,21 @@ these, say that pptdif does not report it.
   and any formatting in it.
 - **The workbook behind a chart**, and how the chart prints. The chart holds the
   figures it draws, and they compare.
-- **What isn't on a slide**: the look of notes pages and handouts, document
+- **What isn't on a slide**: how speaker notes are formatted, pictures and shapes
+  on a notes page, how notes pages and handouts look otherwise, document
   properties, how the show runs, view and print settings, how a shape prints in
-  black and white, and data that other programs stored in the file.
+  black and white, the record of who edited what, where a slide library has a
+  slide's original, and data that add-ins and other programs stored in the file.
 - **What the file holds twice**: a simpler version of newer content, kept for
-  older versions of PowerPoint.
+  older versions of PowerPoint, and the drawings PowerPoint 2007 used for it. The
+  picture that an embedded object or a control shows compares wherever the file
+  keeps it (image, crop, fill, and outline).
 - **The same value written another way**: a default, or what the layout gives
-  anyway, written down on one side.
+  anyway, written down on one side. This holds for the defaults that the deck or
+  the standard for the file format gives. PowerPoint's own are listed where one
+  side writes them down, though nothing looks different: how round a rounded
+  rectangle starts out (`adjustments: null => "adj=16667"`), the width of a line
+  that names none (`w=9525`), and a gradient's `flip=none`, for example.
 
 ## Judge a change
 

@@ -4,8 +4,9 @@
 //!
 //! Every function here takes from an element what the model has a field
 //! for and files the rest by its path ([`node::rest`]), so no difference is
-//! lost on the way in. What doesn't count is on one list,
-//! [`node::UNCOUNTED`].
+//! lost on the way in. What doesn't count is on two lists:
+//! [`node::UNCOUNTED`] for what is in the parts read here, and [`UNREAD`] for
+//! the parts that aren't.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -176,52 +177,56 @@ struct Listing {
     properties: Format,
 }
 
-/// Relationships that say nothing by being there: the reader follows them,
-/// an id in the XML names them, or what they lead to doesn't count (settings
-/// of the program, notes pages' and handouts' looks, custom XML, the record
-/// of who edited what). What any other leads to is compared as a file.
+/// Relationships that say nothing by being there, since what they lead to
+/// is read, or an id in the XML names it and it compares there. What a
+/// relationship of any other kind leads to is compared as a file, unless it
+/// is in [`UNREAD`].
 const FOLLOWED: &[&str] = &[
     "activeXControlBinary",
     "audio",
     "authors",
-    "changesInfo",
     "chart",
     "chartEx",
     "chartUserShapes",
     "commentAuthors",
     "comments",
     "control",
-    "customXml",
     "diagramColors",
     "diagramData",
     "diagramDrawing",
     "diagramLayout",
     "diagramQuickStyle",
     "font",
-    "handoutMaster",
     "hdphoto",
     "hyperlink",
     "image",
     "media",
     "model3d",
-    "notesMaster",
     "notesSlide",
     "oleObject",
     "package",
-    "presProps",
-    "printerSettings",
-    "revisionInfo",
     "slide",
     "slideLayout",
     "slideMaster",
-    "slideUpdateInfo",
     "tableStyles",
-    "tags",
     "theme",
     "themeOverride",
     "video",
-    "viewProps",
-    "vmlDrawing",
+];
+
+/// Relationships whose parts don't count, by reason: the second of the two
+/// lists of what two decks may differ in without the comparison saying so.
+/// The first is [`node::UNCOUNTED`], for what is inside the parts that are
+/// read. `comparing.md` tells users of these too.
+const UNREAD: &[(&str, &[&str])] = &[
+    ("the notes pages' and handouts' looks", &["notesMaster", "handoutMaster"]),
+    ("how the show runs, view and print settings", &["presProps", "viewProps", "printerSettings"]),
+    ("what add-ins and other programs stored in the file", &["tags", "customXml"]),
+    ("the record of who edited what", &["changesInfo", "revisionInfo"]),
+    ("where the slide library has a slide's original", &["slideUpdateInfo"]),
+    // The picture of an object or a control that is there alone is read, by
+    // the shape id that the object names ([`Reader::drawing`]).
+    ("what PowerPoint 2007 draws in place of newer content", &["vmlDrawing"]),
 ];
 
 /// The most elements and attributes one element is read whole with. A
@@ -622,7 +627,8 @@ impl<R: Read + Seek> Reader<'_, R> {
     /// so all of one kind are one value.
     fn other_parts(&mut self, rels: &Relationships, properties: &mut Format) -> Result<(), Error> {
         let mut kinds: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for rel in rels.iter().filter(|r| !FOLLOWED.contains(&r.kind.as_str())) {
+        let known = |kind: &str| FOLLOWED.contains(&kind) || UNREAD.iter().any(|(_, kinds)| kinds.contains(&kind));
+        for rel in rels.iter().filter(|r| !known(&r.kind)) {
             let shown = self.target(rel)?.to_string();
             kinds.entry(&rel.kind).or_default().push(shown);
         }

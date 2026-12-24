@@ -6,7 +6,8 @@
 //! one element read whole. The reader takes from it what the model has a
 //! field for, and [`rest`] files everything left by path and value, so
 //! that a difference anywhere is a difference in the model. What doesn't
-//! count is in [`UNCOUNTED`] and nowhere else.
+//! count is in [`UNCOUNTED`], apart from whole parts, which the reader
+//! has a list of.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -26,12 +27,14 @@ use crate::model::{Format, Key};
 /// (`cNvPr@id`). `comparing.md` tells users the same in their words, and
 /// `tests/unsaid.rs` holds a list of its own against this one.
 ///
-/// Four things need no entry, since they never get this far: what a markup
+/// Five things need no entry, since they never get this far: what a markup
 /// compatibility block has besides the choice [`Source`] takes, which says
 /// the same to other readers; an extension's `uri`, which names what the
 /// extension holds; what the list of comment authors has besides names
-/// (initials, colours, accounts); and the table style that new tables get.
-/// Whole files that aren't read are on the reader's list, `FOLLOWED`.
+/// (initials, colours, accounts); the table style that new tables get; and
+/// everything on a notes page but its text: how that is formatted, and the
+/// page's pictures and shapes. Parts that aren't read at all are on the
+/// reader's list, `UNREAD`.
 pub(crate) const UNCOUNTED: &[(&str, &[&str])] = &[
     (
         "ids, and what PowerPoint notes for itself",
