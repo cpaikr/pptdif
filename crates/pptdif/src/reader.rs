@@ -22,7 +22,7 @@ use crate::inherit::{NO_SPACE, TEXT_BOX_DEFAULTS};
 use crate::model::{
     CUSTOM_SHOWS, Cell, Chart, Comment, DeckFormat, Format, Geometry, Image, LayoutDef, LevelStyle, Levels, Line,
     Master, MasterDef, NO_FILL, Page, Paragraph, Placeholder, Presentation, Run, RunKind, Section, Shape, ShapeKind,
-    ShapeStyle, Size, Slide, TABLE_OPTIONS, THEME_COLORS, Table, TableStyle, Template, Theme, Warning,
+    ShapeStyle, Size, Slide, TABLE_OPTIONS, THEME_COLORS, Table, TableStyle, Template, Theme,
 };
 use crate::node::{self, Attribute, File, FileContent, Hash, Node, Reference, Source, Target, settled};
 use crate::{Error, ErrorCode, animation};
@@ -298,7 +298,7 @@ struct Reader<'p, R> {
     /// The table styles, by GUID in upper case, that dash a border, double it,
     /// or give it anything else that a cell can turn off.
     ornate_styles: HashSet<String>,
-    /// Files that are there and could not be read.
+    /// As in [`Presentation::unread`].
     unread: Vec<String>,
 }
 
@@ -616,11 +616,6 @@ impl<R: Read + Seek> Reader<'_, R> {
         self.other_parts(&rels, &mut listing.properties)?;
         self.budget.take_n(listing.properties.len())?;
 
-        let mut warnings = Vec::new();
-        if !self.unread.is_empty() {
-            let message = format!("pptdif does not compare what it cannot read: {}", self.unread.join(", "));
-            warnings.push(Warning { code: "not_compared", message });
-        }
         Ok(Presentation {
             format,
             slide_size: listing.slide_size,
@@ -630,7 +625,7 @@ impl<R: Read + Seek> Reader<'_, R> {
             table_styles,
             masters,
             template: std::mem::take(&mut self.template),
-            warnings,
+            unread: std::mem::take(&mut self.unread),
         })
     }
 

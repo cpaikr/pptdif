@@ -231,6 +231,11 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   result, or the exit status. The only one is `update_available`: a newer
   release is known. What went wrong with a check shows only in
   `pptdif version --check`, under `releaseCheck.problems`.
+- A warning is `{code, message}`, with `deck` (`base` or `other`) where it is
+  about one of two decks. The library says what happened as data;
+  [warnings.rs](crates/pptdif-cli/src/warnings.rs) words it here, and the HTML
+  report words it for its own readers. An error met while one of two decks is
+  read names the deck.
 - Exit 0 means `ok: true`; 1 is an execution failure with a stable
   `error.code` (`file_not_found`, `invalid_archive`, `unsupported_format`,
   `invalid_xml`, `invalid_argument`, `output_exists`, `io_error`, and
@@ -313,7 +318,7 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - [`crates/pptdif/tests/report.rs`](crates/pptdif/tests/report.rs) checks
   the report is one self-contained document holding every pair and change,
   escaped, with changes marked on both slides (shapes, changed words,
-  table cells) and images under the tints, slides in the later deck's order, and warnings in Korean; the
+  table cells) and images under the tints, slides in the later deck's order, and what was not compared or not drawn, in Korean; the
   CLI tests cover `-o`, `--force`, and never replacing a deck. The report
   was checked in a browser on the demo pair
   (`cargo run -p pptdif-fixtures --example write_demo -- DIR`) and on an

@@ -39,7 +39,8 @@ reporting: `not_compared` names what `inspect` and `text` don't show
 (embedded objects, media, ink, animations, custom shows, macros), or a file
 in a deck that `compare` could not read, and `alignment_fallback` says a
 pairing ran out of work and may be imperfect, or that a table over a
-million cells was compared as a whole.
+million cells was compared as a whole. `deck` on a warning says which of two
+decks it is about, `base` or `other`.
 A comparison may also carry an `advisories` entry, `update_available`: a
 newer pptdif is out. It says nothing about the decks and never changes the
 result. Mention it to the user after the result and see

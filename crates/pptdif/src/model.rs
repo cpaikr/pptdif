@@ -535,12 +535,6 @@ pub struct Master {
     pub layouts: Vec<Option<Arc<str>>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Warning {
-    pub code: &'static str,
-    pub message: String,
-}
-
 /// One outline level's defaults in a list style (`a:lvlNpPr`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LevelStyle {
@@ -634,8 +628,9 @@ pub struct Presentation {
     pub table_styles: BTreeMap<String, TableStyle>,
     pub masters: Vec<Master>,
     pub template: Template,
-    /// What the reader could not read and went on without.
-    pub warnings: Vec<Warning>,
+    /// Files inside the deck that could not be read, by the names of their
+    /// parts. The reader went on without them.
+    pub unread: Vec<String>,
 }
 
 impl Shape {

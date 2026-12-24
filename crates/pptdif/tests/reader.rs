@@ -16,7 +16,7 @@ fn slides_read_in_show_order_with_their_layouts() {
     assert_eq!(deck.masters.len(), 1);
     let names: Vec<Option<&str>> = deck.masters[0].layouts.iter().map(|l| l.as_deref()).collect();
     assert_eq!(names, [Some("Title Slide"), Some("Title and Content")]);
-    assert!(deck.warnings.is_empty());
+    assert!(deck.unread.is_empty());
 }
 
 #[test]
@@ -84,11 +84,8 @@ fn graphic_frames_take_their_kind_from_the_graphic_data() {
         ]
     );
     assert_eq!(deck.slides[0].shapes[3].name, "Object 4");
-    let warning = &not_shown(&deck).unwrap();
-    assert_eq!(warning.code, "not_compared");
-    assert!(!warning.message.contains("SmartArt"), "`text` shows its text: {}", warning.message);
-    assert!(warning.message.contains("1 embedded or linked object"), "{}", warning.message);
-    assert!(warning.message.contains("1 other graphic frame"), "{}", warning.message);
+    // `text` shows what a SmartArt says.
+    assert_eq!(not_shown(&deck), ["1 embedded or linked object", "1 other graphic frame"]);
 }
 
 #[test]
@@ -112,7 +109,7 @@ fn hidden_slides_notes_comments_and_animations() {
     let (a, b) = (&deck.slides[0], &deck.slides[1]);
     assert!(a.notes.is_some() && !a.hidden && a.comments.is_empty() && !a.page.is_animated());
     assert!(b.notes.is_none() && b.hidden && b.comments.len() == 2 && b.page.is_animated());
-    assert!(not_shown(&deck).unwrap().message.contains("1 slide's animations"));
+    assert!(not_shown(&deck).contains(&"1 slide's animations".to_owned()));
 }
 
 #[test]
@@ -140,7 +137,7 @@ fn macro_enabled_decks_and_their_macros_are_named() {
         .slide(RawSlide::new(0, ""))
         .presentation_xml(r#"<p:custShowLst><p:custShow name="Short" id="0"><p:sldLst/></p:custShow></p:custShowLst>"#);
     let read = read_bytes(custom.to_bytes()).unwrap();
-    assert!(not_shown(&read).unwrap().message.contains("custom shows"));
+    assert!(not_shown(&read).contains(&"custom shows".to_owned()));
 }
 
 #[test]
@@ -190,10 +187,7 @@ fn media_ink_and_macros_are_named_as_not_shown() {
     let kinds: Vec<ShapeKind> = read.slides[0].shapes.iter().map(|s| s.kind).collect();
     assert_eq!(kinds, [ShapeKind::Picture, ShapeKind::Ink]);
     assert!(read.slides[0].shapes[0].media);
-    let message = not_shown(&read).unwrap().message;
-    for part in ["1 video or audio clip", "1 ink drawing", "VBA macros"] {
-        assert!(message.contains(part), "{message}");
-    }
+    assert_eq!(not_shown(&read), ["1 video or audio clip", "1 ink drawing", "VBA macros"]);
 }
 
 #[test]
@@ -201,7 +195,7 @@ fn media_on_any_shape_is_named() {
     let sound = r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Chime"/><p:cNvSpPr/><p:nvPr><a:wavAudioFile r:embed="rIdW" name="chime"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>"#;
     let deck = read_bytes(RawDeck::new().slide(RawSlide::new(1, sound)).to_bytes()).unwrap();
     assert!(deck.slides[0].shapes[0].media);
-    assert!(not_shown(&deck).unwrap().message.contains("1 video or audio clip"));
+    assert!(not_shown(&deck).contains(&"1 video or audio clip".to_owned()));
 }
 
 #[test]
@@ -215,7 +209,7 @@ fn a_master_listed_twice_is_read_once() {
 #[test]
 fn an_empty_custom_show_list_defines_no_show() {
     let empty = RawDeck::new().slide(RawSlide::new(0, "")).presentation_xml("<p:custShowLst/>");
-    assert!(not_shown(&read_bytes(empty.to_bytes()).unwrap()).is_none());
+    assert_eq!(not_shown(&read_bytes(empty.to_bytes()).unwrap()), [""; 0]);
 }
 
 #[test]

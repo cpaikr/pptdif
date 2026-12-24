@@ -124,7 +124,7 @@ fn the_place_and_name_of_a_control_are_compared() {
     let block = between(&slide, "<p:controls>", "</p:controls>");
     let older = ["<p:controls>", between(block, "<p:control ", "</mc:Choice>")].concat();
     let older = |drawing: &[(&str, &str)]| with(&[(FRAMES, &[(block, &older)]), (DRAWING, drawing)]);
-    assert_eq!(older(&[]).warnings.len(), 0);
+    assert_eq!(older(&[]).unread, [""; 0]);
     assert_eq!(said_between(&base, &older(&[])), [""; 0]);
     assert_eq!(
         said_between(&base, &older(&[("left:1in;top:72pt", "left:2in;top:90.5pt")])),
@@ -175,8 +175,6 @@ fn what_a_control_was_set_to_is_compared() {
     assert!(matches!(&said[..], [one] if one.starts_with("slide cSld.controls.control.id: \"xml, ")), "{said:?}");
 }
 
-/// A drawing for PowerPoint 2007 that cannot be read leaves an object
-/// without its picture, which a warning says.
 /// Frames, relationships, and slides may name one part again and again, and
 /// a small file could take minutes. The reader gets twice the size of all
 /// parts here.
@@ -210,13 +208,15 @@ fn a_part_that_is_named_often_is_read_once() {
     assert!(deck.slides.iter().any(|s| s.shapes.len() > 200));
 }
 
+/// A drawing for PowerPoint 2007 that cannot be read leaves an object
+/// without its picture, which a warning says.
 #[test]
 fn a_damaged_drawing_is_a_warning() {
     let raw = everything();
-    assert_eq!(read(&raw).warnings, []);
+    assert_eq!(read(&raw).unread, [""; 0]);
     let broken =
         pptdif::read_bytes(edited(&raw, &[("ppt/drawings/vmlDrawing1.vml", "</v:shape>", "</v:shap>")])).unwrap();
-    assert!(broken.warnings.iter().any(|w| w.message.contains("vmlDrawing1.vml")), "{:?}", broken.warnings);
+    assert_eq!(broken.unread, ["ppt/drawings/vmlDrawing1.vml"]);
     assert_same(&broken);
 }
 

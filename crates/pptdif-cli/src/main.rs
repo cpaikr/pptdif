@@ -6,6 +6,7 @@ mod cli;
 mod commands;
 mod output;
 mod powerpoint;
+mod warnings;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -5,26 +5,27 @@ use std::path::Path;
 
 use dif_cli::{Failure, Output, release_check, upgrade};
 use pptdif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Property, Side, Status, Summary};
-use pptdif::model::{Presentation, Warning};
+use pptdif::html::Images;
+use pptdif::model::Presentation;
 use pptdif::views::{self, Inspection, TextListing};
 use pptdif::{Error, ErrorCode};
 use serde::Serialize;
 
 use crate::cli::{Align, Command, CompareFormat, Format, Kind};
-use crate::{APP, output};
+use crate::warnings::{self, Warning, file_label};
+use crate::{APP, output, powerpoint};
 
 /// The warnings of a command that reads no deck.
 const NONE: Vec<Warning> = Vec::new();
 
-fn file_label(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
-}
-
-/// The warnings of a view: what the reader could not read, and what the view
-/// leaves out.
-fn view_warnings(deck: Presentation) -> Vec<Warning> {
-    let left_out = views::not_shown(&deck);
-    deck.warnings.into_iter().chain(left_out).collect()
+/// Reads one of two decks. An error names it, as the parts it speaks of could
+/// be either's.
+fn read_deck(path: &Path, name: &str) -> Result<Presentation, Failure> {
+    pptdif::read_path(path).map_err(|e| {
+        let named = e.message.contains(&path.display().to_string());
+        let message = if named { e.message } else { format!("{name}: {}", e.message) };
+        Error { message, ..e }.into()
+    })
 }
 
 pub fn run(command: Command) -> Result<Output, Failure> {
@@ -32,7 +33,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
         Command::Inspect { deck, format } => {
             let presentation = pptdif::read_path(&deck)?;
             let inspection = views::inspect(&file_label(&deck), &presentation);
-            let warnings = view_warnings(presentation);
+            let warnings = warnings::of_view(&presentation);
             Ok(match format {
                 Format::Json => Output::json(inspection, warnings),
                 Format::Text => Output::Text(inspect_text(&inspection, &warnings)),
@@ -42,7 +43,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             let presentation = pptdif::read_path(&deck)?;
             check_slide(slide, &[&presentation])?;
             let listing = views::text(&file_label(&deck), &presentation, slide);
-            let warnings = view_warnings(presentation);
+            let warnings = warnings::of_view(&presentation);
             Ok(match format {
                 Format::Json => Output::json(listing, warnings),
                 Format::Text => Output::Text(text_text(&listing, &warnings)),
@@ -77,9 +78,6 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                     .into());
                 }
             }
-            // The HTML report has PowerPoint draw the changed slides unless
-            // --no-images asks for the schematic.
-            let images = !no_images;
             if !(tolerance >= 0.0 && tolerance.is_finite()) {
                 return Err(
                     Error::new(ErrorCode::InvalidArgument, "--tolerance must be a finite number of 0 or more").into()
@@ -89,9 +87,10 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             if let Some(path) = &file {
                 output::check(path, decks, force)?;
             }
-            let (a, b) = (pptdif::read_path(&base)?, pptdif::read_path(&other)?);
+            let [fa, fb] = decks.map(file_label);
+            let names = warnings::deck_names([&fa, &fb]);
+            let (a, b) = (read_deck(&base, &names[0])?, read_deck(&other, &names[1])?);
             check_slide(slide, &[&a, &b])?;
-            let (fa, fb) = (file_label(&base), file_label(&other));
             let options = CompareOptions {
                 align: match align {
                     Align::Content => AlignMode::Content,
@@ -103,28 +102,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             let comparison = diff::compare(&fa, &a, &fb, &b, options);
             let filter = Filter { slide, kinds: kind.into_iter().map(kind_of).collect(), limit, all };
             let listing = diff::listing(&comparison, &filter);
-            let mut warnings = Vec::new();
-            for (label, deck) in [(&fa, &a), (&fb, &b)] {
-                warnings.extend(
-                    deck.warnings.iter().map(|w| Warning { code: w.code, message: format!("{label}: {}", w.message) }),
-                );
-            }
-            for (happened, message) in [
-                (
-                    comparison.fell_back,
-                    "slides, shapes, paragraphs, or table rows were too many to pair fully and were paired near \
-                     their positions; the best pairing may have been missed",
-                ),
-                (
-                    comparison.tables_by_text,
-                    "a table of more than a million cells was compared as a whole, not by cell: which of its cells \
-                     differ is not listed",
-                ),
-            ] {
-                if happened {
-                    warnings.push(Warning { code: "alignment_fallback", message: message.to_owned() });
-                }
-            }
+            let mut warnings = warnings::of_comparison(&comparison, [&a, &b], &names);
             let Some(path) = file else {
                 return Ok(match format {
                     CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
@@ -139,37 +117,13 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                 }
                 CompareFormat::Text => compare_text(&listing, &warnings),
                 CompareFormat::Html => {
-                    let rendered = if images {
-                        crate::powerpoint::slide_images(&base, &other, &comparison, &a, &b)
-                    } else {
-                        Ok(pptdif::html::Images::default())
-                    };
-                    let rendered = match rendered {
-                        Ok(set) => {
-                            if images {
-                                warnings.push(Warning {
-                                    code: "rendered_by_powerpoint",
-                                    message: "changed slides are drawn as PowerPoint renders them".to_owned(),
-                                });
-                            }
-                            Some(set)
-                        }
-                        Err(why) => {
-                            warnings.push(Warning {
-                                code: "images_unavailable",
-                                message: format!("slides are drawn schematically: {why}"),
-                            });
-                            None
-                        }
-                    };
-                    let report = pptdif::html::Report { warnings: &warnings, images: rendered.as_ref() };
                     // The report shows what --slide and --kind select, and
                     // every such change whatever --limit says.
                     let shown = diff::listing(
                         &comparison,
                         &Filter { slide, kinds: filter.kinds.clone(), limit: 0, all: filter.kinds.is_empty() },
                     );
-                    let selected = pptdif::diff::Comparison {
+                    let selected = diff::Comparison {
                         base: comparison.base.clone(),
                         other: comparison.other.clone(),
                         slides: shown.slides,
@@ -177,7 +131,16 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                         fell_back: comparison.fell_back,
                         tables_by_text: comparison.tables_by_text,
                     };
-                    pptdif::html::render(&selected, &a, &b, &report)
+                    // PowerPoint draws the changed slides unless --no-images
+                    // asks for the schematic.
+                    let images = (!no_images).then(|| {
+                        powerpoint::slide_images(&base, &other, &selected, &a, &b)
+                            .unwrap_or_else(|why| Images { why: Some(why), ..Images::default() })
+                    });
+                    if let Some(images) = &images {
+                        warnings.extend(warnings::of_images(images, &selected, &names));
+                    }
+                    pptdif::html::render(&selected, &a, &b, images.as_ref())
                 }
             };
             output::write(&path, decks, force, &document)?;

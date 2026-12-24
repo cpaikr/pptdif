@@ -19,13 +19,47 @@ use dif_core::textdiff::Part;
 use serde_json::{Value, json};
 
 use crate::diff::{Change, Comparison, Kind, ObjectChange, ShapeRef, Side, SlidePair, Status, TablePair};
-use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table, Warning};
+use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table};
 
 /// Slide images by 1-based slide position.
 #[derive(Debug, Default, Clone)]
 pub struct Images {
     pub base: HashMap<usize, SlideImage>,
     pub other: HashMap<usize, SlideImage>,
+    /// Why some have none, in the words of whoever was to draw them.
+    pub why: Option<String>,
+}
+
+impl Images {
+    /// The slides of either deck that a report draws open, so that an image
+    /// serves: those of every pair that differs.
+    pub fn wanted(comparison: &Comparison) -> [Vec<usize>; 2] {
+        let pairs = || comparison.slides.iter().filter(|p| p.status != Status::Same);
+        [
+            pairs().filter_map(|p| Some(p.base.as_ref()?.index)).collect(),
+            pairs().filter_map(|p| Some(p.other.as_ref()?.index)).collect(),
+        ]
+    }
+
+    /// Those of them without an image, which the report draws as shapes and
+    /// text.
+    pub fn missing(&self, comparison: &Comparison) -> [Vec<usize>; 2] {
+        let [mut base, mut other] = Self::wanted(comparison);
+        base.retain(|n| !self.base.contains_key(n));
+        other.retain(|n| !self.other.contains_key(n));
+        [base, other]
+    }
+}
+
+/// `3, 5-9`: slide numbers, those that follow one another as one.
+pub fn numbers(slides: &[usize]) -> String {
+    let mut slides = slides.to_vec();
+    slides.sort_unstable();
+    let runs = slides.chunk_by(|a, b| a + 1 == *b).map(|run| match run {
+        [first, .., last] => format!("{first}-{last}"),
+        _ => run[0].to_string(),
+    });
+    runs.collect::<Vec<_>>().join(", ")
 }
 
 #[derive(Debug, Default, Clone)]
@@ -55,14 +89,6 @@ impl TableLayout {
             && self.widths.len() == table_columns(table)
             && self.heights.iter().chain(&self.widths).all(|&size| size > 0)
     }
-}
-
-/// What the report shows besides the comparison.
-#[derive(Debug, Default, Clone)]
-pub struct Report<'a> {
-    /// Warnings to show above the slides.
-    pub warnings: &'a [Warning],
-    pub images: Option<&'a Images>,
 }
 
 /// The slide size PowerPoint uses when a deck states none (16:9).
@@ -1129,8 +1155,9 @@ fn inline_json(value: &Value) -> String {
     value.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026")
 }
 
-/// The report as one HTML document.
-pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation, report: &Report<'_>) -> String {
+/// The report as one HTML document. `images` is what PowerPoint drew of the
+/// slides, `None` where it was not asked.
+pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation, images: Option<&Images>) -> String {
     let pairs = reading_order(comparison);
     let (all, sides) = differences(comparison, &pairs);
     let statuses: Vec<Status> = all
@@ -1156,10 +1183,11 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     key_list(&mut out);
     out.push_str("</div>");
     out.push_str(r#"<div id="pairs">"#);
-    for Warning { code, message } in report.warnings {
-        if let Some(text) = notice(code, message) {
-            let _ = write!(out, r#"<p class="warn" title="{}">{}</p>"#, esc(message), esc(&text));
-        }
+    for notice in notices(comparison, base, other) {
+        let _ = write!(out, r#"<p class="warn">{}</p>"#, esc(&notice));
+    }
+    if let Some((notice, why)) = images.and_then(|images| without_image(images, comparison)) {
+        let _ = write!(out, r#"<p class="warn" title="{}">{}</p>"#, esc(why), esc(&notice));
     }
     for (&pair, (on_a, on_b)) in pairs.iter().zip(&sides) {
         // An unchanged slide starts collapsed to its heading, so the changed
@@ -1215,8 +1243,8 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
         }
         out.push_str(r#"<div class="panes">"#);
         for (is_base, label, deck, r, on, images) in [
-            (true, &comparison.base.file, base, &pair.base, on_a, report.images.map(|i| &i.base)),
-            (false, &comparison.other.file, other, &pair.other, on_b, report.images.map(|i| &i.other)),
+            (true, &comparison.base.file, base, &pair.base, on_a, images.map(|i| &i.base)),
+            (false, &comparison.other.file, other, &pair.other, on_b, images.map(|i| &i.other)),
         ] {
             let slide = r.as_ref().and_then(|r| deck.slides.get(r.index.wrapping_sub(1)).map(|s| (s, r.index)));
             let image = slide.and_then(|(_, n)| images.and_then(|m| m.get(&n)));
@@ -1286,29 +1314,45 @@ fn header(out: &mut String, comparison: &Comparison, total: usize) {
     out.push_str("</header>");
 }
 
-/// A warning as the report's reader needs it, the original kept as its
-/// tooltip; none for what only says that all went well.
-fn notice(code: &str, message: &str) -> Option<String> {
-    let text = match code {
-        "rendered_by_powerpoint" => return None,
-        "images_unavailable" => "PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.".to_owned(),
-        "alignment_fallback" if message.starts_with("a table") => {
-            "아주 큰 표는 셀 단위가 아니라 통째로 비교했습니다. 어느 셀이 달라졌는지는 나타내지 않습니다.".to_owned()
+/// What the reader should know before the slides: what was not compared, or
+/// not as closely as the rest.
+fn notices(comparison: &Comparison, base: &Presentation, other: &Presentation) -> Vec<String> {
+    let mut out = Vec::new();
+    for (side, file, deck) in [("이전", &comparison.base.file, base), ("이후", &comparison.other.file, other)] {
+        if !deck.unread.is_empty() {
+            let parts = deck.unread.join(", ");
+            out.push(format!("{side} 파일({file})에 읽지 못해 비교하지 못한 내용이 있습니다: {parts}"));
         }
-        "alignment_fallback" => {
-            "항목이 너무 많아 일부는 가까운 위치끼리 짝지어 비교했습니다. 더 알맞은 짝이 있을 수 있습니다.".to_owned()
-        }
-        "not_compared" => not_compared(message),
-        _ => message.to_owned(),
-    };
-    Some(text)
+    }
+    if comparison.fell_back {
+        out.push(
+            "항목이 너무 많아 일부는 가까운 위치끼리 짝지어 비교했습니다. 더 알맞은 짝이 있을 수 있습니다.".to_owned(),
+        );
+    }
+    if comparison.tables_by_text {
+        out.push(
+            "아주 큰 표는 셀 단위가 아니라 통째로 비교했습니다. 어느 셀이 달라졌는지는 나타내지 않습니다.".to_owned(),
+        );
+    }
+    out
 }
 
-/// The reader's `not_compared` message, `FILE: pptdif does not compare what
-/// it cannot read: PART, PART`, in Korean.
-fn not_compared(message: &str) -> String {
-    let (file, parts) = message.split_once("pptdif does not compare what it cannot read: ").unwrap_or(("", message));
-    format!("{file}읽지 못해 비교하지 못한 내용이 있습니다 ({parts}).")
+/// Which slides are drawn without PowerPoint's image, and why.
+fn without_image<'a>(images: &'a Images, comparison: &Comparison) -> Option<(String, &'a str)> {
+    let missing = images.missing(comparison);
+    let slides: Vec<String> = (["이전", "이후"].iter().zip(&missing))
+        .filter(|(_, slides)| !slides.is_empty())
+        .map(|(side, slides)| format!("{side} {}", numbers(slides)))
+        .collect();
+    if slides.is_empty() {
+        return None;
+    }
+    let notice = if missing == Images::wanted(comparison) {
+        "PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.".to_owned()
+    } else {
+        format!("PowerPoint로 그림을 만들지 못한 슬라이드는 도형과 글자만으로 나타냈습니다 ({}).", slides.join(", "))
+    };
+    Some((notice, images.why.as_deref().unwrap_or_default()))
 }
 
 /// What the report shows, over the slide list. It opens on the changed

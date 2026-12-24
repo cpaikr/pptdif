@@ -550,8 +550,8 @@ only the releases after v0.0.18.
   of slides with a change count each, and the keys; and the two slides of
   each pair side by side. B or Ctrl+B hides the panel. Labels are Korean;
   the readers are the maintainer's colleagues (see
-  [PRODUCT.md](PRODUCT.md)), and so are warnings, with the original in the
-  tooltip. [DESIGN.md](DESIGN.md) owns the look (redesigned 2026-12-17; the
+  [PRODUCT.md](PRODUCT.md)), and so is what was not compared or not drawn, with
+  PowerPoint's own reason in the tooltip. [DESIGN.md](DESIGN.md) owns the look (redesigned 2026-12-17; the
   same theme is planned for the xldif and dsdai reports).
 - **Order:** slides and difference numbers follow the later deck, each
   removed slide after the one it followed, under its old number ("이전 8").

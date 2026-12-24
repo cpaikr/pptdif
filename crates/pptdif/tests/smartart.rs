@@ -93,7 +93,7 @@ fn outline_of(points: &[&str], connections: &[(&str, &str, usize)]) -> String {
 fn a_deck_of_smartart_says_nothing_of_itself() {
     let deck = read(&smartart());
     assert_same(&deck);
-    assert!(deck.warnings.is_empty(), "{:?}", deck.warnings);
+    assert!(deck.unread.is_empty(), "{:?}", deck.unread);
 }
 
 /// Boxes come in the order of the connections, not of the file, their depth
@@ -111,7 +111,7 @@ fn the_text_is_the_boxes_in_order_with_their_depth() {
     let shown: Vec<&str> = listing.slides[1].shapes[0].paragraphs.iter().map(|p| p.text.as_str()).collect();
     assert_eq!(shown, ["Survey", "Dredge", "Build"]);
     assert_eq!(listing.slides[0].shapes[0].paragraphs[5].level, 2);
-    assert_eq!(views::not_shown(&deck).map(|w| w.message), None);
+    assert_eq!(views::not_shown(&deck), [""; 0]);
 }
 
 #[test]

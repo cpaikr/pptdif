@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::model::{CUSTOM_SHOWS, Cell, Chart, DeckFormat, Master, Presentation, ShapeKind, Slide, Table, Warning};
+use crate::model::{CUSTOM_SHOWS, Cell, Chart, DeckFormat, Master, Presentation, ShapeKind, Slide, Table};
 
 /// Points per EMU.
 const EMU_PER_POINT: f64 = 12_700.0;
@@ -57,8 +57,8 @@ pub struct Inspection {
 }
 
 /// What a deck holds that neither [`inspect`] nor [`text`] shows, though a
-/// comparison lists it where it differs.
-pub fn not_shown(deck: &Presentation) -> Option<Warning> {
+/// comparison lists it where it differs: `2 ink drawings`.
+pub fn not_shown(deck: &Presentation) -> Vec<String> {
     let shapes = || deck.slides.iter().flat_map(Slide::all_shapes);
     let of_kind = |kind| shapes().filter(|s| s.kind == kind).count();
     let counted = [
@@ -77,10 +77,7 @@ pub fn not_shown(deck: &Presentation) -> Option<Warning> {
     if deck.properties.contains_key("macros") {
         parts.push("VBA macros".to_owned());
     }
-    (!parts.is_empty()).then(|| Warning {
-        code: "not_compared",
-        message: format!("not shown here: {}; `pptdif compare` lists them where they differ", parts.join(", ")),
-    })
+    parts
 }
 
 fn summarize(index: usize, slide: &Slide, section: Option<&str>) -> SlideSummary {

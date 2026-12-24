@@ -3,9 +3,9 @@
 mod common;
 
 use common::{compare, deck, edited, read, saved};
-use pptdif::diff::Kind;
-use pptdif::html::{Images, Report, SlideImage, TableLayout, render};
-use pptdif::model::{Presentation, Warning};
+use pptdif::diff::{Comparison, Kind};
+use pptdif::html::{Images, SlideImage, TableLayout, render};
+use pptdif::model::Presentation;
 use pptdif_fixtures::{RawSlide, content_slide, everything, paragraphs_shape, placed_box, smartart, text_shape};
 
 const INCH: i64 = 914_400;
@@ -18,7 +18,7 @@ fn slides_read_in_the_later_decks_order() {
     let a = deck(vec![slide("Cover"), slide("Risks"), slide("Costs"), slide("Appendix")]);
     let b = deck(vec![slide("Cover"), slide("Costs"), slide("Sensitivity"), slide("Appendix")]);
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
     let titles = ["Cover", "Risks", "Costs", "Sensitivity", "Appendix"];
     for place in [nav, &html[html.find("id=\"pairs\"").unwrap()..]] {
@@ -39,35 +39,56 @@ fn removed_slides_keep_their_places() {
     let a = deck(["Alpha", "Bravo", "Cost", "Delta", "Echo", "Final"].map(slide).to_vec());
     let b = deck(["Final", "Cost"].map(slide).to_vec());
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     let nav = &html[html.find("<nav").unwrap()..html.find("</nav>").unwrap()];
     let numbers: Vec<&str> = nav.split(r#"class="no">"#).skip(1).map(|s| &s[..s.find('<').unwrap()]).collect();
     assert_eq!(numbers, ["이전 1", "이전 2", "1", "2", "이전 4", "이전 5"]);
 }
 
-/// Warnings reach the reader in Korean, the original in the tooltip; the one
-/// that only says PowerPoint drew the slides is left out.
+/// What was not compared, or not as closely as the rest, is said in Korean,
+/// above the slides and with whose it is.
 #[test]
-fn warnings_are_for_the_reader() {
-    let (a, b) = pair();
-    let c = compare(&a, &b);
-    let warn = |code, message: &str| {
-        let warnings = [Warning { code, message: message.to_owned() }];
-        render(&c, &a, &b, &Report { warnings: &warnings, images: None })
+fn notices_are_for_the_reader() {
+    let (mut a, b) = pair();
+    let mut c = compare(&a, &b);
+    let notices = |c: &Comparison, a: &Presentation| -> Vec<String> {
+        let html = render(c, a, &b, None);
+        let parts = html.split(r#"<p class="warn">"#).skip(1);
+        parts.map(|p| p[..p.find("</p>").unwrap()].to_owned()).collect()
     };
-    assert!(!warn("rendered_by_powerpoint", "drawn").contains(r#"class="warn""#));
-    let missing = warn("images_unavailable", "slides are drawn schematically: <why>");
-    assert!(missing.contains(r#"title="slides are drawn schematically: &lt;why&gt;">PowerPoint로"#), "{missing}");
-    let skipped = warn(
-        "not_compared",
-        "a.pptx: pptdif does not compare what it cannot read: ppt/media/media1.mp4, ppt/media/media2.mp4",
-    );
-    let korean = "a.pptx: 읽지 못해 비교하지 못한 내용이 있습니다 (ppt/media/media1.mp4, ppt/media/media2.mp4).";
-    assert!(skipped.contains(korean), "{skipped}");
-    assert!(warn("alignment_fallback", "a table pair has more").contains("아주 큰 표는"));
-    assert!(warn("alignment_fallback", "more than").contains("가까운 위치끼리"));
-    // A code the report does not know is shown as it came.
-    assert!(warn("other", "as <is>").contains(">as &lt;is&gt;</p>"));
+    assert_eq!(notices(&c, &a), [""; 0]);
+    a.unread = vec!["ppt/media/<1>.mp4".to_owned(), "ppt/media/media2.mp4".to_owned()];
+    (c.fell_back, c.tables_by_text) = (true, true);
+    let said = notices(&c, &a);
+    let unread =
+        "이전 파일(a.pptx)에 읽지 못해 비교하지 못한 내용이 있습니다: ppt/media/&lt;1&gt;.mp4, ppt/media/media2.mp4";
+    assert_eq!(said[0], unread);
+    assert!(said[1].contains("가까운 위치끼리") && said[2].contains("아주 큰 표는"), "{said:?}");
+}
+
+/// Slides that PowerPoint gave no image of are drawn as shapes and text, and
+/// named; the reason is in the tooltip.
+#[test]
+fn slides_without_an_image_are_named() {
+    let slide = |n: usize, word: &str| content_slide(&format!("Title {n}"), &[&format!("{word} figures of year {n}")]);
+    let of = |word: &str| deck((1..=5).map(|n| slide(n, if n == 2 { "Same" } else { word })).collect());
+    let (a, b) = (of("Old"), of("New"));
+    let c = compare(&a, &b);
+    assert_eq!(Images::wanted(&c), [[1, 3, 4, 5]; 2]);
+    let image = || SlideImage { uri: "data:image/png;base64,AAAA".to_owned(), ..SlideImage::default() };
+    let notice = |images: &Images| {
+        let html = render(&c, &a, &b, Some(images));
+        html.split_once(r#"<p class="warn" title=""#).map(|(_, rest)| rest[..rest.find("</p>").unwrap()].to_owned())
+    };
+    let mut images = Images { why: Some("PowerPoint said <no>".to_owned()), ..Images::default() };
+    let none = "PowerPoint said &lt;no&gt;\">PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.";
+    assert_eq!(notice(&images).unwrap(), none);
+    images.other = [1, 3, 4, 5].map(|n| (n, image())).into();
+    images.base.insert(1, image());
+    let some = "PowerPoint said &lt;no&gt;\">PowerPoint로 그림을 만들지 못한 슬라이드는 도형과 글자만으로 나타냈습니다 (이전 3-5).";
+    assert_eq!(notice(&images).unwrap(), some);
+    images.base = images.other.clone();
+    assert_eq!(notice(&images), None);
 }
 
 /// The page's data on its differences.
@@ -115,7 +136,7 @@ fn pair() -> (Presentation, Presentation) {
 fn the_report_is_one_self_contained_document() {
     let (a, b) = pair();
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     assert!(html.starts_with("<!doctype html>") && html.ends_with("</html>\n"));
     for external in ["src=\"http", "href=\"http", "url(http", "<link", "@import"] {
         assert!(!html.contains(external), "{external}");
@@ -215,7 +236,7 @@ fn a_difference_can_be_copied_on_its_own() {
         content_slide("Railings", &[&body("steel")]),
     ]);
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     let data = &html[html.find(r#"id="diffs">"#).unwrap()..];
     let diffs: serde_json::Value =
         serde_json::from_str(&data[data.find('>').unwrap() + 1..data.find("</script>").unwrap()]).unwrap();
@@ -234,7 +255,7 @@ fn a_text_only_its_format_changed_is_shown_once() {
     };
     let (a, b) = (slide(""), slide(r#"<a:rPr b="1"/>"#));
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     assert!(html.contains(r#""merged":[["same","Order the railings"]]"#));
 }
 
@@ -252,13 +273,13 @@ fn properties_and_the_deck_have_korean_names() {
     ];
     let b = pptdif::read_bytes(edited(&raw, &edits)).unwrap();
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     for name in ["프레젠테이션", "슬라이드 크기", "대체 텍스트", "글상자 단 수", "3차원 장면 camera"]
     {
         assert!(html.contains(name), "{name}");
     }
     let c = compare(&a, &saved("powerpoint-saved.pptx"));
-    let labels = labels(&render(&c, &a, &saved("powerpoint-saved.pptx"), &Report::default()));
+    let labels = labels(&render(&c, &a, &saved("powerpoint-saved.pptx"), None));
     let own_terms: Vec<&String> = labels.iter().filter(|l| l.starts_with(|c: char| c.is_ascii())).collect();
     assert_eq!(own_terms, ["hf", "kinsoku", "showSpecialPlsOnTitleSld"]);
 }
@@ -277,7 +298,7 @@ fn smartart_is_drawn_as_its_text() {
         (DATA, "colors/accent1_2", "colors/accent2_1"),
     ];
     let (a, b) = (read(&smartart()), pptdif::read_bytes(edited(&smartart(), &edits)).unwrap());
-    let html = render(&compare(&a, &b), &a, &b, &Report::default());
+    let html = render(&compare(&a, &b), &a, &b, None);
     let boxes = html.split(r#"class="shape k-diagram"#).skip(1).filter_map(|shape| shape.split("</div>").next());
     let people: Vec<&str> = boxes.filter(|shape| shape.contains("Harbour master")).collect();
     assert!(people.len() == 2 && people.iter().all(|shape| shape.contains(">Clerk</p>")), "{html}");
@@ -299,7 +320,7 @@ fn a_new_name_or_layout_alone_is_formatting() {
         edit(&mut b.slides[0]);
         let c = compare(&a, &b);
         assert!(c.slides[0].changes.iter().all(|c| matches!(c.kind, Kind::Slide | Kind::Shape)), "{c:?}");
-        let html = render(&c, &a, &b, &Report::default());
+        let html = render(&c, &a, &b, None);
         differences(&html).as_array().unwrap().iter().map(|d| d["format"].as_bool().unwrap()).collect()
     };
     assert_eq!(formats(|s| s.shapes[0].name = "Title 1".into()), [true]);
@@ -326,7 +347,7 @@ fn table_cells_are_drawn_and_marked_on_the_slide() {
         |value: &str| RawSlide::new(1, &pptdif_fixtures::table(4, "Table 1", &[&["Unit", "A"], &["Value", value]]));
     let (a, b) = (deck(vec![table("81")]), deck(vec![table("941")]));
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     // One cell differs: it is a marked grid cell on each side, and the
     // data carries both values for the card.
     assert_eq!(html.matches(r#"class="cell d""#).count(), 2, "{html}");
@@ -357,7 +378,7 @@ fn reflowed_table_uses_the_image_bounds_and_tracks_only_on_the_measured_side() {
     images.other.insert(1, image);
     for (left, right) in [(&a, &b), (&b, &a)] {
         let c = compare(left, right);
-        let html = render(&c, left, right, &Report { warnings: &[], images: Some(&images) });
+        let html = render(&c, left, right, Some(&images));
         assert_eq!(html.matches("left:10.000%;top:10.000%;width:50.000%;height:40.000%").count(), 1);
         assert_eq!(
             html.matches("grid-template-columns:4000000fr 2096000fr;grid-template-rows:700000fr 1343200fr 700000fr")
@@ -366,7 +387,7 @@ fn reflowed_table_uses_the_image_bounds_and_tracks_only_on_the_measured_side() {
         );
         assert!(html.contains("grid-template-rows:370840fr 370840fr\""));
         assert!(html.contains(r#"class="cell d" style="grid-area:3/2/"#));
-        let plain = render(&c, left, right, &Report::default());
+        let plain = render(&c, left, right, None);
         assert!(plain.contains("grid-template-rows:370840fr 370840fr 370840fr"));
     }
 }
@@ -408,7 +429,7 @@ fn a_replaced_table_is_one_difference() {
         let pair = &c.slides[0];
         assert!(pair.table_pairs[0].replaced, "{pair:?}");
         assert_eq!(pair.changes.iter().filter(|c| c.kind == Kind::Table).count(), 4);
-        let html = render(&c, x, y, &Report::default());
+        let html = render(&c, x, y, None);
         assert!(!html.contains(r#"class="cell d""#), "{html}");
         assert_eq!(html.matches(r#""label":"전체 교체""#).count(), 1);
         assert_eq!(html.matches("k-table d").count(), 2, "{html}");
@@ -420,7 +441,7 @@ fn a_replaced_table_is_one_difference() {
         let only = |kind| {
             let mut c = c.clone();
             c.slides[0].changes.retain(|c| c.kind == kind);
-            render(&c, x, y, &Report::default())
+            render(&c, x, y, None)
         };
         assert!(!only(Kind::Shape).contains("전체 교체") && only(Kind::Table).contains("전체 교체"));
     }
@@ -438,7 +459,7 @@ fn an_edited_table_is_not_replaced() {
         let new = deck(vec![new]);
         let c = compare(&old, &new);
         assert!(c.slides.iter().flat_map(|p| &p.table_pairs).all(|t| !t.replaced));
-        assert!(!render(&c, &old, &new, &Report::default()).contains("전체 교체"));
+        assert!(!render(&c, &old, &new, None).contains("전체 교체"));
     }
 }
 
@@ -453,7 +474,7 @@ fn only_texts_that_are_each_one_number_get_a_difference() {
     };
     let (a, b) = (slide(&["12.5%", "매출 1,200억원", "(200)", "0"]), slide(&["14.0%", "매출 1,300억원", "△150", "12"]));
     let c = compare(&a, &b);
-    let html = render(&c, &a, &b, &Report::default());
+    let html = render(&c, &a, &b, None);
     // A percentage's difference is in points; a number in a sentence has
     // none; an accounting negative reads as one; a base of 0 has no rate.
     assert!(html.contains(r#""dif":{"text":"+1.5%p","pct":"+12.0%"}"#), "{html}");
@@ -468,7 +489,7 @@ fn slide_images_are_drawn_under_the_outlines() {
     let c = compare(&a, &b);
     let mut images = Images::default();
     images.base.insert(2, SlideImage { uri: "data:image/png;base64,AAAA".to_owned(), ..SlideImage::default() });
-    let html = render(&c, &a, &b, &Report { warnings: &[], images: Some(&images) });
+    let html = render(&c, &a, &b, Some(&images));
     assert!(html.contains("background-image:url('data:image/png;base64,AAAA')"));
     assert!(html.contains("slide imaged"));
 }
@@ -477,7 +498,7 @@ fn slide_images_are_drawn_under_the_outlines() {
 fn a_deck_against_itself_reports_no_changes() {
     let (a, _) = pair();
     let c = compare(&a, &a);
-    let html = render(&c, &a, &a, &Report::default());
+    let html = render(&c, &a, &a, None);
     assert!(!html.contains("data-d="));
     // The keys still work the search and the panel.
     assert!(html.contains(r#"class="keys""#));
@@ -499,7 +520,7 @@ fn group_members_are_placed_through_their_group() {
     );
     let d = deck(vec![RawSlide::new(1, &group)]);
     let c = compare(&d, &d);
-    let html = render(&c, &d, &d, &Report::default());
+    let html = render(&c, &d, &d, None);
     // The slide is 13.333 in wide: 4 in is 30%.
     assert!(html.contains(r#"title="Member""#));
     assert!(

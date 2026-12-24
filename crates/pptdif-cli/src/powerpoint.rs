@@ -176,7 +176,7 @@ pub fn slide_images(
     }
     let (ja, jb) = (job(base, a, wanted_a)?, job(other, b, wanted_b)?);
     let [base, other] = export([&ja, &jb])?;
-    Ok(Images { base, other })
+    Ok(Images { base, other, why: None })
 }
 
 /// PowerPoint is given this long; a modal dialog would otherwise hold the

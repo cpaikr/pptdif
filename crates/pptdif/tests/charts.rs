@@ -102,7 +102,7 @@ fn a_deck_of_charts_says_nothing_of_itself() {
     let deck = read(&charts());
     assert_same(&deck);
     assert_mirrors(&deck, &saved("powerpoint-saved.pptx"));
-    assert!(deck.warnings.is_empty(), "{:?}", deck.warnings);
+    assert!(deck.unread.is_empty(), "{:?}", deck.unread);
 }
 
 /// Everything here was once a hash of the chart, or went unsaid where its

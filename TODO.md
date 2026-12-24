@@ -72,11 +72,6 @@ missing one has landed.
     video each take 2.2 GB and 4.7 s. Waits for `dif-core` to give a member of
     the archive in pieces, which is a change in xldif's repository.
 
-### Reproduced: the command line
-
-40. Two decks of one file name have the same warnings, and nothing tells whose
-    each one is.
-
 ### Reproduced: the report
 
 42. A formatting change shows what the file says (`solidFill{schemeClr(val=
@@ -98,7 +93,6 @@ missing one has landed.
 50. The limit is 300 s whatever the number of slides, and one missing image
     drops all of them.
 51. Members of a rotated or flipped group are drawn as if it were not.
-52. The report reads warnings back from their English sentences.
 53. Comments in the code describe an older state: `model.rs`'s header, the note
     on equations in `read_text_body`.
 

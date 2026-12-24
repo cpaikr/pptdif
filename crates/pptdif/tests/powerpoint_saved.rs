@@ -153,11 +153,8 @@ fn shapes_frames_and_groups() {
     assert_eq!(kinds(3), [ShapeKind::Shape, ShapeKind::Diagram]);
     let title = deck.slides[0].shapes[0].placeholder.as_ref().unwrap();
     assert_eq!(title.kind, "ctrTitle");
-    assert!(deck.warnings.is_empty());
-    let left_out = pptdif::views::not_shown(&deck).unwrap();
-    assert_eq!(left_out.code, "not_compared");
-    let named = "not shown here: 1 slide's animations; ";
-    assert!(left_out.message.starts_with(named), "{}", left_out.message);
+    assert!(deck.unread.is_empty());
+    assert_eq!(pptdif::views::not_shown(&deck), ["1 slide's animations"]);
 }
 
 #[test]

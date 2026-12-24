@@ -592,3 +592,62 @@ fn an_output_with_no_place_to_go_fails_first() {
     left.sort();
     assert_eq!(left, ["junk.pptx", "old.html"]);
 }
+
+/// A deck with a drawing that cannot be read, which is a warning.
+fn half_read() -> Vec<u8> {
+    let mut members = pptdif_fixtures::members(&pptdif_fixtures::everything().to_bytes());
+    let (_, drawing) = members.iter_mut().find(|(name, _)| name == "ppt/drawings/vmlDrawing1.vml").unwrap();
+    *drawing = b"<xml><v:shape></xml>".to_vec();
+    pptdif_fixtures::stored(&members)
+}
+
+#[test]
+fn a_warning_and_an_error_say_whose_they_are() {
+    let work = Work::new();
+    for folder in ["old", "new"] {
+        std::fs::create_dir(work.0.join(folder)).unwrap();
+    }
+    let whole = pptdif_fixtures::everything().to_bytes();
+    let (old, new) = (work.file("old/deck.pptx", &half_read()), work.file("new/deck.pptx", &whole));
+    let unread = "pptdif does not compare what it cannot read: ppt/drawings/vmlDrawing1.vml";
+    let warnings = |args: [&str; 3]| envelope(&pptdif(args))["warnings"].clone();
+    // One name for both files.
+    let base = serde_json::json!([{
+        "code": "not_compared", "message": format!("deck.pptx (base): {unread}"), "deck": "base",
+    }]);
+    assert_eq!(warnings(["compare", s(&old), s(&new)]), base);
+    let last = work.file("last.pptx", &whole);
+    let other = serde_json::json!([{
+        "code": "not_compared", "message": format!("deck.pptx: {unread}"), "deck": "other",
+    }]);
+    assert_eq!(warnings(["compare", s(&last), s(&old)]), other);
+    // One deck by itself.
+    let shown = warnings(["inspect", s(&old), "--format=json"]);
+    assert_eq!((&shown[0]["message"], shown[0].get("deck")), (&Value::from(unread), None));
+
+    let junk = work.file("junk.pptx", b"not a deck");
+    let error = |args: [&str; 3]| envelope(&pptdif(args))["error"]["message"].as_str().unwrap().to_owned();
+    assert!(error(["compare", s(&last), s(&junk)]).starts_with("junk.pptx: the file is not"));
+    let missing = work.0.join("missing.pptx");
+    assert_eq!(error(["compare", s(&missing), s(&last)]), format!("{} does not exist", missing.display()));
+}
+
+/// Without PowerPoint the report is drawn from the decks and says so, unless
+/// no slide needed an image.
+#[cfg(not(windows))]
+#[test]
+fn a_report_without_powerpoint_says_so() {
+    let work = Work::new();
+    let base = work.basic();
+    let other =
+        work.file("b.pptx", &pptdif_fixtures::basic().slide(pptdif_fixtures::content_slide("Next", &[])).to_bytes());
+    let report = work.0.join("report.html");
+    let warnings = |other: &Path| {
+        let run = pptdif(["compare", s(&base), s(other), "--format", "html", "-o", s(&report), "--force"]);
+        envelope(&run)["warnings"].clone()
+    };
+    let why = "slides are drawn schematically: slide images need PowerPoint, which runs on Windows only";
+    assert_eq!(warnings(&other), serde_json::json!([{"code": "images_unavailable", "message": why}]));
+    assert!(std::fs::read_to_string(&report).unwrap().contains("그림을 만들지 못해"));
+    assert_eq!(warnings(&base), serde_json::json!([]));
+}
