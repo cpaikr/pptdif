@@ -18,10 +18,10 @@ Output:
   --pretty indents JSON. Help and --version are plain text.
 
 Updates:
-  A JSON compare checks once a day for a newer pptdif release and, when
-  there is something to report, adds an advisories list to the envelope;
-  it never changes the result or exit status. pptdif version --check
-  reports the check. PPTDIF_NO_UPDATE_CHECK=1 turns checks off.
+  A JSON compare looks once a day for a newer pptdif release and, when
+  there is one, adds an advisories list to the envelope; it never changes
+  the result or exit status. pptdif version --check looks on request.
+  PPTDIF_NO_UPDATE_CHECK=1 turns checks off.
   pptdif upgrade installs the latest release over a release archive's
   pptdif.exe; pptdif never updates itself otherwise.
 
@@ -201,19 +201,22 @@ Reading the result:
         #[arg(long, conflicts_with = "images")]
         no_images: bool,
     },
-    /// This pptdif's version and release target; with --check, how it
+    /// This pptdif's version and release target; with --check, also how it
     /// compares with the latest published release.
     #[command(after_help = "Examples:
   pptdif version
   pptdif version --check
 
---check reports how this version compares with the latest release, using
-what pptdif learned from GitHub in the last day or asking again (at most
-once an hour after a failed attempt), how fresh that evidence is, and any
-problem reaching it; problems are part of the result, not a failure.
-PPTDIF_NO_UPDATE_CHECK=1 turns checks off. installation says how this
-pptdif was installed: release_archive (pptdif upgrade updates it) or source
-(cargo install updates it).")]
+--check asks GitHub for the latest release and reports, under releaseCheck,
+how this version compares with it. Without an answer it goes by the last one
+and says how old that is; problems are part of the result, not a failure.
+A compare that prints JSON asks too, at most once a day (an hour after a
+failed request) and for at most 1.5 seconds, and adds an update_available
+advisory when a newer release is known. The request says nothing about
+decks. The answer is kept in the user cache directory (PPTDIF_CACHE_DIR
+moves it). PPTDIF_NO_UPDATE_CHECK=1 turns every check off, this one included.
+installation says how this pptdif was installed: release_archive (pptdif
+upgrade updates it) or source (cargo install updates it).")]
     Version {
         /// Compare with the latest published release.
         #[arg(long)]

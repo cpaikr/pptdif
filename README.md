@@ -121,14 +121,14 @@ source on any platform; see
 
 A successful `compare` that prints JSON asks GitHub for the latest release
 when its cached answer is a day old (a failed request is retried after an
-hour) and, when it has something
-to report, such as a newer release, adds an `advisories` list to the
-envelope; the result and exit status never change. The request goes to
-`github.com` and its release asset host, takes at most 1.5 seconds, and is
-cached under the user cache directory (`%LOCALAPPDATA%\pptdif\cache` on
-Windows; `PPTDIF_CACHE_DIR` overrides it). `pptdif version --check` reports
-the check on request. Set `PPTDIF_NO_UPDATE_CHECK=1` to turn checks off.
-Checks never install anything.
+hour) and, when a newer one is known, adds an `advisories` list with an
+`update_available` notice to the envelope; the result and exit status never
+change. The request goes to `github.com` and its release asset host, says
+nothing about the decks, and takes at most 1.5 seconds. The answer is cached
+under the user cache directory (`%LOCALAPPDATA%\pptdif\cache` on Windows;
+`PPTDIF_CACHE_DIR` overrides it). `pptdif version --check` asks directly and
+says why when it cannot tell. Set `PPTDIF_NO_UPDATE_CHECK=1` to turn checks
+off. Checks never install anything.
 
 ### Upgrading
 
@@ -154,9 +154,9 @@ The executable is `target/release/pptdif` (`pptdif.exe` on Windows).
 
 Every command prints one JSON object to stdout,
 `{ok, command, result, warnings, error, metadata}` (plus `advisories` when
-an update check has something to report), and exits 0 on success, 1 on
-failure, and 2 on an invalid invocation. Help, `--version`, and
-`--format text` views are plain text.
+a newer release is known), and exits 0 on success, 1 on failure, and 2 on an
+invalid invocation. Help, `--version`, and `--format text` views are plain
+text.
 
 ## Checks
 

@@ -13,13 +13,13 @@ license = "Elastic-2.0"
 clap = { version = "4.5", features = ["derive"] }
 # What xldif, pptdif, and docdif share is developed in xldif's repository and
 # taken at one commit of its main branch.
+dif-cli = { git = "https://github.com/cpaikr/xldif", rev = "9e3e26723521d82768459b4914c64e3fb7571f78" }
 dif-core = { git = "https://github.com/cpaikr/xldif", rev = "9e3e26723521d82768459b4914c64e3fb7571f78" }
-humantime = "2.3"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 same-file = "1.0"
-sha2 = "0.10"
-ureq = { version = "3.1", default-features = false, features = ["rustls", "platform-verifier"] }
+sha2 = "0.11"
+tempfile = "3.27"
 pptdif = { path = "crates/pptdif" }
 pptdif-fixtures = { path = "crates/pptdif-fixtures" }
 zip = { version = "9.5", default-features = false, features = ["deflate"] }
@@ -43,3 +43,16 @@ similar_names = "allow"
 codegen-units = 1
 lto = "thin"
 strip = "symbols"
+
+# The upgrade tests pack, hash, and unpack whole debug executables, which takes
+# minutes when these are not optimized.
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.zlib-rs]
+opt-level = 3
+[profile.dev.package.zip]
+opt-level = 3

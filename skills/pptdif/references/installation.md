@@ -28,11 +28,13 @@ and use `target/release/pptdif` (`pptdif.exe` on Windows).
 
 ## Updating
 
-A JSON `compare` checks GitHub for the latest release when its cached
-answer is a day old (after a failed request, an hour) and, when one is newer, adds an `update_available` advisory to its
-envelope naming the version and how to update. `pptdif version --check`
-reports the check on request, and its `installation` says how pptdif was
-installed.
+A JSON `compare` asks GitHub for the latest release when its cached answer
+is a day old (after a failed request, an hour) and, when a newer one is
+known, adds an `update_available` advisory to its envelope naming the
+version and how to update. `pptdif version --check` asks on request. In its
+result, `installation` says how pptdif was installed,
+`releaseCheck.comparison` is `newer` when there is a newer release, and
+`releaseCheck.problems` says why a check failed.
 
 - From a release archive (`installation: release_archive`): run
   `pptdif upgrade`. It downloads the newer archive, verifies its SHA-256
@@ -49,8 +51,8 @@ its `error.message` says whether the installation was left unchanged, and
 upgrade was killed and `pptdif.exe` is missing, rename the
 `.pptdif-old-<pid>.exe` beside it back to `pptdif.exe`.
 
-The check needs `github.com`; it adds at most 1.5 seconds to a comparison
-and caches what it learned under `%LOCALAPPDATA%\pptdif\cache` (Windows),
+The check needs `github.com`; it adds at most 1.5 seconds to a comparison,
+says nothing about the decks, and caches what it learned under `%LOCALAPPDATA%\pptdif\cache` (Windows),
 `~/Library/Caches/pptdif` (macOS), or `$XDG_CACHE_HOME/pptdif` or
 `~/.cache/pptdif` (elsewhere); `PPTDIF_CACHE_DIR` moves it.
 `PPTDIF_NO_UPDATE_CHECK=1` turns checks off; it does not affect

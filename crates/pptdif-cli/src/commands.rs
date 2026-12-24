@@ -3,23 +3,18 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use pptdif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Side, Status};
-use pptdif::model::Presentation;
+use dif_cli::{Failure, Output, release_check, upgrade};
+use pptdif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Side, Status, Summary};
+use pptdif::model::{Presentation, Warning};
 use pptdif::views::{self, Inspection, TextListing};
 use pptdif::{Error, ErrorCode};
-use serde_json::Value;
+use serde::Serialize;
 
+use crate::APP;
 use crate::cli::{Align, Command, CompareFormat, Format, Kind};
-use crate::envelope::{Failure, Warning};
 
-pub enum Output {
-    Text(String),
-    Json { result: Value, warnings: Vec<Warning> },
-}
-
-fn json<T: serde::Serialize>(value: &T) -> Value {
-    serde_json::to_value(value).expect("view types always serialize")
-}
+/// The warnings of a command that reads no deck.
+const NONE: Vec<Warning> = Vec::new();
 
 fn file_label(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
@@ -30,9 +25,9 @@ pub fn run(command: Command) -> Result<Output, Failure> {
         Command::Inspect { deck, format } => {
             let presentation = pptdif::read_path(&deck)?;
             let inspection = views::inspect(&file_label(&deck), &presentation);
-            let warnings: Vec<Warning> = presentation.warnings.into_iter().map(Warning::from).collect();
+            let warnings = presentation.warnings;
             Ok(match format {
-                Format::Json => Output::Json { result: json(&inspection), warnings },
+                Format::Json => Output::json(inspection, warnings),
                 Format::Text => Output::Text(inspect_text(&inspection, &warnings)),
             })
         }
@@ -40,9 +35,9 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             let presentation = pptdif::read_path(&deck)?;
             check_slide(slide, &[&presentation])?;
             let listing = views::text(&file_label(&deck), &presentation, slide);
-            let warnings: Vec<Warning> = presentation.warnings.into_iter().map(Warning::from).collect();
+            let warnings = presentation.warnings;
             Ok(match format {
-                Format::Json => Output::Json { result: json(&listing), warnings },
+                Format::Json => Output::json(listing, warnings),
                 Format::Text => Output::Text(text_text(&listing, &warnings)),
             })
         }
@@ -103,9 +98,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
             let mut warnings = Vec::new();
             for (label, deck) in [(&fa, &a), (&fb, &b)] {
                 warnings.extend(
-                    deck.warnings
-                        .iter()
-                        .map(|w| Warning { code: w.code.to_owned(), message: format!("{label}: {}", w.message) }),
+                    deck.warnings.iter().map(|w| Warning { code: w.code, message: format!("{label}: {}", w.message) }),
                 );
             }
             for (happened, message) in [
@@ -121,12 +114,22 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                 ),
             ] {
                 if happened {
-                    warnings.push(Warning { code: "alignment_fallback".to_owned(), message: message.to_owned() });
+                    warnings.push(Warning { code: "alignment_fallback", message: message.to_owned() });
                 }
             }
+            let Some(path) = output else {
+                return Ok(match format {
+                    CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
+                    _ => Output::json(listing, warnings),
+                });
+            };
             let document = match format {
-                CompareFormat::Json => Output::Json { result: json(&listing), warnings: warnings.clone() },
-                CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
+                CompareFormat::Json => {
+                    let mut text = serde_json::to_string_pretty(&listing).expect("listings always serialize");
+                    text.push('\n');
+                    text
+                }
+                CompareFormat::Text => compare_text(&listing, &warnings),
                 CompareFormat::Html => {
                     let rendered = if images {
                         crate::powerpoint::slide_images(&base, &other, &comparison, &a, &b)
@@ -137,7 +140,7 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                         Ok(set) => {
                             if images {
                                 warnings.push(Warning {
-                                    code: "rendered_by_powerpoint".to_owned(),
+                                    code: "rendered_by_powerpoint",
                                     message: "changed slides are drawn as PowerPoint renders them".to_owned(),
                                 });
                             }
@@ -145,15 +148,13 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                         }
                         Err(why) => {
                             warnings.push(Warning {
-                                code: "images_unavailable".to_owned(),
+                                code: "images_unavailable",
                                 message: format!("slides are drawn schematically: {why}"),
                             });
                             None
                         }
                     };
-                    let pairs: Vec<(String, String)> =
-                        warnings.iter().map(|w| (w.code.clone(), w.message.clone())).collect();
-                    let report = pptdif::html::Report { warnings: &pairs, images: rendered.as_ref() };
+                    let report = pptdif::html::Report { warnings: &warnings, images: rendered.as_ref() };
                     // The report shows what --slide and --kind select, and
                     // every such change whatever --limit says.
                     let shown = diff::listing(
@@ -168,41 +169,35 @@ pub fn run(command: Command) -> Result<Output, Failure> {
                         fell_back: comparison.fell_back,
                         tables_by_text: comparison.tables_by_text,
                     };
-                    Output::Text(pptdif::html::render(&selected, &a, &b, &report))
+                    pptdif::html::render(&selected, &a, &b, &report)
                 }
             };
-            let Some(path) = output else { return Ok(document) };
-            let (text, warnings) = match document {
-                Output::Text(text) => (text, warnings),
-                Output::Json { result, .. } => {
-                    let mut text = serde_json::to_string_pretty(&result).expect("JSON values always serialize");
-                    text.push('\n');
-                    (text, warnings)
-                }
-            };
-            write_output(&path, &text, force, &[&base, &other])?;
-            let result = serde_json::json!({
-                "output": path.display().to_string(),
-                "summary": listing.summary,
-                "listed": listing.listed,
-            });
-            Ok(Output::Json { result, warnings })
+            write_output(&path, &document, force, &[&base, &other])?;
+            let output = path.display().to_string();
+            Ok(Output::json(Saved { output, summary: listing.summary, listed: listing.listed }, warnings))
         }
         Command::Version { check } => {
             let mut result = serde_json::json!({
-                "version": crate::VERSION,
-                "target": crate::release_check::TARGET,
-                "installation": crate::upgrade::installation(),
+                "version": APP.version,
+                "target": dif_cli::TARGET,
+                "installation": upgrade::installation(&APP),
             });
             if check {
-                result["releaseCheck"] = json(&crate::release_check::explicit_check());
+                result["releaseCheck"] = serde_json::json!(release_check::explicit_check(&APP));
             }
-            Ok(Output::Json { result, warnings: Vec::new() })
+            Ok(Output::json(result, NONE))
         }
-        Command::Upgrade { check } => {
-            Ok(Output::Json { result: json(&crate::upgrade::run(check)?), warnings: Vec::new() })
-        }
+        Command::Upgrade { check } => Ok(Output::json(upgrade::run(&APP, check)?, NONE)),
     }
+}
+
+/// What stdout carries when a comparison goes to a file: where that is, and
+/// what it holds.
+#[derive(Serialize)]
+struct Saved {
+    output: String,
+    summary: Summary,
+    listed: usize,
 }
 
 /// An output path must not be a compared deck (even with `--force`) and

@@ -64,7 +64,7 @@ Status:
 | Decision | Choice | Why |
 |---|---|---|
 | Build or reuse | Build. Study sugatoray/pptxdiff (Apache-2.0) as prior art for slide similarity and coverage | The survey (2026-11-26) found no tool that pairs slides by content and gives agents a change list without Office or a browser. sugatoray/pptxdiff comes closest: content-aligned slides, word marks, formatting and geometry, but it is an early single-author browser app whose headless mode drives the page through Playwright and whose JSON is shaped for its UI. Aspose.Slides answers only equal or not; GroupDocs, Draftable, and Litera produce redlines; PowerPoint's own Compare is interactive and being retired; the git-oriented tools compare text or rendered images only |
-| Relation to xldif | Take `package`, `xml`, `error`, `align`, and `textdiff` from `crates/dif-core` in xldif's repository, a Git dependency pinned to a commit (2026-12-24). A fix to them is made there and arrives with a new `rev`. How many records a deck may hold stays pptdif's own limit | With a copy in each of three tools, docdif's audit fixed seven faults that the other two still had. A pinned commit keeps CI and releases independent, which a `../xldif` path would not. A repository for the crate alone was the alternative; for three tools it would be one more to keep |
+| Relation to xldif | Take what the three tools share from xldif's repository, as Git dependencies pinned to one commit (2026-12-24): `crates/dif-core` (`package`, `xml`, `error`, `align`, `textdiff`) and `crates/dif-cli` (one document per run, the JSON envelope, the release check, `upgrade`). A fix to them is made there and arrives with a new `rev`. How many records a deck may hold stays pptdif's own limit, and so does which commands look for a release | With a copy in each of three tools, docdif's audit fixed seven faults that the other two still had. A pinned commit keeps CI and releases independent, which a `../xldif` path would not. A repository for the crates alone was the alternative; for three tools it would be one more to keep |
 | Language and layout | Rust workspace: `crates/pptdif` (library, no process I/O), `crates/pptdif-cli` (clap, process contract), `crates/pptdif-fixtures` (test decks) | Same boundaries, lints (clippy pedantic, `unsafe_code = "forbid"`), and release profile as xldif |
 | Presentation reader | Own read-only OOXML reader on `zip` + `quick-xml` | A diff needs exact control over placeholder and style inheritance and over hostile-input bounds; no Rust library offers both |
 | File types | `.pptx` and `.pptm` (macros not diffed), read as saved. `.ppt` and password-protected decks through a copy PowerPoint saves as `.pptx`, where PowerPoint is installed; elsewhere `unsupported_format` | xldif's rule: the converter's format knowledge is not duplicated, and the copy goes through the same reader |
@@ -80,10 +80,13 @@ Status:
 
 ```text
 skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ──► crates/pptdif ──► dif-core
-  routing, judgment                             process contract     deck rules        package, XML, alignment
+  routing, judgment                             commands, PowerPoint deck rules        package, XML, alignment
+                                                       │
+                                                       └──► dif-cli
+                                                            process contract, release check, upgrade
 ```
 
-`dif-core`, shared with xldif and docdif:
+`dif-core`, shared with xldif and docdif as `dif-cli` is:
 
 - **`package`, `xml`, `error`:** the bounded ZIP archive, relationships,
   content types, and a pull parser with a depth cap.
@@ -107,10 +110,10 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
 - **`html`:** the self-contained report.
 - **`views`:** `inspect` and `text` results.
 
-The CLI owns argument parsing, the envelope, text listings, exit codes,
-refusing to overwrite files, and the one place pptdif starts another
-program (`powerpoint.rs` with its PowerPoint script): converting a rejected
-input and exporting slide images.
+The CLI owns argument parsing, text listings, refusing to overwrite files,
+and starting PowerPoint (`powerpoint.rs` with its PowerPoint script):
+converting a rejected input and exporting slide images. The envelope and the
+exit codes are `dif-cli`'s.
 
 ## Model
 
@@ -283,11 +286,12 @@ pptdif follows the mytech CLI version checking practice as darty applies
 it (`cpaikr/darty`, `plans/cli-version-checking.md`, v0.6.3). Checks never
 install anything; `pptdif upgrade` (below) does, on request.
 
-- **Where.** `crates/pptdif-cli/src/release_check.rs`; the library has no
-  network access. The only request is a GET of
+- **Where.** `dif-cli`'s `release_check`; the library has no network access.
+  The only request is a GET of
   `https://github.com/cpaikr/pptdif/releases/latest/download/release-manifest.json`
-  (github.com and its asset host, not the rate-limited REST API). A 404
-  means the latest published release has no manifest; it is cached as
+  (github.com and its asset host, not the rate-limited REST API). It carries
+  the version in the user agent and nothing about decks. A 404 means the
+  latest published release has no manifest; it is cached as
   `no_stable_release` for a day and stays quiet, so every release must
   carry one (the workflow writes it).
 - **Which commands.** Only a successful `compare` that prints a JSON
@@ -299,31 +303,34 @@ install anything; `pptdif upgrade` (below) does, on request.
   notice, and stderr stays empty, so it does not check.
 - **Output.** An optional top-level `advisories` array of
   `{code, message, check}`, omitted when empty, so output is byte-identical
-  without one; contract 1 is unchanged. Codes: `update_available`,
-  `update_incomplete_distribution`, `update_check_stale`,
-  `update_check_unavailable`, `update_check_problem`,
-  `version_uncomparable`. Fresh `equal`, `ahead`, and `no_stable_release`
-  stay quiet. `pptdif version --check` always reports the full check as
-  `result.releaseCheck`; problems are part of it, exit 0.
+  without one; contract 1 is unchanged. The only code is
+  `update_available`. A known update is all that is said unasked: pptdif
+  runs beside PowerPoint, often on networks that block GitHub, where a
+  notice on every comparison that it could not look would be noise.
+  `pptdif version --check` asks whatever the cache holds and reports the full
+  check as `result.releaseCheck`; problems are part of it, exit 0.
 - **Distribution.** Archives are named by Rust target triple; this build's
   is `x86_64-pc-windows-msvc` on Windows x64, and other platforms build
   from source, which every tagged release supports. A newer release
   without this build's archive is `incomplete_distribution`. The notice
   names the update path for this build: `pptdif upgrade` for a release
   archive build, `cargo install ... --tag` for a source build.
-- **Cache and budget.** `release-check-v1.json` under the user cache
+- **Cache and budget.** `release-check-v2.json` under the user cache
   directory (`PPTDIF_CACHE_DIR` overrides it), replaced atomically. Refresh
   after 24 hours; after a failure, retry after 1 hour. The attempt is saved
   before any request, and an incidental check refreshes only when that
   save succeeds, so a broken cache cannot make every comparison a request.
   One 1.5 second budget covers connecting, the redirect, and the body
-  (at most 64 KiB); a fetch past it is abandoned on its thread.
+  (at most 64 KiB); a fetch past it is abandoned on its thread. The cache is
+  read only when it is a regular file, and a comparison that reads or writes
+  the cache file itself does not check.
 - **Opt-out and tests.** `PPTDIF_NO_UPDATE_CHECK` (non-empty, not `0`)
   skips all inspection, cache, and network work, and makes
-  `version --check` report the opt-out. `PPTDIF_RELEASE_ORIGIN` replaces
-  github.com in debug builds only, for the subprocess tests; release
-  builds ignore it and require HTTPS. TLS is rustls with the operating
-  system's trust store.
+  `version --check` report the opt-out. Debug builds look unasked only when
+  `PPTDIF_RELEASE_ORIGIN` names a server to ask in github.com's place, so
+  tests and trial runs stay offline; release builds ignore it and require
+  HTTPS. TLS is rustls with the operating system's trust store, and requests
+  go through the Windows system proxy.
 - **Release.** The release workflow writes `release-manifest.json`
   (version, tag, source revision, one `{target, archive, sha256}` per
   archive) and creates the release as a draft, publishing it once every
@@ -333,7 +340,9 @@ install anything; `pptdif upgrade` (below) does, on request.
 
 `pptdif upgrade` follows darty's upgrade (`cpaikr/darty`,
 `plans/cli-upgrade.md`, v0.7.0), asked for by the owner on 2026-12-07,
-without its installers and receipts.
+without its installers and receipts. It is `dif-cli`'s `upgrade`. Every
+release upgrades by the rules it shipped with, so what is looser here helps
+only the releases after v0.0.18.
 
 - **Ownership.** pptdif has no installer, so the build records its origin:
   the release workflow sets `PPTDIF_ARCHIVE_TARGET` when it builds the
@@ -346,20 +355,29 @@ without its installers and receipts.
 - **Release discovery and trust.** The same latest-release manifest as the
   check (15 s timeout), then
   `releases/download/<tag>/pptdif-<tag>-<target>.zip` (at most 64 MiB,
-  300 s). The manifest's archive name must be exactly that and its
-  `sha256` must match the bytes; the archive must hold exactly
-  `pptdif-<tag>-<target>/{pptdif.exe, README.md, LICENSE.md}` as regular
-  files; the staged executable must print `pptdif <version>` for
-  `--version` within 10 seconds. GitHub immutable releases are not
-  enabled, so trust rests on these checks and the maintainer-only release
-  workflow.
-- **Replacement.** Stage as `.pptdif-new-<pid>.exe` beside the executable
-  and refuse when its canonical path leaves the directory (a packaged
-  app's shell redirecting writes). Windows renames the running executable
-  aside to `.pptdif-old-<pid>.exe` and moves the new one in; Unix keeps a
-  hard-link backup and renames over it. A failed move restores the old
-  executable, or fails with `upgrade_recovery_required` naming the rename
-  that restores it. The next upgrade removes leftovers.
+  300 s). That name comes from the version and the target, not from the
+  manifest, whose `sha256` must match the bytes. In the archive's one
+  folder, `pptdif.exe` may stand beside documents only (`.md`, `.txt`,
+  `.html`), which an upgrade leaves out; the staged executable must print
+  `pptdif <version>` for `--version` within 60 seconds, as an antivirus
+  checks it first. GitHub immutable releases are not enabled, so trust
+  rests on these checks and the maintainer-only release workflow.
+- **What released versions accept.** v0.0.2 to v0.0.18 upgrade only to an
+  archive of exactly `pptdif.exe`, `README.md`, and `LICENSE.md`, under the
+  name the manifest gives. So the release workflow packs these three.
+- **Replacement.** Stage beside the executable as `.pnew.exe`, no longer
+  than `pptdif.exe`, since Windows starts no program whose path has 260
+  characters; refuse when its canonical path leaves the directory (a
+  packaged app's shell redirecting writes). Windows renames the running
+  executable aside to `.pptdif-old-<pid>.exe` and moves the new one in; Unix
+  keeps a hard-link backup and renames over it. Where the command is a
+  link, the file it leads to is replaced. A file that another program is
+  using is tried again for 10 seconds, and for 30 to put the old executable
+  back. A failed move restores the old executable, or fails with
+  `upgrade_recovery_required` naming the rename that restores it. The next
+  upgrade removes leftovers, those of released versions too
+  (`.pptdif-new-<pid>.exe`). A leftover that someone runs to recover refuses
+  to upgrade, with the same code and the name it should have.
   Observed from v0.0.2 to v0.0.3 on Windows: the executable then matched
   the published archive's, with `.pptdif-old-<pid>.exe` and the lock file
   left beside it.
@@ -374,14 +392,13 @@ without its installers and receipts.
 - **Output.** One envelope; `result` is `{status, currentVersion,
   latestVersion, target, releaseUrl, executable}` with `status`
   `up_to_date`, `ahead`, `update_available` or `incomplete_distribution`
-  (`--check` only), or `upgraded`. `--check` downloads no archive. A
-  missing target archive fails a real upgrade with `release_incomplete`.
-  stderr stays empty (no progress lines, unlike darty), keeping the process
-  contract. `PPTDIF_NO_UPDATE_CHECK` does not apply.
+  (`--check` only), or `upgraded`. `--check` downloads no archive and changes
+  no file. A missing target archive fails a real upgrade with
+  `release_incomplete`. stderr stays empty (no progress lines, unlike darty),
+  keeping the process contract. `PPTDIF_NO_UPDATE_CHECK` does not apply.
 - **Tests.** Debug builds honor `PPTDIF_FIXTURE_ARCHIVE_TARGET` and
   `PPTDIF_FIXTURE_VERSION` so `tests/upgrade.rs` can run a copied test
-  executable as an older archive build against a local origin. Passed on
-  Windows 11 x64 on 2026-12-07, replacing the running executable.
+  executable as an older archive build against a local origin.
 
 ## HTML report
 

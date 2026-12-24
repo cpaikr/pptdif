@@ -2,7 +2,7 @@
 
 use pptdif::diff::{self, CompareOptions, Kind};
 use pptdif::html::{Images, Report, SlideImage, TableLayout, render};
-use pptdif::model::Presentation;
+use pptdif::model::{Presentation, Warning};
 use pptdif_fixtures::{RawDeck, RawSlide, content_slide, paragraphs_shape, placed_box, text_shape};
 
 const INCH: i64 = 914_400;
@@ -52,8 +52,8 @@ fn removed_slides_keep_their_places() {
 fn warnings_are_for_the_reader() {
     let (a, b) = pair();
     let c = diff::compare("a.pptx", &a, "b.pptx", &b, CompareOptions::default());
-    let warn = |code: &str, message: &str| {
-        let warnings = [(code.to_owned(), message.to_owned())];
+    let warn = |code, message: &str| {
+        let warnings = [Warning { code, message: message.to_owned() }];
         render(&c, &a, &b, &Report { warnings: &warnings, images: None })
     };
     assert!(!warn("rendered_by_powerpoint", "drawn").contains(r#"class="warn""#));

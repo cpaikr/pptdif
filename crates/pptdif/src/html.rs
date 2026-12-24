@@ -19,7 +19,7 @@ use dif_core::textdiff::Part;
 use serde_json::{Value, json};
 
 use crate::diff::{Change, Comparison, Kind, ObjectChange, ShapeRef, Side, SlidePair, Status, TablePair};
-use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table};
+use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Slide, Table, Warning};
 
 /// Slide images by 1-based slide position.
 #[derive(Debug, Default, Clone)]
@@ -60,8 +60,8 @@ impl TableLayout {
 /// What the report shows besides the comparison.
 #[derive(Debug, Default, Clone)]
 pub struct Report<'a> {
-    /// Warnings to show above the slides, as `(code, message)`.
-    pub warnings: &'a [(String, String)],
+    /// Warnings to show above the slides.
+    pub warnings: &'a [Warning],
     pub images: Option<&'a Images>,
 }
 
@@ -896,7 +896,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     key_list(&mut out);
     out.push_str("</div>");
     out.push_str(r#"<div id="pairs">"#);
-    for (code, message) in report.warnings {
+    for Warning { code, message } in report.warnings {
         if let Some(text) = notice(code, message) {
             let _ = write!(out, r#"<p class="warn" title="{}">{}</p>"#, esc(message), esc(&text));
         }

@@ -10,14 +10,17 @@ must respect.
 
 ```text
 skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ──► crates/pptdif ──► dif-core
-  routing, judgment                             process contract     deck rules        package, XML, alignment
+  routing, judgment                             commands, PowerPoint deck rules        package, XML, alignment
+                                                       │
+                                                       └──► dif-cli
+                                                            process contract, release check, upgrade
 ```
 
-- `dif-core` is what pptdif shares with `xldif` and `docdif`. It lives in
-  [xldif's repository](https://github.com/cpaikr/xldif/tree/main/crates/dif-core)
-  and is taken at the commit [Cargo.toml](Cargo.toml) names. It knows no
-  presentation: pptdif gives it the words for messages (`package::Format`).
-  It holds:
+- `dif-core` and `dif-cli` are what pptdif shares with `xldif` and `docdif`.
+  They live in [xldif's repository](https://github.com/cpaikr/xldif/tree/main/crates)
+  and are taken at the commit [Cargo.toml](Cargo.toml) names. They know no
+  presentation: pptdif gives them the words for messages (`package::Format`,
+  `App`). `dif-core` holds:
   - `package`: the bounded ZIP archive, member lookup, content types, and
     relationships;
   - `xml`: a pull parser with local names, resolved references, and a depth
@@ -27,6 +30,15 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     here for slides, paragraphs, and table rows and columns;
   - `textdiff`: which words of two texts differ;
   - `error`: stable error categories.
+
+  `dif-cli` holds what a command line does around its commands:
+  - `main`: runs a tool's command line (`Tool`) to one document and an exit
+    status, also when it panics;
+  - `Output` and `Failure`: the JSON envelope, written straight from the
+    result's own types;
+  - `release_check`: whether a newer release is published, and its cache;
+  - `upgrade`: replaces a release archive's executable with the latest
+    release's.
 - [`crates/pptdif`](crates/pptdif/src/lib.rs) owns every presentation rule
   and has no process I/O:
   - [reader.rs](crates/pptdif/src/reader.rs): `presentation.xml`, masters,
@@ -60,22 +72,23 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
     groups, comments, sections).
 - The [`pptdif` skill](skills/pptdif/SKILL.md) never reads decks itself:
   it chooses commands, reads envelopes, and owns what to report.
-- [`crates/pptdif-cli`](crates/pptdif-cli/src/main.rs) parses arguments
-  (clap), runs one command, and writes one stdout document
-  ([envelope.rs](crates/pptdif-cli/src/envelope.rs)). It also owns the one
-  place pptdif starts another program
-  ([powerpoint.rs](crates/pptdif-cli/src/powerpoint.rs)): for the HTML report
-  (unless `--no-images`), a hidden PowerPoint opens both decks read-only in one session and exports
-  the changed slides as PNG into a scratch folder removed before the
-  command returns. After each export it measures top-level tables in EMU.
-  The HTML renderer matches these measurements by deck, slide and shape id
-  and uses them only when the grid dimensions agree. The comparison and
-  schematic views always use the saved presentation. PowerPoint draws; it never reads a deck for the
-  comparison. pptdif reaches the network only through
-  [http.rs](crates/pptdif-cli/src/http.rs), for GitHub release files: the
-  cached, advisory update check in
-  [release_check.rs](crates/pptdif-cli/src/release_check.rs), and the
-  explicit self-replacement in [upgrade.rs](crates/pptdif-cli/src/upgrade.rs),
+- [`crates/pptdif-cli`](crates/pptdif-cli/src/main.rs) declares the command
+  line (clap), runs one command, and gives its result to `dif-cli`, which
+  writes the one stdout document. pptdif starts another program in two places
+  only: PowerPoint, and in `upgrade` a downloaded executable, to confirm its
+  version before it replaces this one.
+
+  PowerPoint ([powerpoint.rs](crates/pptdif-cli/src/powerpoint.rs)) draws the
+  HTML report's slides (unless `--no-images`): hidden, it opens both decks
+  read-only in one session and exports the changed slides as PNG into a
+  scratch folder removed before the command returns. After each export it
+  measures top-level tables in EMU. The HTML renderer matches these
+  measurements by deck, slide and shape id and uses them only when the grid
+  dimensions agree. The comparison and schematic views always use the saved
+  presentation. PowerPoint draws; it never reads a deck for the comparison.
+
+  pptdif reaches the network only through `dif-cli`, for GitHub release
+  files: the cached, advisory update check, and the explicit self-replacement,
   which only a release archive build performs (PLAN.md, "Update checks" and
   "Upgrade"). The library never touches the network.
 - [`crates/pptdif-fixtures`](crates/pptdif-fixtures/src/lib.rs) assembles
@@ -145,9 +158,11 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
   help, `--version`, and successful `--format text` views. Failures are
   always JSON. stderr stays empty.
 - A success may carry `advisories`, a list of `{code, message, check}`
-  notices about pptdif itself (an update, or a problem checking for one),
-  apart from `result` and `warnings`. The key is omitted when there are
-  none, and an advisory never changes `ok`, the result, or the exit status.
+  notices about pptdif itself, apart from `result` and `warnings`. The key is
+  omitted when there are none, and an advisory never changes `ok`, the
+  result, or the exit status. The only one is `update_available`: a newer
+  release is known. What went wrong with a check shows only in
+  `pptdif version --check`, under `releaseCheck.problems`.
 - Exit 0 means `ok: true`; 1 is an execution failure with a stable
   `error.code` (`file_not_found`, `invalid_archive`, `unsupported_format`,
   `invalid_xml`, `invalid_argument`, `output_exists`, `io_error`, and
@@ -164,14 +179,15 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 
 - [`crates/pptdif-cli/tests/cli.rs`](crates/pptdif-cli/tests/cli.rs) runs
   the executable as an external process and checks the process contract,
-  with update checks off;
-  [`crates/pptdif-cli/tests/release_check.rs`](crates/pptdif-cli/tests/release_check.rs)
-  covers the update check against a local release origin
-  (`PPTDIF_RELEASE_ORIGIN`, honored by debug builds only), and
-  [`crates/pptdif-cli/tests/upgrade.rs`](crates/pptdif-cli/tests/upgrade.rs)
-  has a copied test executable, posing as an older release archive build,
-  upgrade itself from one (`PPTDIF_FIXTURE_ARCHIVE_TARGET` and
-  `PPTDIF_FIXTURE_VERSION`, also debug only).
+  with update checks off.
+- [`release_check.rs`](crates/pptdif-cli/tests/release_check.rs) and
+  [`upgrade.rs`](crates/pptdif-cli/tests/upgrade.rs) beside it check what
+  pptdif tells `dif-cli`: which commands look for a release, under which
+  names and addresses, and that the files the release workflow packs are what
+  released versions accept, with a local server in GitHub's place. Only debug
+  builds take that server's address, or pose as another version or as an
+  archive's executable (`PPTDIF_RELEASE_ORIGIN`, `PPTDIF_FIXTURE_…`).
+  How checks and upgrades behave is tested in `dif-cli` itself.
 - [`crates/pptdif/tests/reader.rs`](crates/pptdif/tests/reader.rs) reads
   synthetic decks, including shapes writer libraries never produce
   (markup-compatibility blocks, OLE previews, nested groups).

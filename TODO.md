@@ -18,6 +18,11 @@ holds what is left. Remove an item when it lands.
 
 ## Verification
 
+- **An upgrade on Windows with `dif-cli`.** v0.0.18 and before upgraded with
+  code of their own. Once the release after v0.0.18 has a successor, run
+  `pptdif upgrade` from it and check that the executable matches the
+  published archive's.
+
 Facts the code relies on that need a PowerPoint-saved deck before they
 count as verified:
 
