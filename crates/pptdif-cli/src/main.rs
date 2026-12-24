@@ -22,6 +22,12 @@ const APP: App = App {
     archive_target: option_env!("PPTDIF_ARCHIVE_TARGET"),
 };
 
+/// The stack a command runs on. Reading, comparing, and drawing a deck go one
+/// deeper for each group in a group, and a part may nest almost as many as it
+/// may nest elements (`dif_core::xml::MAX_DEPTH`). That takes about the 1 MB
+/// that Windows gives the main thread; this leaves room in any build.
+const COMMAND_STACK: usize = 16 << 20;
+
 impl Tool for Cli {
     const APP: App = APP;
 
@@ -45,7 +51,13 @@ impl Tool for Cli {
     }
 
     fn run(self) -> Result<Output, Failure> {
-        commands::run(self.command)
+        std::thread::Builder::new()
+            .name("command".to_owned())
+            .stack_size(COMMAND_STACK)
+            .spawn(move || commands::run(self.command))
+            .map_err(|e| Failure::new("io_error", format!("cannot start the command: {e}"), None))?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 }
 

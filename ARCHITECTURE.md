@@ -131,7 +131,11 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   shapes, and comments are capped (`Limits` in
   [reader.rs](crates/pptdif/src/reader.rs), which holds those of
   `dif-core`). Hostile input fails with `invalid_archive` instead of
-  exhausting memory or the stack.
+  exhausting memory or the stack. Reading, comparing, and drawing a deck go
+  one call deeper for each group in a group, so a command runs on a thread of
+  its own with a stack that holds the deepest one
+  ([main.rs](crates/pptdif-cli/src/main.rs)): Windows gives the main thread
+  1 MB.
 - **A damaged part is an error.** Each part is asked for its root element
   first. One that is empty, holds another kind of part, or goes on after
   its root fails with `invalid_xml`, and so do two relationships of one id;

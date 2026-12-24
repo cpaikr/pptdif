@@ -61,8 +61,6 @@ missing one has landed.
 
 ### Reproduced: hostile input, speed, and memory
 
-34. Groups nested 240 deep overflow a stack of 1 MB, which is what Windows gives
-    the main thread: pptdif ends without an answer. 250 are refused cleanly.
 35. 40,000 comments on one slide in another order take 9.8 s; the time grows
     with the square of their number.
 36. A table of 1,000 rows and 900 columns, every other cell edited, gives a

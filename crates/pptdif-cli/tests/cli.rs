@@ -459,3 +459,48 @@ fn a_name_with_a_line_break_stays_on_its_line() {
     assert_eq!(lines.len(), 2, "{}", run.stdout);
     assert!(lines[1].contains(r"customShows.Short\nwarning\tnone\u{2028}: "), "{}", lines[1]);
 }
+
+/// Every command takes groups nested as deep as a deck may nest them, whatever
+/// stack the program gets: Windows gives it 1 MB. Half of that here, since what
+/// a call needs differs from one computer to another.
+#[test]
+fn groups_nested_as_deep_as_can_be_work() {
+    use pptdif_fixtures::{RawDeck, RawSlide, group, text_shape};
+    let small_stack = |args: &[&str]| {
+        let exe = env!("CARGO_BIN_EXE_pptdif");
+        let mut command = if cfg!(unix) {
+            let mut shell = Command::new("sh");
+            shell.args(["-c", r#"ulimit -s 512 && exec "$0" "$@""#, exe]);
+            shell
+        } else {
+            Command::new(exe)
+        };
+        let out = command.args(args).env("PPTDIF_NO_UPDATE_CHECK", "1").output().unwrap();
+        (out.status.code().expect("it ended by itself"), String::from_utf8(out.stdout).unwrap())
+    };
+    let work = Work::new();
+    let nested = |name: &str, groups: u32, text: &str| {
+        let groups = (0..groups).fold(text_shape(5, "Deep", None, text), |inner, n| group(100 + n, "Group", &inner));
+        let title = text_shape(2, "Title 1", Some(("title", 0)), "Sales");
+        work.file(name, &RawDeck::new().slide(RawSlide::new(1, &format!("{title}{groups}"))).to_bytes())
+    };
+    let fits = |groups: &u32| {
+        let (code, said) = small_stack(&["inspect", s(&nested("a.pptx", *groups, "Net sales rose"))]);
+        assert!(code == 0 || said.contains("nests deeper than"), "{said}");
+        code == 0
+    };
+    let deepest = (0..=256).rev().find(fits).unwrap();
+    assert!(deepest > 200, "{deepest}");
+    let (a, b) = (work.0.join("a.pptx"), nested("b.pptx", deepest, "Net sales fell"));
+    let report = work.0.join("report.html");
+    let (code, said) = small_stack(&["text", s(&a), "--format", "text"]);
+    assert!(code == 0 && said.contains("Net sales rose"), "{said}");
+    let (code, said) = small_stack(&["compare", s(&a), s(&b), "--format", "text"]);
+    assert!(code == 0 && said.contains("Net sales rose => Net sales fell"), "{said}");
+    let (code, said) = small_stack(&["compare", s(&a), s(&b), "--format", "html", "--no-images", "-o", s(&report)]);
+    assert_eq!(code, 0, "{said}");
+    // On the slides, not only in the page's data.
+    let html = std::fs::read_to_string(&report).unwrap();
+    let slides = &html[..html.find(r#"id="diffs""#).unwrap()];
+    assert!(slides.contains("Net sales rose<") && slides.contains("Net sales fell<"));
+}
