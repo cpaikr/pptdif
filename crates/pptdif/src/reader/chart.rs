@@ -7,7 +7,7 @@
 //! seen. The others (treemap, sunburst, histogram, Pareto, box and whisker,
 //! map) follow the schema and are unverified; TODO.md.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::{Read, Seek};
 use std::sync::Arc;
@@ -26,6 +26,9 @@ use crate::{Error, ErrorCode};
 /// Records an empty point costs: about what `text` needs to write it as a
 /// JSON object, against a record read from the file.
 const PADDING_COST: usize = 16;
+
+/// How much text that the file holds once and the model again costs a record.
+const TEXT_COST: usize = 16;
 
 /// A chart while it is read.
 #[derive(Default)]
@@ -349,8 +352,9 @@ impl<R: Read + Seek> Reader<'_, R> {
         if cache.numbers {
             for (n, text) in &mut cache.points {
                 let code = cache.point_formats.get(n).or(cache.format_code.as_ref());
-                if let Some(date) = code.and_then(|code| date(text, code, draft.from_1904)) {
-                    *text = date;
+                match code.and_then(|code| date(text, code, draft.from_1904)) {
+                    Some(date) => *text = date,
+                    None => settle_number(text),
                 }
             }
         }
@@ -474,7 +478,7 @@ impl<R: Read + Seek> Reader<'_, R> {
             while let Some(e) = xml.child()? {
                 if matches!(e.name.as_str(), "strDim" | "numDim") {
                     let numbers = e.name == "numDim";
-                    let kind = e.plain_attr("type").unwrap_or("val").to_owned();
+                    let kind = node::given_name(e.plain_attr("type").unwrap_or("val").to_owned());
                     let cache = self.cache(xml, &e.name)?;
                     data.dimensions.push((kind, Cache { numbers, ..cache }));
                 } else {
@@ -482,7 +486,7 @@ impl<R: Read + Seek> Reader<'_, R> {
                     own.children.push(node);
                 }
             }
-            let id = own.attr("id").unwrap_or_default();
+            let id = node::given_name(own.attr("id").unwrap_or_default());
             if let Some(first) = draft.data.get_mut(&id) {
                 first.more.append(&mut data.dimensions);
             } else {
@@ -504,6 +508,7 @@ impl<R: Read + Seek> Reader<'_, R> {
         named: &mut Vec<Vec<String>>,
     ) -> Result<(), Error> {
         let mut left = self.start(xml.rels, e)?;
+        let mut kinds: HashSet<String> = draft.kinds.iter().cloned().collect();
         while let Some(e) = xml.child()? {
             let mut node = self.node(xml, e)?;
             if node.name != "series" {
@@ -512,7 +517,7 @@ impl<R: Read + Seek> Reader<'_, R> {
             }
             self.budget.take()?;
             let kind = node.attr("layoutId").unwrap_or_default();
-            if !draft.kinds.contains(&kind) {
+            if kinds.insert(kind.clone()) {
                 draft.kinds.push(kind.clone());
             }
             let mut series = Series { kind, hidden: node.flag("hidden") == Some(true), ..Series::default() };
@@ -521,16 +526,14 @@ impl<R: Read + Seek> Reader<'_, R> {
                 series.name = name.attr("val");
                 node.children.append(&mut name.children);
             }
-            let mut ids = Vec::new();
-            while let Some(id) = node.child("axisId") {
-                ids.extend(value(&id).map(str::to_owned).or(Some(id.text)));
-            }
-            named.push(ids);
+            let (axes, children) = node.children.into_iter().partition(|c| c.name == "axisId");
+            node.children = children;
+            named.push(axes.into_iter().map(|id: Node| value(&id).map_or(id.text.clone(), str::to_owned)).collect());
             let mut said = Format::new();
             let of = node.child("dataId").and_then(|mut id| id.attr("val"));
             node::rest(&mut said, "", worded(node));
             if let Some(id) = of {
-                self.take_data(&mut series, &id, draft, &mut said)?;
+                self.take_data(&mut series, &node::given_name(id), draft, &mut said)?;
             }
             draft.series.push(Drawn { series, said, order: None, plot: 0 });
         }
@@ -547,7 +550,8 @@ impl<R: Read + Seek> Reader<'_, R> {
             return Ok(());
         };
         // Any number of series may name the same figures.
-        self.budget.take_n(data.dimensions.iter().map(|(_, cache)| cache.points.len()).sum())?;
+        let points = data.dimensions.iter().flat_map(|(_, cache)| &cache.points);
+        self.budget.take_n(points.map(|(_, text)| 1 + text.len() / TEXT_COST).sum())?;
         data.used = true;
         let dimensions: Vec<(String, Cache)> =
             data.dimensions.iter().map(|(kind, cache)| (kind.clone(), cache.copy())).collect();
@@ -629,8 +633,11 @@ impl Cache {
         let mut next = 0;
         let mut out: Vec<String> = Vec::with_capacity(self.points.len());
         for (n, text) in &self.points {
-            let text = text.trim();
-            out.push(if *n == next { text.to_owned() } else { format!("({}) {text}", n.saturating_add(1)) });
+            let mut text = text.trim().to_owned();
+            if self.numbers {
+                settle_number(&mut text);
+            }
+            out.push(if *n == next { text } else { format!("({}) {text}", n.saturating_add(1)) });
             next = n.saturating_add(1);
         }
         if self.declared > next {
@@ -694,13 +701,13 @@ fn join_levels(
         for n in own.keys() {
             joined.entry(*n).or_default();
         }
-        // Each level stands at every point, which the file doesn't write.
-        budget.take_n(joined.len().saturating_sub(own.len()))?;
         let mut own = own.into_iter().peekable();
         let mut current = None;
         for (n, text) in &mut joined {
-            while let Some((_, label)) = own.next_if(|(at, _)| at <= n) {
-                current = Some(label);
+            // Each level stands at every point, which the file doesn't write.
+            match own.next_if(|(at, _)| at <= n) {
+                Some((_, label)) => current = Some(label),
+                None => budget.take_n(1 + current.map_or(0, str::len) / TEXT_COST)?,
             }
             if let Some(label) = current {
                 text.push_str(" / ");
@@ -963,6 +970,8 @@ fn without_labels(said: &mut Format) {
 /// more digits or fewer: `3.0`, `8.55E-2`.
 const NUMBERS: &[&str] = &[
     "backward",
+    "binCount",
+    "binSize",
     "crossesAt",
     "custUnit",
     "forward",
@@ -974,6 +983,7 @@ const NUMBERS: &[&str] = &[
     "min",
     "minorUnit",
     "splitPos",
+    "val",
     "w",
     "x",
     "y",
@@ -982,7 +992,9 @@ const NUMBERS: &[&str] = &[
 /// Writes a number the one way it compares.
 fn settle_number(text: &mut String) {
     if let Some(number) = text.trim().parse::<f64>().ok().filter(|n| n.is_finite()) {
-        *text = number.to_string();
+        // `1e300` in digits would be 300 of them.
+        let in_digits = number == 0.0 || (1e-9..1e21).contains(&number.abs());
+        *text = if in_digits { number.to_string() } else { format!("{number:e}") };
     }
 }
 
@@ -1097,6 +1109,10 @@ fn worded(node: Node) -> Node {
         if NUMBERS.contains(&child.name.as_str()) {
             child.attrs.iter_mut().filter(|a| a.name == "val").for_each(|a| settle_number(&mut a.value));
         }
+        // Theirs are attributes.
+        if matches!(child.name.as_str(), "binning" | "catScaling" | "valScaling") {
+            child.attrs.iter_mut().for_each(|a| settle_number(&mut a.value));
+        }
         match child.name.as_str() {
             "spPr" => painted(child, &mut out),
             "txPr" => dressed(child, &mut out),
@@ -1191,7 +1207,10 @@ fn listed(node: &Node) -> (String, Option<String>) {
                 let text = node.children.iter().find(|c| c.name == "v").map_or("", |v| &v.text);
                 cache.points.push((n.unwrap_or(cache.points.len()), text.to_owned()));
             }
-            _ => open.extend(node.children.iter().rev()),
+            name => {
+                cache.numbers |= name.starts_with("num");
+                open.extend(node.children.iter().rev());
+            }
         }
     }
     (cache.listed(), cache.format_code)

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::{assert_mirrors, assert_same, changes, compare, deck, edited, of, read, said, saved};
 use pptdif::diff::{Change, Comparison, Kind, Status};
 use pptdif::model::{Chart, Presentation};
@@ -131,6 +133,12 @@ fn what_one_reads_off_a_chart_is_a_chart_change() {
             r##"numFmt formatCode="#,##0""##,
             r#"numFmt formatCode="0""#,
             r##"chart valueAxis.numberFormat: "#,##0" => "0""##,
+        ),
+        (
+            COMBINED,
+            r##"numFmt formatCode="#,##0""##,
+            r#"numFmt formatCode="0%""#,
+            r##"chart valueAxis.numberFormat: "#,##0" => "0%""##,
         ),
         (
             COMBINED,
@@ -582,6 +590,65 @@ fn far_points_and_many_levels_are_bounded() {
     assert_eq!(read_bytes_with(bytes, &limits).unwrap_err().code, ErrorCode::InvalidArchive);
 }
 
+fn many(times: usize, one: impl Fn(usize) -> String) -> String {
+    (0..times).map(one).collect::<Vec<_>>().concat()
+}
+
+/// A label that the file holds once may stand at any number of points, and
+/// figures belong to any number of series.
+#[test]
+fn repeated_text_costs_what_it_takes() {
+    let limits = Limits { max_records: 100_000, ..Limits::default() };
+    let refused = |slide: RawSlide| {
+        let read = read_bytes_with(RawDeck::new().slide(slide).to_bytes(), &limits);
+        assert_eq!(read.map(|_| ()).unwrap_err().code, ErrorCode::InvalidArchive);
+    };
+    let long = "x".repeat(10_000);
+    let inner = many(1000, |n| format!(r#"<c:pt idx="{n}"><c:v>a</c:v></c:pt>"#));
+    refused(slide_of(&format!(
+        r#"<c:chartSpace {NAMESPACE}><c:chart><c:plotArea><c:barChart><c:ser><c:cat><c:multiLvlStrRef><c:multiLvlStrCache><c:lvl>{inner}</c:lvl><c:lvl><c:pt idx="0"><c:v>{long}</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+    )));
+    refused(newer_slide(&newer_chart(
+        &format!(
+            r#"<cx:data id="0"><cx:numDim type="val"><cx:lvl><cx:pt idx="0">{long}</cx:pt></cx:lvl></cx:numDim></cx:data>"#
+        ),
+        &r#"<cx:series layoutId="funnel"><cx:dataId val="0"/></cx:series>"#.repeat(1000),
+    )));
+}
+
+fn newer_chart(data: &str, series: &str) -> String {
+    format!(
+        r#"<cx:chartSpace xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex"><cx:chartData>{data}</cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion>{series}</cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#
+    )
+}
+
+fn newer_slide(xml: &str) -> RawSlide {
+    let slide = RawSlide::new(1, &newer_chart_frame(7, "Spend", "rIdC"));
+    slide.part("rIdC", "chartEx", "charts/chartEx1.xml", xml.as_bytes())
+}
+
+/// The numbers and names that a hostile file gives its figures and axes.
+#[test]
+fn long_names_and_many_axes_cost_no_more_than_reading_them() {
+    let start = Instant::now();
+    let long = "9".repeat(100_000);
+    let points = many(2000, |n| format!(r#"<cx:pt idx="{n}" formatCode="0">1</cx:pt>"#));
+    let data = |id: &str, kind: &str| {
+        format!(r#"<cx:data id="{id}"><cx:numDim type="{kind}"><cx:lvl>{points}</cx:lvl></cx:numDim></cx:data>"#)
+    };
+    let axes = r#"<cx:axisId val="1"/>"#.repeat(60_000);
+    let kinds = many(20_000, |n| format!(r#"<cx:series layoutId="k{n}"/>"#));
+    let deck = read(&RawDeck::new().slide(newer_slide(&newer_chart(
+        &(data(&long, "val") + &data("1", &long)),
+        &format!(r#"<cx:series layoutId="funnel"><cx:dataId val="{long}"/>{axes}</cx:series>{kinds}"#),
+    ))));
+    let chart = chart_of(&deck);
+    assert_eq!(chart.series[0].values.len(), 2000, "its figures by the same long number");
+    let paths = chart.about.keys().chain(chart.series[0].about.keys());
+    assert!(paths.map(|path| path.len()).max().unwrap() < 100);
+    assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+}
+
 /// A value that is no number compares as the text it is, `NaN` too, which is
 /// not even equal to itself.
 #[test]
@@ -594,6 +661,37 @@ fn values_that_are_no_numbers_are_kept() {
     assert_same(&with("NaN"));
     assert_eq!(chart_of(&with("inf")).series[0].values, [None]);
     assert_eq!(lines(&compare(&with("#N/A"), &with("#REF!"))), [r##"chart values: ["#N/A"] => ["#REF!"]"##]);
+}
+
+/// Programs write one number with more digits or fewer.
+#[test]
+fn a_number_written_with_other_digits_says_nothing() {
+    let points = |kind: &str, numbers: [&str; 2]| {
+        format!(
+            r#"<c:{kind}><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:pt idx="0"><c:v>{}</c:v></c:pt><c:pt idx="1"><c:v>{}</c:v></c:pt></c:numCache></c:numRef></c:{kind}>"#,
+            numbers[0], numbers[1]
+        )
+    };
+    let with = |first: &str, half: &str| {
+        let bars = format!(
+            r#"<c:errBars><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="{first}"/></c:errBars><c:errBars><c:errDir val="x"/>{}</c:errBars>"#,
+            points("plus", [first, half])
+        );
+        let (x, y, sizes) =
+            (points("xVal", [first, half]), points("yVal", [first, half]), points("bubbleSize", [first, half]));
+        charted(&format!("<c:plotArea><c:bubbleChart><c:ser>{bars}{x}{y}{sizes}</c:ser></c:bubbleChart></c:plotArea>"))
+    };
+    let base = with("2020", "0.1");
+    for (first, half) in [("2020.0", "0.10000000000000001"), ("2.02E3", "1E-1"), (" 2020 ", ".1")] {
+        assert_eq!(lines(&compare(&base, &with(first, half))), [""; 0], "{first}");
+    }
+    assert_eq!(*chart_of(&with("2.02E3", ".1")).series[0].categories, ["2020", "0.1"]);
+    // Few digits in the file are not to be hundreds here.
+    assert_eq!(*chart_of(&with("1E300", "1.0e-300")).series[0].categories, ["1e300", "1e-300"]);
+    assert_eq!(lines(&compare(&base, &with("2020", "0.2"))).len(), 4);
+    for (part, from, to) in [(OTHERS, ">42<", ">42.0<"), (OTHERS, r#"binSize val="2""#, r#"binSize val="2.0""#)] {
+        assert_eq!(said_of(&[(part, from, to)]), [""; 0], "{to}");
+    }
 }
 
 #[test]

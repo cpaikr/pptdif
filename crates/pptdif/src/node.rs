@@ -363,6 +363,7 @@ const TYPED: &[&str] = &[
     "char",
     "descr",
     "fmla",
+    "formatCode",
     "from",
     "invalEndChars",
     "invalidUrl",
@@ -1052,6 +1053,16 @@ fn whole(into: &mut Format, path: &str, node: Node) {
     } else {
         rest(into, path, node);
     }
+}
+
+/// The longest name kept whole of those that a file gives: a part of a
+/// `SmartArt`, the figures of a chart. They are short, and a hostile one would
+/// be repeated on every property below it.
+const MAX_NAME: usize = 64;
+
+/// A name the file gives something, or its hash where it is long.
+pub(crate) fn given_name(name: String) -> String {
+    if name.len() <= MAX_NAME { name } else { format!("{:016x}", fnv(&[name.as_bytes()])) }
 }
 
 /// The longest description kept whole. Placeholders copy what they

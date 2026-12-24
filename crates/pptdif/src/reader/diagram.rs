@@ -15,7 +15,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek};
 
-use dif_core::align::fnv;
 use dif_core::xml::Element;
 
 use super::{FILLS, Reader, chart::painted, identity, line, shape_style};
@@ -83,10 +82,6 @@ struct Turn {
 
 /// What a connector is to the box it belongs to, as the names have it.
 const CONNECTORS: [&str; 2] = ["fromParent", "toNext"];
-
-/// The longest name of a layout's shape that is kept. The layout gives them,
-/// and they are short; a hostile one would be repeated on every property.
-const MAX_NAME: usize = 64;
 
 fn is_blank(paragraph: &Paragraph) -> bool {
     paragraph.runs.iter().all(|run| run.text.trim().is_empty())
@@ -305,10 +300,7 @@ impl<R: Read + Seek> Reader<'_, R> {
 /// What a point has set for it and its shape (`dgm:prSet`).
 fn settings(mut node: Node, point: &mut Point) {
     point.of = node.attr("presAssocID").unwrap_or_default();
-    point.called = node.attr("presName").unwrap_or_default();
-    if point.called.len() > MAX_NAME {
-        point.called = format!("{:016x}", fnv(&[point.called.as_bytes()]));
-    }
+    point.called = node::given_name(node.attr("presName").unwrap_or_default());
     // The layout sets these for itself, but for two that PowerPoint has
     // buttons for: right to left, and how boxes hang below another.
     if let Some(variables) = node.children.iter().find(|c| c.name == "presLayoutVars") {
