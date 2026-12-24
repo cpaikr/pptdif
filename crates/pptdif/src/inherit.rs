@@ -240,12 +240,16 @@ fn resolve_shape(
     if let Some(text) = &mut shape.text {
         resolve_paragraphs(text, &sources, theme, budget)?;
     }
-    // Table cells take their formatting from the table style, which is
-    // compared by name but not resolved per cell: their effective formatting is what they write.
-    if let Some(table) = &mut shape.table {
-        for cell in table.rows.iter_mut().flatten() {
-            resolve_paragraphs(&mut cell.text, &[], theme, budget)?;
-        }
+    resolve_cells(shape, theme, budget)
+}
+
+/// Table cells take their formatting from the table style, which is
+/// compared by name but not resolved per cell: their effective formatting
+/// is what they write, in their text and their list style.
+fn resolve_cells(shape: &mut Shape, theme: Option<&Theme>, budget: &mut Budget) -> Result<(), Error> {
+    for cell in shape.table.iter_mut().flat_map(|t| t.rows.iter_mut().flatten()) {
+        let own: Vec<&Levels> = cell.list_style.iter().collect();
+        resolve_paragraphs(&mut cell.text, &own, theme, budget)?;
     }
     Ok(())
 }
@@ -267,11 +271,10 @@ fn resolve_template_shape(
     shape.effective_line.clone_from(&shape.line);
     let from_master = shape.placeholder.as_ref().and_then(|p| master?.of_kind(&p.kind));
     shape.effective_text_box = effective_text_box(shape, &[from_master], budget)?;
-    let cells = shape.table.iter_mut().flat_map(|t| t.rows.iter_mut().flatten()).map(|c| &mut c.text);
-    for text in shape.text.iter_mut().chain(cells) {
+    if let Some(text) = &mut shape.text {
         resolve_paragraphs(text, &[], theme, budget)?;
     }
-    Ok(())
+    resolve_cells(shape, theme, budget)
 }
 
 /// Fills in every slide shape's effective geometry, text box, and text

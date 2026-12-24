@@ -242,16 +242,16 @@ pub struct Image {
     pub look: Arc<Format>,
 }
 
-/// `Debug` leaves out `span`: comparison fingerprints hash a shape's
-/// `Debug` text, and what is only for drawing must not count as content.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cell {
     pub text: Vec<Paragraph>,
     /// Covered by a merged neighbour (`hMerge` or `vMerge`).
     pub merged: bool,
-    /// Columns and rows a merged cell spans (`gridSpan`, `rowSpan`), at
-    /// least 1, for drawing; `merged` is what compares.
+    /// Columns and rows the cell spans (`gridSpan`, `rowSpan`), at least 1.
     pub span: (usize, usize),
+    /// The cell's own list style (`a:lstStyle`), by level, when it says
+    /// anything.
+    pub list_style: Option<Levels>,
     /// The cell's own fill (`a:tcPr`), described canonically; without one
     /// the table style decides.
     pub fill: Option<String>,
@@ -284,17 +284,6 @@ pub struct Table {
     pub fill: Option<String>,
     /// What else is set for the whole table.
     pub look: Arc<Format>,
-}
-
-impl std::fmt::Debug for Cell {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Cell")
-            .field("text", &self.text)
-            .field("merged", &self.merged)
-            .field("fill", &self.fill)
-            .field("look", &self.look)
-            .finish_non_exhaustive()
-    }
 }
 
 impl std::fmt::Debug for Table {
@@ -376,7 +365,8 @@ pub struct Shape {
     /// The geometry in effect: `geometry`, else the layout placeholder's,
     /// else the master placeholder's.
     pub effective_geometry: Option<Geometry>,
-    /// The text body's own list styles (`a:lstStyle`), by level.
+    /// The text body's own list styles (`a:lstStyle`), by level, when they
+    /// say anything.
     pub list_style: Option<Levels>,
     /// The preset outline (`prstGeom` `prst`), or `custom` and a hash.
     pub outline: Option<String>,

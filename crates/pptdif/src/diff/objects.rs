@@ -451,11 +451,16 @@ fn table_changes(
         let (x, y) = (cell_text(ta, r, c), cell_text(tb, s, d));
         let merged = |t: &Table, r: usize, c: usize| t.rows[r].get(c).is_some_and(|cell| cell.merged);
         let mut props = Vec::new();
+        let (cell_a, cell_b) = (ta.rows[r].get(c), tb.rows[s].get(d));
+        // What a cell spans belongs to where it is covered: one that is
+        // covered now spans nothing any more.
+        let span = |cell: Option<&Cell>| cell.map(|c| json!({"columns": c.span.0, "rows": c.span.1}));
         if merged(ta, r, c) != merged(tb, s, d) {
             props.push(Property::new("merged", merged(ta, r, c), merged(tb, s, d)));
+        } else if cell_a.map(|c| c.span) != cell_b.map(|c| c.span) {
+            props.push(Property::new("span", span(cell_a), span(cell_b)));
         }
         let same_text = x == y;
-        let (cell_a, cell_b) = (ta.rows[r].get(c), tb.rows[s].get(d));
         let none: &[Paragraph] = &[];
         let (pa, pb) = (cell_a.map_or(none, |c| &c.text), cell_b.map_or(none, |c| &c.text));
         // The cell stands for its paragraphs: what differs in them besides
@@ -468,7 +473,8 @@ fn table_changes(
             if merged(ta, r, c) == merged(tb, s, d) { cell_properties(cell_a, cell_b, work) } else { Vec::new() };
         let (base, other) = (at(ai, ra, Some(r), Some(c), x), at(bi, rb, Some(s), Some(d), y));
         let look = (!look.is_empty()).then(|| changed(Kind::Format, base.clone(), other.clone(), look));
-        let formats = format_changes((pa, ai, ra), (pb, bi, rb), &pairs, (None, None), work.inherited, &work.names);
+        let styles = (cell_a.and_then(|c| c.list_style.as_ref()), cell_b.and_then(|c| c.list_style.as_ref()));
+        let formats = format_changes((pa, ai, ra), (pb, bi, rb), &pairs, styles, work.inherited, &work.names);
         if !same_text || !props.is_empty() {
             changes.push(changed(Kind::Table, base, other, props));
         }

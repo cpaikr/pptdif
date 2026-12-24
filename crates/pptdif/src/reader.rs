@@ -1323,13 +1323,20 @@ impl<R: Read + Seek> Reader<'_, R> {
         let covered = [left.flag("hMerge"), left.flag("vMerge")];
         let mut span = |name| left.number::<usize>(name).unwrap_or(1).max(1);
         let span = (span("gridSpan"), span("rowSpan"));
-        let mut cell =
-            Cell { text: Vec::new(), merged: covered.contains(&Some(true)), span, fill: None, look: Arc::default() };
+        let mut cell = Cell {
+            text: Vec::new(),
+            merged: covered.contains(&Some(true)),
+            span,
+            list_style: None,
+            fill: None,
+            look: Arc::default(),
+        };
         let mut look = Format::new();
         while let Some(e) = xml.child()? {
             if e.name == "txBody" {
                 let body = self.text_body(xml, e)?;
                 cell.text = body.paragraphs;
+                cell.list_style = body.levels;
                 left.put(body.left);
                 // `tcPr` decides on the box around a cell's text; what is
                 // written here all the same counts like everything else.
@@ -1364,7 +1371,11 @@ impl<R: Read + Seek> Reader<'_, R> {
             let node = self.node(xml, e)?;
             match node.name.as_str() {
                 "bodyPr" => body.text_box = text_box(node),
-                "lstStyle" => body.levels = Some(self.levels(node)?),
+                "lstStyle" => {
+                    let levels = self.levels(node)?;
+                    // PowerPoint writes an empty one in every text and cell.
+                    body.levels = levels.iter().any(|l| *l != LevelStyle::default()).then_some(levels);
+                }
                 _ => body.left.children.push(node),
             }
         }

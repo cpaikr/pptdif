@@ -494,6 +494,17 @@ fn merged_cells_and_moved_rows_are_table_changes_and_cell_formatting_is_format()
         of(&c, Kind::Table).iter().flat_map(|c| c.properties.iter().map(|p| p.name.as_ref())).collect();
     assert_eq!(props, ["merged"], "{:?}", changes(&c));
 
+    // Merged to the right or downwards: the cell that spans says which, and
+    // one that spans more than there is says so too.
+    let spanning = |attribute: &str| {
+        let cells = table(6, "T", base).replacen("<a:tc>", &format!("<a:tc {attribute}>"), 1);
+        deck(vec![one(&cells)])
+    };
+    let (plain, right, down) = (t(base), spanning(r#"gridSpan="2""#), spanning(r#"rowSpan="2""#));
+    assert_eq!(said(&compare(&plain, &right)), [r#"table span: {"columns":1,"rows":1} => {"columns":2,"rows":1}"#]);
+    assert_eq!(said(&compare(&right, &down)), [r#"table span: {"columns":2,"rows":1} => {"columns":1,"rows":2}"#]);
+    assert_mirrors(&right, &down);
+
     let bold = table(6, "T", base).replacen("<a:r><a:t>Timber", r#"<a:r><a:rPr b="1"/><a:t>Timber"#, 1);
     let c = compare(&t(base), &deck(vec![one(&bold)]));
     // A cell's formatting is a format change located at the cell, so it can
@@ -506,16 +517,19 @@ fn merged_cells_and_moved_rows_are_table_changes_and_cell_formatting_is_format()
 }
 
 #[test]
-fn a_changed_freeform_path_is_an_outline_change() {
-    let free = |x: i64| {
-        format!(
-            r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Free"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:custGeom><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="{x}" y="100"/></a:lnTo></a:path></a:pathLst></a:custGeom></p:spPr></p:sp>"#
-        )
-    };
-    let c = compare(&deck(vec![one(&free(50))]), &deck(vec![one(&free(80))]));
-    let f = of(&c, Kind::Format);
-    assert_eq!((f.len(), &*f[0].properties[0].name), (1, "outline"));
+fn a_cells_own_list_style_formats_its_text() {
+    let base = table(6, "T", &[&["Item", "Cost"], &["Timber", "120"]]);
+    let list = r#"<a:lstStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="3200" b="1"/></a:lvl1pPr></a:lstStyle>"#;
+    let bare = base.replace("<a:lstStyle/>", "");
+    let styled = bare.replacen("<a:bodyPr/>", &format!("<a:bodyPr/>{list}"), 1);
+    let (a, b) = (deck(vec![one(&bare)]), deck(vec![one(&styled)]));
+    let expected = [r#"format align: null => "ctr""#, r#"format bold: null => "1""#, r#"format size: null => "32pt""#];
+    assert_eq!(said(&compare(&a, &b)), expected);
+    assert_mirrors(&a, &b);
+    let first = of(&compare(&a, &b), Kind::Format)[0].base.clone().unwrap();
+    assert_eq!((first.row, first.column), (Some(1), Some(1)));
 }
+
 /// Copies that python-pptx made share their ids and names: nothing but
 /// their order tells them apart.
 #[test]
@@ -574,6 +588,17 @@ fn a_group_with_nothing_in_it_is_added_or_removed_itself() {
     assert_mirrors(&a, &b);
 }
 
+#[test]
+fn a_changed_freeform_path_is_an_outline_change() {
+    let free = |x: i64| {
+        format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="Free"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:custGeom><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="{x}" y="100"/></a:lnTo></a:path></a:pathLst></a:custGeom></p:spPr></p:sp>"#
+        )
+    };
+    let c = compare(&deck(vec![one(&free(50))]), &deck(vec![one(&free(80))]));
+    let f = of(&c, Kind::Format);
+    assert_eq!((f.len(), &*f[0].properties[0].name), (1, "outline"));
+}
 
 #[test]
 fn series_names_written_directly_and_series_order_are_read() {

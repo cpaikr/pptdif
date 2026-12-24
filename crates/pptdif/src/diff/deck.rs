@@ -192,6 +192,9 @@ fn shape_json(s: &Shape) -> Map<String, Value> {
     entry
 }
 
+/// What an entry has as its `geometry`, which says it where it differs.
+const PLACE: [&str; 8] = ["geometry", "x", "y", "width", "height", "rotation", "flipH", "flipV"];
+
 /// What two paired shapes of a layout or master differ in, as one property
 /// that holds both sides of each difference. What differs inside a shape
 /// (a paragraph, a table's cell) is in its `content`.
@@ -244,8 +247,7 @@ fn shape_property(
             }
             continue;
         }
-        // The entry has the position already.
-        for p in properties.into_iter().filter(|_| kind != Kind::Geometry || same_place) {
+        for p in properties.into_iter().filter(|p| same_place || !PLACE.contains(&p.name.as_ref())) {
             entries[0].insert(p.name.to_string(), p.base);
             entries[1].insert(p.name.to_string(), p.other);
         }

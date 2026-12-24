@@ -318,6 +318,7 @@ fn property_word(word: &str) -> Option<&'static str> {
         "table" => "표",
         "cells" => "셀",
         "merged" => "병합",
+        "span" => "병합 범위",
         "firstRow" => "머리글 행",
         "lastRow" => "요약 행",
         "firstCol" => "첫째 열",
@@ -670,6 +671,7 @@ fn table_grid(
         text: Vec::new(),
         merged: true,
         span: (1, 1),
+        list_style: None,
         fill: None,
         look: std::sync::Arc::default(),
     };

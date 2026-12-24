@@ -139,8 +139,6 @@ const EXCUSED: &[(&str, &[&str])] = &[
     ("the top level is 0", &["layout: p/pPr", "master: p/pPr"]),
     ("a paragraph without text", &["blank/*"]),
     ("a color for a style that isn't there", &["style/noRef", "noRef/schemeClr@val"]),
-    ("a cell without text, which a cell left out is read as", &["tc"]),
-    ("the cells covered by a merge say so themselves", &["tc@gridSpan", "tc@rowSpan"]),
     ("what readers that don't know the first choice get instead", &["Choice@Requires", "Fallback/*"]),
     (
         "the picture an embedded object shows, but for the picture itself",

@@ -213,6 +213,32 @@ fn a_text_box_compares_by_what_is_in_effect() {
     assert!(on_layout[0].starts_with("layout placeholder: ") && on_layout[0].contains(r#""textBox.anchor":"t""#));
 }
 
+/// A shape of a layout or master that moved says so in its `geometry`, and
+/// everything else about its size beside that.
+#[test]
+fn a_table_of_a_master_that_moved_still_says_what_its_columns_are() {
+    let master = |x: i64, width: i64| {
+        let place = format!(r#"<p:xfrm><a:off x="{x}" y="0"/><a:ext cx="1828800" cy="370840"/></p:xfrm>"#);
+        let shape = table(9, "Codes", &[&["Code", "Meaning"]]).replacen("<p:xfrm/>", &place, 1).replacen(
+            r#"<a:gridCol w="914400"/>"#,
+            &format!(r#"<a:gridCol w="{width}"/>"#),
+            1,
+        );
+        let edit = [&shape, "</p:spTree>"].concat();
+        pptdif::read_bytes(edited(&everything(), &[(MASTER, "</p:spTree>", &edit)])).unwrap()
+    };
+    let (a, b) = (master(0, 914_400), master(1_270_000, 1_828_800));
+    assert_mirrors(&a, &b);
+    let c = compare(&a, &b);
+    let [object] = c.objects.as_slice() else { panic!("{:?}", c.objects) };
+    let [property] = object.properties.as_slice() else { panic!("{object:?}") };
+    let of_both = |name: &str| (property.base[name].to_string(), property.other[name].to_string());
+    assert_eq!(of_both("columnWidths"), ("[72.0,72.0]".to_owned(), "[144.0,72.0]".to_owned()));
+    let (from, to) = of_both("geometry");
+    assert!(from.contains(r#""x":0.0"#) && to.contains(r#""x":100.0"#), "{property:?}");
+    assert!(property.base.get("x").is_none(), "{property:?}");
+}
+
 #[test]
 fn a_groups_own_fill_is_its_formatting() {
     assert_eq!(

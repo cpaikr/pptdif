@@ -307,6 +307,7 @@ mod tests {
             }],
             merged: false,
             span: (1, 1),
+            list_style: None,
             fill: None,
             look: Arc::default(),
         };
