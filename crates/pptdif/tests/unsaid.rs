@@ -591,9 +591,18 @@ fn is_chart(kind: &str) -> bool {
     matches!(kind, "chart" | "chartDrawing" | "themeOverride")
 }
 
+fn is_template(kind: &str) -> bool {
+    matches!(kind, "master" | "layout")
+}
+
 #[test]
 fn what_differs_in_the_saved_deck_is_said_or_excused() {
-    walk(SAVED, |kind| !is_chart(kind));
+    walk(SAVED, |kind| !is_chart(kind) && !is_template(kind));
+}
+
+#[test]
+fn what_differs_in_the_saved_masters_and_layouts_is_said_or_excused() {
+    walk(SAVED, is_template);
 }
 
 #[test]
@@ -603,7 +612,12 @@ fn what_differs_in_the_saved_chart_is_said_or_excused() {
 
 #[test]
 fn what_differs_in_the_styled_deck_is_said_or_excused() {
-    walk(STYLED, |_| true);
+    walk(STYLED, |kind| !is_template(kind));
+}
+
+#[test]
+fn what_differs_in_the_styled_masters_and_layouts_is_said_or_excused() {
+    walk(STYLED, is_template);
 }
 
 #[test]
