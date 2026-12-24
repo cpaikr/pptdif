@@ -1437,7 +1437,10 @@ impl<R: Read + Seek> Reader<'_, R> {
         }
         let kind = match left.name.as_str() {
             "br" => RunKind::Break,
-            "fld" => RunKind::Field(left.attr("type").unwrap_or_else(|| "field".to_owned())),
+            "fld" => {
+                let kind = left.attr("type").filter(|kind| !kind.is_empty());
+                RunKind::Field(kind.unwrap_or_else(|| "field".to_owned()))
+            }
             _ if text.is_none() => return Ok(None),
             _ => RunKind::Text,
         };

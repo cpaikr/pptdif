@@ -1,6 +1,7 @@
 //! What two paired paragraphs differ in besides their words: the links on
 //! them, and the formatting of what both say.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -83,96 +84,120 @@ fn units(text: &str) -> u32 {
     u32::try_from(text.chars().map(char::len_utf16).sum::<usize>()).unwrap_or(u32::MAX)
 }
 
-/// A run's text: as shown, or as compared (a field by its kind).
-fn run_text(run: &Run, shown: bool) -> std::borrow::Cow<'_, str> {
-    match &run.kind {
-        RunKind::Break => "\n".into(),
-        RunKind::Field(kind) if !shown => format!("\0{kind}\0").into(),
-        _ => run.text.as_str().into(),
-    }
+/// A run's text as shown.
+fn run_text(run: &Run) -> &str {
+    if run.kind == RunKind::Break { "\n" } else { &run.text }
 }
 
 /// A paragraph with its fields by their kind: `Page [slidenum]`.
 pub(super) fn with_fields(paragraph: &Paragraph) -> String {
     let piece = |run: &Run| match &run.kind {
         RunKind::Field(kind) => format!("[{kind}]"),
-        _ => run_text(run, true).into_owned(),
+        _ => run_text(run).to_owned(),
     };
     paragraph.runs.iter().map(piece).collect()
 }
 
-/// Goes through what two paragraphs share, piece by piece: each piece lies
-/// in one run on either side. `visit` gets the two runs, the text, and
-/// whether it follows on the piece before it in both paragraphs.
-fn walk<'p>(
-    pa: &'p Paragraph,
-    pb: &'p Paragraph,
-    shared: &Shared,
-    mut visit: impl FnMut(&'p Run, &'p Run, &str, bool),
-) {
+/// A place in a paragraph, which only goes forward.
+struct Cursor<'p> {
+    runs: std::slice::Iter<'p, Run>,
+    /// The run it is in, and what of its text is ahead.
+    run: Option<(&'p Run, &'p str)>,
+    /// How much of that text is ahead, and of the paragraph's is passed, in
+    /// UTF-16 units.
+    left: u32,
+    at: u32,
+    /// Fields by the text they show, not by their kind.
+    shown: bool,
+}
+
+impl<'p> Cursor<'p> {
+    fn new(paragraph: &'p Paragraph, shown: bool) -> Self {
+        Self { runs: paragraph.runs.iter(), run: None, left: 0, at: 0, shown }
+    }
+
+    /// The run ahead and how much of it is, unless the paragraph is done.
+    fn ahead(&mut self) -> Option<(&'p Run, u32)> {
+        while self.left == 0 {
+            let run = self.runs.next()?;
+            let text = match &run.kind {
+                RunKind::Field(kind) if !self.shown => kind,
+                _ => run_text(run),
+            };
+            (self.run, self.left) = (Some((run, text)), units(text));
+        }
+        self.run.map(|(run, _)| (run, self.left))
+    }
+
+    /// Passes at most `most` units of the run ahead. Nothing where they are
+    /// half a surrogate pair, which no range of whole characters has.
+    fn take(&mut self, most: u32) -> &'p str {
+        let Some((run, text)) = self.run else { return "" };
+        let mut taken = 0;
+        let end = text.char_indices().find_map(|(i, c)| {
+            let next = taken + c.len_utf16() as u32;
+            if next > most {
+                return Some(i);
+            }
+            taken = next;
+            None
+        });
+        let (piece, rest) = text.split_at(end.unwrap_or(text.len()));
+        self.run = Some((run, rest));
+        (self.left, self.at) = (self.left - taken, self.at + taken);
+        piece
+    }
+
+    /// Passes everything up to `end`, by run.
+    fn until(&mut self, end: u32) -> Vec<(&'p Run, &'p str)> {
+        let mut out = Vec::new();
+        while self.at < end
+            && let Some((run, _)) = self.ahead()
+        {
+            let piece = self.take(end - self.at);
+            if piece.is_empty() {
+                break;
+            }
+            out.push((run, piece));
+        }
+        out
+    }
+}
+
+/// What two paragraphs are, read as one.
+enum Stretch<'p> {
+    /// Both say it, each in one run.
+    Shared(&'p Run, &'p Run, Cow<'p, str>),
+    /// What only one of them says at one place, by run; with something on
+    /// both sides the one gave way to the other.
+    Apart(Vec<(&'p Run, &'p str)>, Vec<(&'p Run, &'p str)>),
+}
+
+/// Goes through two paragraphs, stretch by stretch.
+fn walk<'p>(pa: &'p Paragraph, pb: &'p Paragraph, shared: &Shared, mut visit: impl FnMut(Stretch<'p>)) {
     let whole = [(0, 0, u32::MAX)];
     let (shown, ranges) = match shared {
         Shared::All => (false, whole.as_slice()),
         Shared::Some(ranges) => (true, ranges.as_slice()),
     };
-    // Each side's run and what of it is still ahead.
-    let mut a = pa.runs.iter().map(|r| (r, run_text(r, shown)));
-    let mut b = pb.runs.iter().map(|r| (r, units(&run_text(r, shown))));
-    let (mut in_a, mut in_b) = (a.next(), b.next());
-    let (mut at_a, mut at_b) = (0u32, 0u32);
-    // Characters of the base's run already passed, in bytes.
-    let mut passed = 0;
-    for (n, &(start_a, start_b, length)) in ranges.iter().enumerate() {
-        let mut follows = n == 0;
-        // Up to where the shared stretch starts in the other paragraph.
-        while let Some((_, left)) = &mut in_b {
-            let step = (*left).min(start_b.saturating_sub(at_b));
-            (at_b, *left) = (at_b + step, *left - step);
-            if at_b >= start_b && *left > 0 {
-                break;
-            }
-            in_b = b.next();
+    let (mut a, mut b) = (Cursor::new(pa, shown), Cursor::new(pb, shown));
+    let end = (u32::MAX, u32::MAX, 0);
+    for &(start_a, start_b, length) in ranges.iter().chain(shown.then_some(&end)) {
+        let (old, new) = (a.until(start_a), b.until(start_b));
+        if !old.is_empty() || !new.is_empty() {
+            visit(Stretch::Apart(old, new));
         }
-        let mut length = length;
-        while length > 0 {
-            let Some((run_a, text)) = &in_a else { return };
-            let ahead = &text[passed..];
-            if ahead.is_empty() {
-                (in_a, passed) = (a.next(), 0);
-                continue;
-            }
-            if at_a < start_a {
-                // One character at a time, up to where the stretch starts.
-                let c = ahead.chars().next().expect("not empty");
-                (at_a, passed) = (at_a + units(c.encode_utf8(&mut [0; 4])), passed + c.len_utf8());
-                continue;
-            }
-            let Some((run_b, left_b)) = &mut in_b else { return };
-            if *left_b == 0 {
-                in_b = b.next();
-                continue;
-            }
-            // As far as both runs and the stretch go.
-            let most = length.min(*left_b);
-            let mut taken = 0;
-            let end = ahead.char_indices().find_map(|(i, c)| {
-                let next = taken + c.len_utf16() as u32;
-                if next > most {
-                    return Some(i);
-                }
-                taken = next;
-                None
-            });
-            let piece = &ahead[..end.unwrap_or(ahead.len())];
-            if piece.is_empty() {
-                // Half a surrogate pair, which no range of whole characters
-                // has.
+        let mut left = length;
+        while left > 0 {
+            let (Some((x, in_a)), Some((y, in_b))) = (a.ahead(), b.ahead()) else { return };
+            let text = a.take(left.min(in_a).min(in_b));
+            let passed = units(b.take(units(text)));
+            if passed == 0 {
                 return;
             }
-            visit(run_a, run_b, piece, follows);
-            follows = true;
-            (length, *left_b) = (length - taken, *left_b - taken);
-            (at_a, at_b, passed) = (at_a + taken, at_b + taken, passed + piece.len());
+            left -= passed;
+            let by_kind = !shown && matches!(x.kind, RunKind::Field(_));
+            visit(Stretch::Shared(x, y, if by_kind { format!("[{text}]").into() } else { text.into() }));
         }
     }
 }
@@ -187,11 +212,11 @@ fn links<'p>(p: &'p Paragraph, name: &str) -> Vec<(String, usize, &'p str)> {
     let mut at = 0;
     let mut open = false;
     for run in &p.runs {
-        let text = run_text(run, true);
+        let text = run_text(run);
         let to = run.format.get(name);
         match (to, out.last_mut()) {
-            (Some(to), Some((on, _, last))) if open && last == to => on.push_str(&text),
-            (Some(to), _) => out.push((text.clone().into_owned(), at, to)),
+            (Some(to), Some((on, _, last))) if open && last == to => on.push_str(text),
+            (Some(to), _) => out.push((text.to_owned(), at, to)),
             _ => {}
         }
         open = to.is_some();
@@ -218,7 +243,11 @@ pub(super) fn link_properties(pa: &Paragraph, pb: &Paragraph, shared: &Shared, n
         let sides = [links(pa, name), links(pb, name)];
         let mut differ = matches!(shared, Shared::Some(_))
             && (sides[0].len() != sides[1].len() || sides[0].iter().zip(&sides[1]).any(|(x, y)| !names.same(x.2, y.2)));
-        walk(pa, pb, shared, |ra, rb, _, _| differ = differ || !same(to(ra).as_deref(), to(rb).as_deref()));
+        walk(pa, pb, shared, |stretch| {
+            if let Stretch::Shared(x, y, _) = stretch {
+                differ = differ || !same(to(x).as_deref(), to(y).as_deref());
+            }
+        });
         if !differ {
             continue;
         }
@@ -298,6 +327,31 @@ impl Formats<'_> {
         self.differences.len() - 1
     }
 
+    /// The index of what words and those they gave way to differ in: each
+    /// property that all of the old ones have alike, all of the new ones
+    /// have alike, and the two have differently. Blanks say nothing, unless
+    /// there is nothing else on either side.
+    fn replaced(&mut self, (old, la): (&[(&Run, &str)], u8), (new, lb): (&[(&Run, &str)], u8)) -> usize {
+        let blank = [old, new].iter().all(|words| words.iter().all(|(_, text)| text.trim().is_empty()));
+        let votes = |words: &[(&Run, &str)]| -> Vec<usize> {
+            (0..words.len()).filter(|&n| blank || !words[n].1.trim().is_empty()).collect()
+        };
+        let (old_votes, new_votes) = (votes(old), votes(new));
+        let mut agreed = Vec::new();
+        if let (Some(&x), Some(&y)) = (old_votes.first(), new_votes.first()) {
+            // What each has alike shows against one of the other side.
+            let first = self.runs((old[x].0, la), (new[y].0, lb));
+            let mut others: Vec<usize> = old_votes.iter().map(|&n| self.runs((old[n].0, la), (new[y].0, lb))).collect();
+            others.extend(new_votes.iter().map(|&n| self.runs((old[x].0, la), (new[n].0, lb))).collect::<Vec<_>>());
+            others.sort_unstable();
+            others.dedup();
+            agreed.clone_from(&self.differences[first]);
+            agreed.retain(|p| others.iter().all(|&n| self.differences[n].contains(p)));
+        }
+        self.differences.push(agreed);
+        self.differences.len() - 1
+    }
+
     fn paragraphs(&self, pa: &Paragraph, pb: &Paragraph) -> Vec<Property> {
         if pa.format == pb.format && pa.level == pb.level && self.styles.0 == self.styles.1 && !self.inherited {
             return Vec::new();
@@ -316,11 +370,29 @@ impl Formats<'_> {
 /// What shows on blank text: a line drawn through or under it, or behind.
 const ON_BLANKS: [&str; 3] = ["underline", "strike", "highlight"];
 
+/// A blank paragraph that shows all the same.
+pub(super) fn shows_blank(paragraph: &Paragraph) -> bool {
+    let shows = |run: &Run| {
+        let on = |name: &&str| run.effective.get(*name).is_some_and(|v| v != "none" && v != "noStrike");
+        run.kind != RunKind::Break && !run.text.is_empty() && ON_BLANKS.iter().any(on)
+    };
+    paragraph.runs.iter().any(shows)
+}
+
+/// Characters whose formatting differs in the same way.
+struct Formatted {
+    /// The index of what differs.
+    differs: usize,
+    /// What each side says there.
+    texts: [String; 2],
+    blank: bool,
+}
+
 /// Formatting changes on paired paragraphs, where what the slide writes
 /// differs, with the values in effect: the paragraph's own (level,
-/// alignment, bullet), then each stretch of characters both say whose
-/// formatting differs in the same way. In a paragraph whose words changed,
-/// a stretch goes on over what changed in it, which reads `…`.
+/// alignment, bullet), then each stretch of characters whose formatting
+/// differs in the same way. Words that gave way to others are held against
+/// those. A stretch goes on over other words that changed, which read `…`.
 pub(super) fn format_changes(
     (a, ai, ra): (&[Paragraph], usize, &ShapeRef),
     (b, bi, rb): (&[Paragraph], usize, &ShapeRef),
@@ -338,41 +410,58 @@ pub(super) fn format_changes(
             text: Some(text),
             ..Side::shape(slide, shape)
         };
-        let mut change = |texts: (String, String), props: Vec<Property>| {
-            let (x, y) = (at(ai, ra, pair.base, texts.0), at(bi, rb, pair.other, texts.1));
+        let mut change = |[x, y]: [String; 2], props: Vec<Property>| {
+            let (x, y) = (at(ai, ra, pair.base, x), at(bi, rb, pair.other, y));
             changes.push(changed(Kind::Format, x, y, props));
         };
         let props = formats.paragraphs(pa, pb);
         if !props.is_empty() {
-            change((pa.text(), pb.text()), props);
+            change([pa.text(), pb.text()], props);
         }
-        // Each with what differs, its text, and whether that is blank.
-        let mut stretches: Vec<(usize, String, bool)> = Vec::new();
-        let mut open = false;
-        walk(pa, pb, &pair.shared, |x, y, text, follows| {
-            let n = formats.runs((x, pa.level), (y, pb.level));
-            let blank = text.trim().is_empty();
-            match stretches.last_mut() {
-                Some((last, so_far, so_far_blank)) if open && formats.differences[*last] == formats.differences[n] => {
-                    if !follows {
-                        so_far.push('…');
+        let mut stretches: Vec<Formatted> = Vec::new();
+        // The last stretch may go on, and whether something lies between.
+        let (mut open, mut over) = (false, false);
+        walk(pa, pb, &pair.shared, |stretch| {
+            let (differs, texts) = match stretch {
+                Stretch::Shared(x, y, text) => {
+                    let differs = formats.runs((x, pa.level), (y, pb.level));
+                    if formats.differences[differs].is_empty() {
+                        (open, over) = (false, false);
+                        return;
                     }
-                    so_far.push_str(text);
-                    *so_far_blank &= blank;
+                    (differs, [text.clone(), text])
                 }
-                _ if !formats.differences[n].is_empty() => stretches.push((n, text.to_owned(), blank)),
-                _ => {}
+                Stretch::Apart(old, new) => {
+                    let differs = formats.replaced((&old, pa.level), (&new, pb.level));
+                    if formats.differences[differs].is_empty() {
+                        over = true;
+                        return;
+                    }
+                    (differs, [old, new].map(|words| words.iter().map(|(_, text)| *text).collect()))
+                }
+            };
+            let blank = texts.iter().all(|text| text.trim().is_empty());
+            match stretches.last_mut() {
+                Some(last) if open && formats.differences[last.differs] == formats.differences[differs] => {
+                    for (so_far, text) in last.texts.iter_mut().zip(texts) {
+                        if over {
+                            so_far.push('…');
+                        }
+                        so_far.push_str(&text);
+                    }
+                    last.blank &= blank;
+                }
+                _ => stretches.push(Formatted { differs, texts: texts.map(Cow::into_owned), blank }),
             }
-            open = !formats.differences[n].is_empty();
+            (open, over) = (true, false);
         });
-        for (n, text, blank) in stretches {
-            let mut props = formats.differences[n].clone();
+        for Formatted { differs, texts, blank } in stretches {
+            let mut props = formats.differences[differs].clone();
             if blank {
                 props.retain(|p| ON_BLANKS.contains(&p.name.as_ref()));
             }
-            let text = if blank { text } else { text.trim().to_owned() };
             if !props.is_empty() {
-                change((text.clone(), text), props);
+                change(if blank { texts } else { texts.map(|text| text.trim().to_owned()) }, props);
             }
         }
     }

@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 use common::{assert_mirrors, assert_same, changes, compare, count, deck, edited, of, read, said};
 use pptdif::ErrorCode;
-use pptdif::diff::{Kind, Status};
+use pptdif::diff::{Change, Kind, Side, Status};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{
-    RawDeck, RawSlide, chart_frame, chart_part, content_slide, everything, frame, group, members, picture, placed_box,
-    stored, table, text_shape, uri,
+    RawDeck, RawSlide, chart_frame, chart_part, content_slide, everything, frame, group, members, paragraphs_shape,
+    picture, placed_box, stored, table, text_shape, uri,
 };
 
 const PRESENTATION: &str = "ppt/presentation.xml";
@@ -211,6 +211,105 @@ fn a_text_box_compares_by_what_is_in_effect() {
     let on_layout = said_of(&[(LAYOUT, r#"anchor="ctr""#, r#"anchor="t""#)]);
     assert_eq!(on_layout.len(), 1);
     assert!(on_layout[0].starts_with("layout placeholder: ") && on_layout[0].contains(r#""textBox.anchor":"t""#));
+}
+
+/// A slide with a box of these paragraphs, each the content of an `a:p`.
+fn written(paragraphs: &[&str]) -> Presentation {
+    deck(vec![titled(&paragraphs_shape(3, "Body", None, paragraphs))])
+}
+
+/// Each formatting change as `base text => other text: properties`.
+fn formatting(a: &Presentation, b: &Presentation) -> Vec<String> {
+    assert_mirrors(a, b);
+    let c = compare(a, b);
+    let text = |side: &Option<Side>| side.as_ref().and_then(|s| s.text.clone()).unwrap_or_default();
+    let one = |c: &&Change| {
+        let props: Vec<String> = c.properties.iter().map(|p| format!("{} {} => {}", p.name, p.base, p.other)).collect();
+        format!("{} => {}: {}", text(&c.base), text(&c.other), props.join(", "))
+    };
+    of(&c, Kind::Format).iter().map(one).collect()
+}
+
+/// A run with these properties.
+fn run(format: &str, text: &str) -> String {
+    format!("<a:r><a:rPr {format}/><a:t>{text}</a:t></a:r>")
+}
+
+/// Words that gave way to others: how the old ones look against the new.
+#[test]
+fn the_formatting_of_replaced_words_is_compared() {
+    // One figure for another, and a title for another.
+    let bold = r#"b="1" sz="2000""#;
+    assert_eq!(
+        formatting(&written(&[&run("", "3")]), &written(&[&run(bold, "5")])),
+        [r#"3 => 5: bold null => "1", size null => "20pt""#]
+    );
+    // In a sentence, joined with what follows and differs in the same way.
+    let sentence = |figure: &str, tail: &str, format: &str| {
+        written(&[
+            &[run("", "The tower stands "), run(format, figure), run(format, tail), run("", " above ground")].concat()
+        ])
+    };
+    assert_eq!(
+        formatting(&sentence("40", " metres", ""), &sentence("55", " metres", bold)),
+        [r#"40 metres => 55 metres: bold null => "1", size null => "20pt""#]
+    );
+    // What differs in the words around them goes on over them where they
+    // say nothing: here the old ones don't agree.
+    let mixed = |words: &str, format: &str| {
+        written(&[&[run(format, "The tower stands "), words.to_owned(), run(format, " above ground today")].concat()])
+    };
+    let old = [run(r#"i="1""#, "forty"), run("", " odd"), run("", " metres")].concat();
+    assert_eq!(
+        formatting(&mixed(&old, ""), &mixed(&run(r#"i="1""#, "fifty feet"), r#"i="1""#)),
+        [r#"The tower stands … above ground today => The tower stands … above ground today: italic null => "1""#]
+    );
+    // A property counts where the words of each side agree on it.
+    let old = [run(r#"b="1" sz="2000""#, "forty"), run(r#"b="1" sz="1200""#, " metres")].concat();
+    assert_eq!(
+        formatting(&written(&[&old]), &written(&[&run("", "nothing")])),
+        [r#"forty metres => nothing: bold "1" => null"#]
+    );
+    // Words that only one side has are held against nothing.
+    let added = [run("", "The tower stands above ground"), run(bold, " today")].concat();
+    assert_eq!(formatting(&written(&[&run("", "The tower stands above ground")]), &written(&[&added])), [""; 0]);
+}
+
+#[test]
+fn a_formatted_field_reads_as_its_kind() {
+    let field = |format: &str| {
+        let number = r#"<a:fld id="{1}" type="slidenum"><a:rPr/><a:t>3</a:t></a:fld>"#
+            .replace("<a:rPr/>", &format!("<a:rPr {format}/>"));
+        written(&[&[run(format, "Page "), number].concat()])
+    };
+    assert_eq!(formatting(&field(""), &field(r#"b="1""#)), [r#"Page [slidenum] => Page [slidenum]: bold null => "1""#]);
+}
+
+/// A line to sign on is blank text that is underlined.
+#[test]
+fn a_blank_paragraph_that_shows_is_compared() {
+    let line = |format: &str| run(format, "            ");
+    let (ruled, plain) = (line(r#"u="sng""#), line(""));
+    let page = |blanks: &[&str]| {
+        let head = run("", "Signed for the board");
+        let tail = run("", "Date and place");
+        written(&[&[head.as_str()][..], blanks, &[tail.as_str()]].concat())
+    };
+    let found = |a: &[&str], b: &[&str]| -> Vec<(Kind, Status, Option<usize>, Option<usize>)> {
+        let (a, b) = (page(a), page(b));
+        assert_mirrors(&a, &b);
+        let at = |side: &Option<Side>| side.as_ref().and_then(|s| s.paragraph);
+        changes(&compare(&a, &b)).iter().map(|c| (c.kind, c.status, at(&c.base), at(&c.other))).collect()
+    };
+    assert_eq!(found(&[&ruled], &[]), [(Kind::Text, Status::OnlyBase, Some(2), None)]);
+    assert_eq!(found(&[], &[&ruled, &ruled]).len(), 2);
+    assert_eq!(formatting(&page(&[&ruled]), &page(&[&plain])).len(), 1);
+    // Beside other blank lines, and in another place among them.
+    assert_eq!(found(&["", &ruled], &[&plain]), [(Kind::Format, Status::Changed, Some(3), Some(2))]);
+    assert_eq!(found(&["", &ruled, &plain], &[&ruled]), []);
+    assert_eq!(found(&[&plain, ""], &[]), []);
+    // Longer, the line is another text.
+    assert_eq!(found(&[&ruled], &[&run(r#"u="sng""#, "   ")]), [(Kind::Text, Status::Changed, Some(2), Some(2))]);
 }
 
 /// A shape of a layout or master that moved says so in its `geometry`, and

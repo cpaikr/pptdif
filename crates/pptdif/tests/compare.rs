@@ -331,7 +331,7 @@ fn a_paragraph_that_moved_and_changed_is_one_change() {
 }
 
 /// The bold word was replaced: what both texts say is formatted alike, and
-/// the new word has nothing to compare with.
+/// the new word as the old one was.
 #[test]
 fn a_formatted_word_that_was_replaced_is_no_formatting_change() {
     let bold = |before: &str, word: &str, after: &str| {
