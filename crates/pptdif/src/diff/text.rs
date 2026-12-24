@@ -81,7 +81,8 @@ pub(super) fn mirrored(marks: Marks) -> Marks {
 }
 
 fn units(text: &str) -> u32 {
-    u32::try_from(text.chars().map(char::len_utf16).sum::<usize>()).unwrap_or(u32::MAX)
+    let units = if text.is_ascii() { text.len() } else { text.chars().map(char::len_utf16).sum() };
+    u32::try_from(units).unwrap_or(u32::MAX)
 }
 
 /// A run's text as shown.
@@ -133,6 +134,11 @@ impl<'p> Cursor<'p> {
     /// half a surrogate pair, which no range of whole characters has.
     fn take(&mut self, most: u32) -> &'p str {
         let Some((run, text)) = self.run else { return "" };
+        if most >= self.left {
+            self.run = Some((run, ""));
+            (self.left, self.at) = (0, self.at + self.left);
+            return text;
+        }
         let mut taken = 0;
         let end = text.char_indices().find_map(|(i, c)| {
             let next = taken + c.len_utf16() as u32;
@@ -190,8 +196,10 @@ fn walk<'p>(pa: &'p Paragraph, pb: &'p Paragraph, shared: &Shared, mut visit: im
         let mut left = length;
         while left > 0 {
             let (Some((x, in_a)), Some((y, in_b))) = (a.ahead(), b.ahead()) else { return };
+            let (from_a, from_b) = (a.at, b.at);
             let text = a.take(left.min(in_a).min(in_b));
-            let passed = units(b.take(units(text)));
+            b.take(a.at - from_a);
+            let passed = b.at - from_b;
             if passed == 0 {
                 return;
             }

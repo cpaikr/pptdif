@@ -366,8 +366,8 @@ pub struct Chart {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChartRef {
     /// The chart part's data, when it could be read (`chartex` charts are
-    /// not).
-    pub data: Option<Chart>,
+    /// not). Frames that show one part share it.
+    pub data: Option<Arc<Chart>>,
     /// A hash of all in the chart part that counts, for what the data doesn't
     /// say.
     pub content: Option<u64>,

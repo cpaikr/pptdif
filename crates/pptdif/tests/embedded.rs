@@ -141,6 +141,40 @@ fn what_a_control_was_set_to_is_compared() {
 
 /// A drawing for PowerPoint 2007 that cannot be read leaves an object
 /// without its picture, which a warning says.
+/// Frames, relationships, and slides may name one part again and again, and
+/// a small file could take minutes. The reader gets three times the size of
+/// all parts here, and takes up more than half of them twice: a chart for its
+/// data and for the rest.
+#[test]
+fn a_part_that_is_named_often_is_read_once() {
+    let mut deck = members(&everything().to_bytes());
+    for (name, content) in &mut deck {
+        let Ok(text) = std::str::from_utf8(content) else { continue };
+        let mut text = text.to_owned();
+        if name.starts_with("ppt/slides/_rels/") || name.starts_with("ppt/charts/_rels/") {
+            let start = text.find("<Relationship ").unwrap();
+            let end = text.rfind("</Relationships>").unwrap();
+            let all = text[start..end].to_owned();
+            let again: String = (0..40).map(|n| all.replace("Id=\"", &format!("Id=\"n{n}"))).collect();
+            text.insert_str(end, &again);
+        } else if name.starts_with("ppt/slides/") {
+            let frames: String = text
+                .split_inclusive("</p:graphicFrame>")
+                .filter_map(|s| Some(&s[s.find("<p:graphicFrame>")?..]))
+                .collect();
+            text = text.replace("</p:spTree>", &format!("{}</p:spTree>", frames.repeat(40)));
+        } else if text.starts_with('<') && !name.contains("[Content_Types]") {
+            let end = text.rfind("</").unwrap_or(text.len());
+            text.insert_str(end, &format!("<!--{}-->", "x".repeat(100_000)));
+        }
+        *content = text.into_bytes();
+    }
+    let mut limits = pptdif::Limits::default();
+    limits.package.max_total_bytes = 3 * deck.iter().map(|(_, content)| content.len() as u64).sum::<u64>();
+    let deck = pptdif::read_bytes_with(stored(&deck), &limits).unwrap();
+    assert!(deck.slides.iter().any(|s| s.shapes.len() > 200));
+}
+
 #[test]
 fn a_damaged_drawing_is_a_warning() {
     let raw = everything();

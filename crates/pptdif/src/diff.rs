@@ -26,7 +26,7 @@ use dif_core::textdiff::{Marker, Marks, Part};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use crate::model::{Key, Paragraph, Presentation, Shape, ShapeKind, Slide, Table};
+use crate::model::{Key, Paragraph, Presentation, RunKind, Shape, ShapeKind, Slide, Table};
 use crate::node::Hash;
 
 mod deck;
@@ -759,7 +759,11 @@ fn pair_copies(a: &[&Shape], b: &[&Shape], pairs: &mut Vec<(usize, usize)>) {
 type AlignedParagraph = (Status, Option<usize>, Option<usize>);
 
 fn is_blank(paragraph: &Paragraph) -> bool {
-    paragraph.compared().trim().is_empty()
+    paragraph.runs.iter().all(|run| match run.kind {
+        RunKind::Text => run.text.trim().is_empty(),
+        RunKind::Field(_) => false,
+        RunKind::Break => true,
+    })
 }
 
 /// What two paragraph lists differ by. A blank line added or removed is not
@@ -1014,6 +1018,22 @@ fn fingerprint(slide: &Slide) -> u64 {
     hash.finish()
 }
 
+/// What a slide says, as a hash. It tells most slides apart, for a fraction
+/// of what a [`fingerprint`] of a long table costs.
+fn text_print(slide: &Slide) -> u64 {
+    let mut hash = Hash::new();
+    for shape in slide.all_shapes() {
+        let cells = shape.table.iter().flat_map(|t| t.rows.iter().flatten()).flat_map(|c| &c.text);
+        for paragraph in shape.text.iter().flatten().chain(cells) {
+            for run in &paragraph.runs {
+                let _ = hash.write_str(&run.text);
+            }
+            let _ = hash.write_str("\n");
+        }
+    }
+    hash.finish()
+}
+
 /// Two slides, layouts, or masters with their shapes paired.
 struct Paired<'s> {
     leaves: [Vec<&'s Shape>; 2],
@@ -1055,7 +1075,11 @@ fn compare_slide(
     work: &mut Work<'_>,
 ) -> Vec<Change> {
     // A fixed orientation, as for the slides.
-    if a == b || fingerprint(a) <= fingerprint(b) {
+    let in_order = a == b || {
+        let (x, y) = (text_print(a), text_print(b));
+        if x == y { fingerprint(a) <= fingerprint(b) } else { x < y }
+    };
+    if in_order {
         return compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work);
     }
     work.names.flip();

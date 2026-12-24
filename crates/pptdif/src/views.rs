@@ -323,7 +323,7 @@ pub fn text(file: &str, deck: &Presentation, slide: Option<usize>) -> TextListin
                             .map(|p| if p.index == 0 { p.kind.clone() } else { format!("{}:{}", p.kind, p.index) }),
                         paragraphs: lines,
                         table: shape.table.as_ref().map(table_view),
-                        chart: shape.chart.as_ref().and_then(|c| c.data.as_ref()).map(chart_view),
+                        chart: shape.chart.as_ref().and_then(|c| c.data.as_deref()).map(chart_view),
                     })
                 })
                 .collect(),

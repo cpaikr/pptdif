@@ -3,6 +3,7 @@
 //! the two are a pair, whatever its number, an element that one side lacks
 //! is one property, and no property says the same on both sides.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::ops::Bound;
@@ -22,12 +23,22 @@ struct Named {
     place: usize,
 }
 
+/// What tells a slide apart from others.
+#[derive(Clone)]
+struct Described {
+    title: Option<String>,
+    fingerprint: u64,
+}
+
 /// What the numbers in values stand for on each side. The sides are in the
 /// orientation the comparison runs in.
 pub(super) struct Names<'a> {
     decks: [&'a Presentation; 2],
     /// A key for each slide, the same for the two slides of a pair.
     slides: [Vec<String>; 2],
+    /// The slides once something asks for them. A slide may have a link to
+    /// one on every line.
+    described: [Vec<OnceCell<Described>>; 2],
     /// The shapes of the slides being compared, by id.
     shapes: [HashMap<u32, Named>; 2],
 }
@@ -40,13 +51,15 @@ impl<'a> Names<'a> {
             let [first, second] = &mut slides;
             second[j].clone_from(&first[i]);
         }
-        Self { decks: [base, other], slides, shapes: [HashMap::new(), HashMap::new()] }
+        let described = [base, other].map(|deck| vec![OnceCell::new(); deck.slides.len()]);
+        Self { decks: [base, other], slides, described, shapes: [HashMap::new(), HashMap::new()] }
     }
 
     /// Turns the sides round, for a comparison that runs the other way.
     pub(super) fn flip(&mut self) {
         self.decks.swap(0, 1);
         self.slides.swap(0, 1);
+        self.described.swap(0, 1);
         self.shapes.swap(0, 1);
     }
 
@@ -85,9 +98,11 @@ impl<'a> Names<'a> {
             Reference::Slide(n) => {
                 let mut out = format!("slide {n}");
                 if let Some(slide) = self.decks[side].slides.get(n.wrapping_sub(1)).filter(|_| detail > 0) {
-                    out.extend(title_of(slide).map(|title| format!(" \"{title}\"")));
+                    let described = self.described[side][n - 1]
+                        .get_or_init(|| Described { title: title_of(slide), fingerprint: fingerprint(slide) });
+                    out.extend(described.title.iter().map(|title| format!(" \"{title}\"")));
                     if detail > 1 {
-                        let _ = write!(out, " ({})", short(fingerprint(slide)));
+                        let _ = write!(out, " ({})", short(described.fingerprint));
                     }
                 }
                 out

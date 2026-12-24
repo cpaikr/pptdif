@@ -12,7 +12,7 @@
 //! from the master's theme. Checked against PowerPoint's own resolution by
 //! `scripts/format_parity.py`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::Error;
@@ -80,7 +80,7 @@ impl<'a> Placeholders<'a> {
 /// A layout with its placeholders indexed, and its master's.
 struct Inherited<'a> {
     layout: Placeholders<'a>,
-    master: Option<(&'a MasterDef, Placeholders<'a>)>,
+    master: Option<&'a (&'a MasterDef, Placeholders<'a>)>,
 }
 
 /// What a property belongs to that is given as one: whoever writes any of it
@@ -102,9 +102,13 @@ fn decided_with(key: &str) -> &str {
 
 /// Fills `into` with what `from` has that `into` lacks.
 pub(crate) fn inherit(into: &mut Format, from: &Format) {
-    let decided: HashSet<&str> = into.keys().map(|k| decided_with(k)).collect();
-    let more: Vec<_> = from.iter().filter(|(k, _)| !decided.contains(decided_with(k))).collect();
-    let more: Vec<_> = more.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    if from.is_empty() {
+        return;
+    }
+    let mut decided: Vec<&str> = into.keys().map(|k| decided_with(k)).collect();
+    decided.sort_unstable();
+    let open = |k: &str| decided.binary_search(&decided_with(k)).is_err();
+    let more: Vec<_> = from.iter().filter(|(k, _)| open(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
     into.extend(more);
 }
 
@@ -237,15 +241,74 @@ fn leave_out_nothing(format: &mut Format) {
     }
 }
 
+/// What decides how a run, a paragraph, or a text box looks: what it writes,
+/// at which level, and what it takes the rest from, all by address. Nothing
+/// that is asked about goes away or moves while a deck is worked out.
+#[derive(PartialEq, Eq, Hash)]
+struct Question {
+    what: Resolved,
+    written: usize,
+    level: usize,
+    /// A shape's own list style, its placeholders', the master's, and the
+    /// presentation's.
+    sources: [usize; 5],
+    theme: usize,
+    defaults: usize,
+}
+
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
+enum Resolved {
+    Paragraph,
+    Run,
+    TextBox,
+}
+
+fn address<T>(of: Option<&T>) -> usize {
+    of.map_or(0, |it| std::ptr::from_ref(it).addr())
+}
+
+/// What has been worked out so far: most of a deck's text writes the same in
+/// placeholders of the same layout.
+struct Known<'b> {
+    budget: &'b mut Budget,
+    answers: HashMap<Question, Arc<Format>>,
+}
+
+impl Known<'_> {
+    fn answer(&mut self, question: Question, work_out: impl FnOnce() -> Format) -> Result<Arc<Format>, Error> {
+        if let Some(answer) = self.answers.get(&question) {
+            return Ok(Arc::clone(answer));
+        }
+        let answer = self.budget.share(work_out())?;
+        self.answers.insert(question, Arc::clone(&answer));
+        Ok(answer)
+    }
+}
+
 /// The text box in effect for `shape`, which takes what it doesn't write
 /// from `sources` in turn, then from the schema.
-fn effective_text_box(shape: &Shape, sources: &[Option<&Shape>], budget: &mut Budget) -> Result<Arc<Format>, Error> {
-    let mut text_box = Format::clone(&shape.text_box);
-    for source in sources.iter().flatten() {
-        inherit(&mut text_box, &source.text_box);
-    }
-    inherit(&mut text_box, &TEXT_BOX_DEFAULTS.iter().map(|&(k, v)| (k.into(), v.to_owned())).collect());
-    budget.share(text_box)
+fn effective_text_box(
+    shape: &Shape,
+    sources: [Option<&Shape>; 2],
+    known: &mut Known<'_>,
+) -> Result<Arc<Format>, Error> {
+    let [layout, master] = sources.map(|s| address(s.map(|s| &*s.text_box)));
+    let question = Question {
+        what: Resolved::TextBox,
+        written: address(Some(&*shape.text_box)),
+        level: 0,
+        sources: [layout, master, 0, 0, 0],
+        theme: 0,
+        defaults: 0,
+    };
+    known.answer(question, || {
+        let mut text_box = Format::clone(&shape.text_box);
+        for source in sources.iter().flatten() {
+            inherit(&mut text_box, &source.text_box);
+        }
+        inherit(&mut text_box, &TEXT_BOX_DEFAULTS.iter().map(|&(k, v)| (k.into(), v.to_owned())).collect());
+        text_box
+    })
 }
 
 /// Theme font tokens named: `+mj-lt` is the major Latin typeface, `+mn-ea`
@@ -274,42 +337,42 @@ fn resolve_paragraphs(
     sources: &[&Levels],
     defaults: Option<&Defaults>,
     theme: Option<&Theme>,
-    budget: &mut Budget,
+    known: &mut Known<'_>,
 ) -> Result<(), Error> {
-    // Runs that write the same inherit the same at one level.
-    let mut known: HashMap<(*const Format, usize), Arc<Format>> = HashMap::new();
+    let mut addresses = [0; 5];
+    for (at, source) in addresses.iter_mut().zip(sources) {
+        *at = address(Some(*source));
+    }
+    let question = |what: Resolved, written: &Format, level: usize| Question {
+        what,
+        written: address(Some(written)),
+        level,
+        sources: addresses,
+        theme: address(theme),
+        defaults: address(defaults),
+    };
     for p in paragraphs {
         let level = usize::from(p.level).min(8);
-        let mut effective = Format::clone(&p.format);
-        for levels in sources {
-            if let Some(l) = levels.get(level) {
-                inherit(&mut effective, &l.paragraph);
+        let fill_in = |written: &Format, of: fn(&LevelStyle) -> &Format, last: Option<&Format>| {
+            let mut effective = written.clone();
+            for style in sources.iter().filter_map(|levels| levels.get(level)) {
+                inherit(&mut effective, of(style));
             }
-        }
-        if let Some(defaults) = defaults {
-            leave_out_nothing(&mut effective);
-            inherit(&mut effective, &defaults.paragraph);
-        }
-        p.effective = budget.share(effective)?;
-        for run in &mut p.runs {
-            let key = (Arc::as_ptr(&run.format), level);
-            if let Some(effective) = known.get(&key) {
-                run.effective = Arc::clone(effective);
-                continue;
-            }
-            let mut effective = Format::clone(&run.format);
-            for levels in sources {
-                if let Some(l) = levels.get(level) {
-                    inherit(&mut effective, &l.run);
-                }
-            }
-            if let Some(defaults) = defaults {
+            if let Some(last) = last {
                 leave_out_nothing(&mut effective);
-                inherit(&mut effective, &defaults.run);
+                inherit(&mut effective, last);
             }
-            name_fonts(&mut effective, theme);
-            run.effective = budget.share(effective)?;
-            known.insert(key, Arc::clone(&run.effective));
+            effective
+        };
+        p.effective = known.answer(question(Resolved::Paragraph, &p.format, level), || {
+            fill_in(&p.format, |style| &style.paragraph, defaults.map(|d| &d.paragraph))
+        })?;
+        for run in &mut p.runs {
+            run.effective = known.answer(question(Resolved::Run, &run.format, level), || {
+                let mut effective = fill_in(&run.format, |style| &style.run, defaults.map(|d| &d.run));
+                name_fonts(&mut effective, theme);
+                effective
+            })?;
         }
     }
     Ok(())
@@ -319,10 +382,10 @@ fn resolve_shape(
     shape: &mut Shape,
     from: Option<&Inherited<'_>>,
     last: &Last<'_>,
-    budget: &mut Budget,
+    known: &mut Known<'_>,
 ) -> Result<(), Error> {
     for child in &mut shape.children {
-        resolve_shape(child, from, last, budget)?;
+        resolve_shape(child, from, last, known)?;
     }
     let from_layout = from.and_then(|f| f.layout.matching(shape));
     // A placeholder that names no type (`<p:ph idx="11"/>` reads as `obj`)
@@ -331,7 +394,7 @@ fn resolve_shape(
         let layout_kind = from_layout.and_then(|l| l.placeholder.as_ref()).map(|l| l.kind.clone());
         if p.kind == "obj" { layout_kind.unwrap_or_else(|| p.kind.clone()) } else { p.kind.clone() }
     });
-    let master = from.and_then(|f| f.master.as_ref());
+    let master = from.and_then(|f| f.master);
     let from_master = match (master, &kind) {
         (Some((_, m)), Some(k)) => m.of_kind(k),
         _ => None,
@@ -353,9 +416,9 @@ fn resolve_shape(
     }
     let theme = master.and_then(|(m, _)| m.theme.as_ref());
     settle_paint(shape, theme.filter(|_| !last.themed_anew), false);
-    leave_out_no_effects(shape, &sources, budget)?;
+    leave_out_no_effects(shape, &sources, known)?;
 
-    shape.effective_text_box = effective_text_box(shape, &sources, budget)?;
+    shape.effective_text_box = effective_text_box(shape, sources, known)?;
 
     let mut sources: Vec<&Levels> = Vec::new();
     if let Some(own) = &shape.list_style {
@@ -370,9 +433,9 @@ fn resolve_shape(
     }
     sources.push(last.style);
     if let Some(text) = &mut shape.text {
-        resolve_paragraphs(text, &sources, Some(&last.text), theme, budget)?;
+        resolve_paragraphs(text, &sources, Some(&last.text), theme, known)?;
     }
-    resolve_cells(shape, Some(&last.cells), theme, budget)
+    resolve_cells(shape, Some(&last.cells), theme, known)
 }
 
 /// Table cells take their formatting from the table style, which is
@@ -383,11 +446,11 @@ fn resolve_cells(
     shape: &mut Shape,
     defaults: Option<&Defaults>,
     theme: Option<&Theme>,
-    budget: &mut Budget,
+    known: &mut Known<'_>,
 ) -> Result<(), Error> {
     for cell in shape.table.iter_mut().flat_map(|t| t.rows.iter_mut().flatten()) {
         let own: Vec<&Levels> = cell.list_style.iter().collect();
-        resolve_paragraphs(&mut cell.text, &own, defaults, theme, budget)?;
+        resolve_paragraphs(&mut cell.text, &own, defaults, theme, known)?;
     }
     Ok(())
 }
@@ -435,16 +498,17 @@ fn settle_paint(shape: &mut Shape, theme: Option<&Theme>, lends: bool) {
 
 /// Takes an empty list of effects from `shape` where there are none to turn
 /// off, neither its style's nor its placeholders'.
-fn leave_out_no_effects(shape: &mut Shape, sources: &[Option<&Shape>], budget: &mut Budget) -> Result<(), Error> {
+fn leave_out_no_effects(shape: &mut Shape, sources: &[Option<&Shape>], known: &mut Known<'_>) -> Result<(), Error> {
     let nothing = Reference::Empty.written();
-    let has_effects = |s: &&Shape| s.look.keys().any(|k| decided_with(k) == "effects");
+    // The nearest placeholder that says anything of effects decides.
+    let mut said = sources.iter().flatten().filter(|s| s.look.keys().any(|k| decided_with(k) == "effects"));
     if shape.look.get("effects") == Some(&nothing)
         && shape.style.as_ref().is_none_or(|s| s.effect.is_none())
-        && !sources.iter().flatten().any(has_effects)
+        && said.next().is_none_or(|s| s.look.get("effects") == Some(&nothing))
     {
         let mut look = Format::clone(&shape.look);
         look.remove("effects");
-        shape.look = budget.share(look)?;
+        shape.look = known.budget.share(look)?;
     }
     Ok(())
 }
@@ -457,10 +521,10 @@ fn resolve_template_shape(
     shape: &mut Shape,
     master: Option<&Placeholders<'_>>,
     theme: Option<&Theme>,
-    budget: &mut Budget,
+    known: &mut Known<'_>,
 ) -> Result<(), Error> {
     for child in &mut shape.children {
-        resolve_template_shape(child, master, theme, budget)?;
+        resolve_template_shape(child, master, theme, known)?;
     }
     shape.effective_geometry = shape.geometry;
     let from_master = shape.placeholder.as_ref().and_then(|p| master?.of_kind(&p.kind));
@@ -470,25 +534,27 @@ fn resolve_template_shape(
         take_paint(shape, source);
     }
     settle_paint(shape, theme, shape.placeholder.is_some());
-    leave_out_no_effects(shape, &[from_master], budget)?;
+    leave_out_no_effects(shape, &[from_master], known)?;
     shape.effective_fill.clone_from(&shape.fill);
     shape.effective_line.clone_from(&shape.line);
-    shape.effective_text_box = effective_text_box(shape, &[from_master], budget)?;
+    shape.effective_text_box = effective_text_box(shape, [from_master, None], known)?;
     if let Some(text) = &mut shape.text {
-        resolve_paragraphs(text, &[], None, theme, budget)?;
+        resolve_paragraphs(text, &[], None, theme, known)?;
     }
-    resolve_cells(shape, None, theme, budget)
+    resolve_cells(shape, None, theme, known)
 }
 
 /// Fills in every slide shape's effective geometry, text box, and text
 /// formatting, and the same for layouts and masters.
 pub(crate) fn resolve(presentation: &mut Presentation, budget: &mut Budget) -> Result<(), Error> {
+    let known = &mut Known { budget, answers: HashMap::new() };
     let Presentation { slides, template, .. } = presentation;
+    let masters: Vec<_> = template.masters.iter().map(|m| (m, Placeholders::of(&m.shapes))).collect();
     let indexed: HashMap<&str, Inherited<'_>> = template
         .layouts
         .iter()
         .map(|l| {
-            let master = l.master.and_then(|m| template.masters.get(m)).map(|m| (m, Placeholders::of(&m.shapes)));
+            let master = l.master.and_then(|m| masters.get(m));
             (l.part.as_str(), Inherited { layout: Placeholders::of(&l.shapes), master })
         })
         .collect();
@@ -502,23 +568,24 @@ pub(crate) fn resolve(presentation: &mut Presentation, budget: &mut Budget) -> R
         let from = slide.layout_part.as_deref().and_then(|p| indexed.get(p));
         last.themed_anew = slide.page.properties.keys().any(|k| k.starts_with("themeOverride"));
         for shape in &mut slide.shapes {
-            resolve_shape(shape, from, &last, budget)?;
+            resolve_shape(shape, from, &last, known)?;
         }
         if let Some(notes) = &mut slide.notes {
-            resolve_paragraphs(notes, &[], None, None, budget)?;
+            resolve_paragraphs(notes, &[], None, None, known)?;
         }
     }
     let Template { masters, layouts, .. } = template;
+    let indexed: Vec<_> = masters.iter().map(|m| (m, Placeholders::of(&m.shapes))).collect();
     for layout in layouts {
-        let master = layout.master.and_then(|m| masters.get(m));
-        let placeholders = master.map(|m| Placeholders::of(&m.shapes));
+        let master = layout.master.and_then(|m| indexed.get(m));
+        let theme = master.and_then(|(m, _)| m.theme.as_ref());
         for shape in &mut layout.shapes {
-            resolve_template_shape(shape, placeholders.as_ref(), master.and_then(|m| m.theme.as_ref()), budget)?;
+            resolve_template_shape(shape, master.map(|(_, placeholders)| placeholders), theme, known)?;
         }
     }
     for master in masters {
         for shape in &mut master.shapes {
-            resolve_template_shape(shape, None, master.theme.as_ref(), budget)?;
+            resolve_template_shape(shape, None, master.theme.as_ref(), known)?;
         }
     }
     Ok(())

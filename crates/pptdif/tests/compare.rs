@@ -21,6 +21,37 @@ fn five() -> Vec<RawSlide> {
     ]
 }
 
+/// Each link says which of two slides of one title it leads to, by what the
+/// slide holds. Working that out for each link anew would take a quarter of a minute here.
+#[test]
+fn many_links_to_a_long_slide_take_no_time() {
+    let line = |n: usize| {
+        format!(
+            r#"<a:r><a:rPr><a:hlinkClick r:id="rIdTo" action="ppaction://hlinksldjump"/></a:rPr><a:t>Line {n}</a:t></a:r>"#
+        )
+    };
+    let lines: Vec<String> = (0..1500).map(line).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let long = |word: &str| {
+        let bullets: Vec<String> = (0..3000).map(|n| format!("{word} {n} {word}{n}")).collect();
+        content_slide("Annex", &bullets.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let linked = |first: &str, second: &str| {
+        let list = RawSlide::new(1, &paragraphs_shape(2, "List", None, &lines)).part(
+            "rIdTo",
+            "slide",
+            "slides/slide2.xml",
+            b"",
+        );
+        deck(vec![list, long(first), long(second)])
+    };
+    let (a, b) = (linked("pier", "deck"), linked("deck", "pier"));
+    let started = std::time::Instant::now();
+    let c = compare(&a, &b);
+    assert_eq!(changes(&c).iter().filter(|c| c.properties.iter().any(|p| p.name == "link")).count(), 1500);
+    assert!(started.elapsed().as_secs() < 6, "{:?}", started.elapsed());
+}
+
 #[test]
 fn a_deck_against_itself_shows_nothing() {
     let a = deck(five());

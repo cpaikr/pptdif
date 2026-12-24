@@ -151,6 +151,10 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         shows: HashMap::new(),
         files: HashMap::new(),
         drawings: HashMap::new(),
+        contents: HashMap::new(),
+        charts: HashMap::new(),
+        diagrams: HashMap::new(),
+        overrides: HashMap::new(),
         authors: HashMap::new(),
         ornate_styles: HashSet::new(),
         unread: Vec::new(),
@@ -271,6 +275,14 @@ struct Reader<'p, R> {
     files: HashMap<(String, FileKind), Arc<File>>,
     /// The images of each VML drawing, by the id of the shape they are on.
     drawings: HashMap<String, Arc<HashMap<String, String>>>,
+    /// What a part says, by its name, however many frames, relationships, and
+    /// slides name it: a hash of it all, a chart with the records it costs,
+    /// what a diagram's part names in turn (by the `r:` attribute that led to
+    /// it), and a theme override's settings.
+    contents: HashMap<String, u64>,
+    charts: HashMap<String, (ChartRef, usize)>,
+    diagrams: HashMap<(String, &'static str), Option<String>>,
+    overrides: HashMap<String, Format>,
     /// Comment authors: `m:<guid>` for modern comments, `l:<id>` for legacy.
     authors: HashMap<String, String>,
     /// The table styles, by GUID in upper case, that dash a border, double it,
@@ -469,7 +481,8 @@ impl<R: Read + Seek> Reader<'_, R> {
             own.children.retain(|c| match c.name.as_str() {
                 "ln" => !line(c).is_none() && line(c) != Line::default(),
                 "noFill" => false,
-                name => FILLS.contains(&name) || name == "effectLst",
+                "effectLst" => !c.children.is_empty(),
+                name => FILLS.contains(&name),
             });
             preview.children.append(&mut own.children);
         } else if let Some(shape) = node.attrs.iter().find(|a| a.name == "spid")
@@ -486,9 +499,14 @@ impl<R: Read + Seek> Reader<'_, R> {
 
     /// A hash of all in an XML part that counts.
     fn part_content(&mut self, part: &str) -> Result<u64, Error> {
+        if let Some(&hash) = self.contents.get(part) {
+            return Ok(hash);
+        }
         let text = self.text(part)?;
         let rels = self.pkg.relationships(part)?;
-        self.hash_text(&text, part, &rels)
+        let hash = self.hash_text(&text, part, &rels)?;
+        self.contents.insert(part.to_owned(), hash);
+        Ok(hash)
     }
 
     fn hash_text(&mut self, text: &str, part: &str, rels: &Relationships) -> Result<u64, Error> {
@@ -916,7 +934,8 @@ impl<R: Read + Seek> Reader<'_, R> {
             comments: Vec::new(),
             page: parts.page,
         };
-        for rel in rels.iter().filter(|r| !r.external) {
+        let mut seen = HashSet::new();
+        for rel in rels.iter().filter(|r| !r.external && seen.insert(&r.target)) {
             match rel.kind.as_str() {
                 "slideLayout" => {
                     let index = self.layout(&rel.target, None)?;
@@ -1001,12 +1020,19 @@ impl<R: Read + Seek> Reader<'_, R> {
     }
 
     fn finish_page(&mut self, rels: &Relationships, parts: &mut PageParts) -> Result<(), Error> {
-        for rel in rels.iter().filter(|r| r.kind == "themeOverride" && !r.external) {
-            let text = self.text(&rel.target)?;
-            let own = self.pkg.relationships(&rel.target)?;
-            let (mut xml, root) = Source::open(&text, &rel.target, &own, &["themeOverride"])?;
-            let node = self.node(&mut xml, root)?;
-            node::rest(&mut parts.page.properties, "themeOverride", node);
+        for part in theme_overrides(rels) {
+            if !self.overrides.contains_key(part) {
+                let text = self.text(part)?;
+                let own = self.pkg.relationships(part)?;
+                let (mut xml, root) = Source::open(&text, part, &own, &["themeOverride"])?;
+                let node = self.node(&mut xml, root)?;
+                let mut settings = Format::new();
+                node::rest(&mut settings, "themeOverride", node);
+                self.overrides.insert(part.to_owned(), settings);
+            }
+            for (path, value) in &self.overrides[part] {
+                node::file(&mut parts.page.properties, path.to_string(), value.clone());
+            }
         }
         self.other_parts(rels, &mut parts.page.properties)?;
         node::rest(&mut parts.page.properties, "", std::mem::take(&mut parts.left));
@@ -1327,10 +1353,17 @@ impl<R: Read + Seek> Reader<'_, R> {
     fn chart(&mut self, rels: &Relationships, node: &mut Node) -> Result<ChartRef, Error> {
         let rel = node.target("id").and_then(|(rid, _)| rels.get(&rid)).filter(|r| !r.external);
         let Some(rel) = rel else { return Ok(ChartRef { data: None, content: None }) };
+        // One that many frames show costs its records for each of them, since
+        // it compares in each.
+        if let Some((chart, cost)) = self.charts.get(&rel.target) {
+            self.budget.take_n(*cost)?;
+            return Ok(chart.clone());
+        }
+        let left = self.budget.left;
         // The newer kinds (`chartEx`) hold their data another way.
         let data = if rel.kind == "chart" {
             let text = self.text(&rel.target)?;
-            Some(crate::chart::read_chart(&text, &rel.target, &mut self.budget)?)
+            Some(Arc::new(crate::chart::read_chart(&text, &rel.target, &mut self.budget)?))
         } else {
             None
         };
@@ -1338,11 +1371,13 @@ impl<R: Read + Seek> Reader<'_, R> {
         // A chart pasted with its colours has a theme of its own, which
         // nothing in it names.
         let own = self.pkg.relationships(&rel.target)?;
-        for theme in own.iter().filter(|r| r.kind == "themeOverride" && !r.external) {
-            let content = self.part_content(&theme.target)?;
+        for part in theme_overrides(&own) {
+            let content = self.part_content(part)?;
             hash = fnv(&[&hash.to_le_bytes(), &content.to_le_bytes()]);
         }
-        Ok(ChartRef { data, content: Some(hash) })
+        let chart = ChartRef { data, content: Some(hash) };
+        self.charts.insert(rel.target.clone(), (chart.clone(), left - self.budget.left));
+        Ok(chart)
     }
 
     /// A `SmartArt` diagram by a hash over its parts: the data, layout, style,
@@ -1352,28 +1387,13 @@ impl<R: Read + Seek> Reader<'_, R> {
         let mut name = String::from("diagram");
         for id in ["dm", "lo", "qs", "cs"] {
             let Some((_, Some(Target::Part(part)))) = node.target(id) else { continue };
-            if id == "lo" {
-                let text = self.text(&part)?;
-                let none = Relationships::default();
-                let (_, root) = Source::open(&text, &part, &none, &["layoutDef"])?;
-                // `urn:microsoft.com/office/officeart/2005/8/layout/process1`
-                if let Some(last) = root.attr("uniqueId").and_then(|id| id.rsplit('/').next()) {
-                    last.clone_into(&mut name);
+            match (id, self.named_by_diagram(&part, id)?) {
+                ("lo", Some(layout)) => name = layout,
+                ("dm", Some(drawing)) => {
+                    let drawing = rels.get(&drawing).filter(|r| !r.external);
+                    parts.extend(drawing.map(|rel| rel.target.clone()));
                 }
-            }
-            if id == "dm" {
-                let text = self.text(&part)?;
-                let mut xml = Source::unopened(&text, &part, rels);
-                loop {
-                    match xml.next()? {
-                        Event::Start(e) if e.name == "dataModelExt" => {
-                            let drawing = e.attr("relId").and_then(|id| rels.get(id)).filter(|r| !r.external);
-                            parts.extend(drawing.map(|rel| rel.target.clone()));
-                        }
-                        Event::Eof => break,
-                        _ => {}
-                    }
-                }
+                _ => {}
             }
             parts.push(part);
         }
@@ -1385,6 +1405,38 @@ impl<R: Read + Seek> Reader<'_, R> {
             let _ = write!(hash, "{:016x}", self.part_content(&part)?);
         }
         Ok(Some(format!("{name}, {}", node::short(hash.finish()))))
+    }
+
+    /// What a part of a diagram names: a layout (`lo`) itself, and the data
+    /// (`dm`) the slide's relationship to the drawing.
+    fn named_by_diagram(&mut self, part: &str, id: &'static str) -> Result<Option<String>, Error> {
+        let key = (part.to_owned(), id);
+        if let Some(known) = self.diagrams.get(&key) {
+            return Ok(known.clone());
+        }
+        let none = Relationships::default();
+        let named = match id {
+            "lo" => {
+                let text = self.text(part)?;
+                let (_, root) = Source::open(&text, part, &none, &["layoutDef"])?;
+                // `urn:microsoft.com/office/officeart/2005/8/layout/process1`
+                root.attr("uniqueId").and_then(|id| id.rsplit('/').next()).map(str::to_owned)
+            }
+            "dm" => {
+                let text = self.text(part)?;
+                let mut xml = Source::unopened(&text, part, &none);
+                loop {
+                    match xml.next()? {
+                        Event::Start(e) if e.name == "dataModelExt" => break e.attr("relId").map(str::to_owned),
+                        Event::Eof => break None,
+                        _ => {}
+                    }
+                }
+            }
+            _ => None,
+        };
+        self.diagrams.insert(key, named.clone());
+        Ok(named)
     }
 
     /// A picture's `blipFill`: its image, any crop, and what is done to it.
@@ -1926,6 +1978,13 @@ const CELL_DEFAULTS: [(&str, &str); 8] = [
     ("anchorCtr", "0"),
     ("horzOverflow", "clip"),
 ];
+
+/// The parts that change the theme for a page or a chart, each once.
+fn theme_overrides(rels: &Relationships) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    let of_theme = rels.iter().filter(|r| r.kind == "themeOverride" && !r.external);
+    of_theme.map(|r| r.target.as_str()).filter(move |part| seen.insert(*part))
+}
 
 /// Whether the borders of a table's style say nothing of their ends, their
 /// dashes, and the like. One taken from the theme may.
