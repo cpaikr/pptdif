@@ -101,10 +101,14 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   HTML report's slides (unless `--no-images`): hidden and with macros off, it
   opens a copy of each deck read-only in one session and exports the changed
   slides as PNG into a scratch folder removed before the command returns. The
-  time it gets grows with the number of slides. Where that runs out, a second
-  script closes the copies, and a warning names the scratch folder if it still
-  can't be removed. A slide without an image is drawn schematically and named in
-  a warning; the others keep theirs. After each export PowerPoint
+  time it gets grows with the number of slides. What the script had to leave,
+  because its time ran out or a dialog held PowerPoint, a second one undoes, and a
+  warning names the scratch folder if it still can't be removed. One pptdif at a
+  time does this, since PowerPoint is one for all of them; the next one also closes
+  and removes what a run left behind that was ended from outside. PowerPoint is
+  quit only where a script started it and it has no window and nothing open. A
+  slide without an image is drawn schematically and named in a warning; the others
+  keep theirs. After each export PowerPoint
   measures top-level tables in EMU. The HTML renderer matches these
   measurements by deck, slide and shape id and uses them only when the grid
   dimensions agree. The comparison and schematic views always use the saved
@@ -260,6 +264,12 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd` and
 - [`crates/pptdif-cli/tests/cli.rs`](crates/pptdif-cli/tests/cli.rs) runs
   the executable as an external process and checks the process contract,
   with update checks off.
+- [`powerpoint/tests.rs`](crates/pptdif-cli/src/powerpoint/tests.rs) runs the
+  scripts that drive PowerPoint against a stand-in for it
+  ([`fake.ps1`](crates/pptdif-cli/src/powerpoint/fake.ps1)) that is busy, belongs
+  to the user, fails at one slide, or is held by a dialog. That takes PowerShell,
+  which Windows has, in CI too. Elsewhere these tests pass without a look unless
+  `PPTDIF_POWERSHELL` names one.
 - [`release_check.rs`](crates/pptdif-cli/tests/release_check.rs) and
   [`upgrade.rs`](crates/pptdif-cli/tests/upgrade.rs) beside it check what
   pptdif tells `dif-cli`: which commands look for a release, under which

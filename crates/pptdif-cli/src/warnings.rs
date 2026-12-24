@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use pptdif::diff::Comparison;
-use pptdif::html::{Images, numbers};
+use pptdif::html::{Images, NoImage, numbers};
 use pptdif::model::Presentation;
 use pptdif::views;
 use serde::Serialize;
@@ -84,7 +84,15 @@ pub fn of_images(images: &Images, left: Option<&Path>, comparison: &Comparison, 
     if !(images.base.is_empty() && images.other.is_empty()) {
         out.push(Warning::new("rendered_by_powerpoint", "changed slides are drawn as PowerPoint renders them"));
     }
-    let why = images.why.as_deref().unwrap_or("PowerPoint gave no image of them");
+    let why = match &images.why {
+        Some(NoImage::NotWindows) => "slide images need PowerPoint, which runs on Windows only".to_owned(),
+        Some(NoImage::NoPowerPoint) => "PowerPoint is not installed".to_owned(),
+        Some(NoImage::TooLong(limit)) => {
+            format!("PowerPoint did not finish within {} seconds (a dialog may be open in it)", limit.as_secs())
+        }
+        Some(NoImage::Said(said)) => said.clone(),
+        None => "PowerPoint gave no image of them".to_owned(),
+    };
     let missing = images.missing(comparison);
     if missing.iter().any(|slides| !slides.is_empty()) && missing == Images::wanted(comparison) {
         out.push(Warning::new("images_unavailable", format!("slides are drawn schematically: {why}")));
@@ -99,7 +107,9 @@ pub fn of_images(images: &Images, left: Option<&Path>, comparison: &Comparison, 
     }
     if let Some(folder) = left {
         let message = format!(
-            "copies of the compared decks could not be removed: close PowerPoint and delete the folder {}",
+            "copies of the compared decks are left in {}, as PowerPoint holds them: close PowerPoint (in the Task \
+             Manager where it has no window) and delete the folder, or leave that to a report with slide images an \
+             hour or more later",
             folder.display()
         );
         out.push(Warning::new("copy_left_behind", message));
@@ -127,7 +137,7 @@ mod tests {
         let names = deck_names(["v1.pptx", "v2.pptx"]);
         let said = |base: &[usize], other: &[usize], left: Option<&Path>| {
             let images = |slides: &[usize]| slides.iter().map(|&n| (n, SlideImage::default())).collect();
-            let why = Some("PowerPoint is busy".to_owned());
+            let why = Some(NoImage::Said("PowerPoint is busy".to_owned()));
             let images = Images { base: images(base), other: images(other), why };
             let warnings = of_images(&images, left, &comparison, &names);
             warnings.into_iter().map(|w| (w.code, w.message, w.deck)).collect::<Vec<_>>()
@@ -147,6 +157,6 @@ mod tests {
         );
         let left = said(&[1, 2, 3, 4], &[1, 2, 3, 4], Some(Path::new("/tmp/pptdif-images-1")));
         assert_eq!((left.len(), left[1].0), (2, "copy_left_behind"));
-        assert!(left[1].1.ends_with("delete the folder /tmp/pptdif-images-1"), "{}", left[1].1);
+        assert!(left[1].1.contains("are left in /tmp/pptdif-images-1, as"), "{}", left[1].1);
     }
 }

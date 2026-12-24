@@ -676,6 +676,7 @@ fn a_report_without_powerpoint_says_so() {
     };
     let why = "slides are drawn schematically: slide images need PowerPoint, which runs on Windows only";
     assert_eq!(warnings(&other), serde_json::json!([{"code": "images_unavailable", "message": why}]));
-    assert!(std::fs::read_to_string(&report).unwrap().contains("그림을 만들지 못해"));
+    let html = std::fs::read_to_string(&report).unwrap();
+    assert!(html.contains("그림을 만들지 못해") && html.contains(r#"title="슬라이드 그림은 Windows에서"#));
     assert_eq!(warnings(&base), serde_json::json!([]));
 }

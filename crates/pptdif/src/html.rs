@@ -14,6 +14,7 @@ mod number;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::time::Duration;
 
 use dif_core::textdiff::Part;
 use serde_json::{Value, json};
@@ -26,8 +27,21 @@ use crate::model::{Geometry, Paragraph, Presentation, Shape, ShapeKind, Size, Sl
 pub struct Images {
     pub base: HashMap<usize, SlideImage>,
     pub other: HashMap<usize, SlideImage>,
-    /// Why some have none, in the words of whoever was to draw them.
-    pub why: Option<String>,
+    /// Why some have none.
+    pub why: Option<NoImage>,
+}
+
+/// Why PowerPoint gave no image of a slide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoImage {
+    /// It draws them on Windows only.
+    NotWindows,
+    /// It isn't installed.
+    NoPowerPoint,
+    /// It didn't finish in this time.
+    TooLong(Duration),
+    /// In its own words, or in those of whoever asked it.
+    Said(String),
 }
 
 impl Images {
@@ -1187,7 +1201,7 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
         let _ = write!(out, r#"<p class="warn">{}</p>"#, esc(&notice));
     }
     if let Some((notice, why)) = images.and_then(|images| without_image(images, comparison)) {
-        let _ = write!(out, r#"<p class="warn" title="{}">{}</p>"#, esc(why), esc(&notice));
+        let _ = write!(out, r#"<p class="warn" title="{}">{}</p>"#, esc(&why), esc(&notice));
     }
     for (&pair, (on_a, on_b)) in pairs.iter().zip(&sides) {
         // An unchanged slide starts collapsed to its heading, so the changed
@@ -1338,7 +1352,7 @@ fn notices(comparison: &Comparison, base: &Presentation, other: &Presentation) -
 }
 
 /// Which slides are drawn without PowerPoint's image, and why.
-fn without_image<'a>(images: &'a Images, comparison: &Comparison) -> Option<(String, &'a str)> {
+fn without_image(images: &Images, comparison: &Comparison) -> Option<(String, String)> {
     let missing = images.missing(comparison);
     let slides: Vec<String> = (["이전", "이후"].iter().zip(&missing))
         .filter(|(_, slides)| !slides.is_empty())
@@ -1352,7 +1366,17 @@ fn without_image<'a>(images: &'a Images, comparison: &Comparison) -> Option<(Str
     } else {
         format!("PowerPoint로 그림을 만들지 못한 슬라이드는 도형과 글자만으로 나타냈습니다 ({}).", slides.join(", "))
     };
-    Some((notice, images.why.as_deref().unwrap_or_default()))
+    let why = match &images.why {
+        Some(NoImage::NotWindows) => "슬라이드 그림은 Windows에서 PowerPoint로만 만들 수 있습니다.".to_owned(),
+        Some(NoImage::NoPowerPoint) => "이 컴퓨터에 PowerPoint가 설치되어 있지 않습니다.".to_owned(),
+        Some(NoImage::TooLong(limit)) => format!(
+            "PowerPoint가 {}초 안에 끝내지 못했습니다. PowerPoint에 대화 상자가 열려 있었을 수 있습니다.",
+            limit.as_secs()
+        ),
+        Some(NoImage::Said(said)) => said.clone(),
+        None => String::new(),
+    };
+    Some((notice, why))
 }
 
 /// What the report shows, over the slide list. It opens on the changed

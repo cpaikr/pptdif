@@ -36,8 +36,12 @@ Start broad, then narrow:
    slide's number).
    On Windows with PowerPoint installed it draws the changed
    slides as PowerPoint renders them, which takes about a minute; add
-   `--no-images` for a quick schematic report. Without PowerPoint the report
-   is schematic and carries an `images_unavailable` warning, which names the
+   `--no-images` for a quick schematic report. It gives up by itself after four
+   minutes and five seconds for each slide, and a second report waits for the
+   first, so give it that time rather than end it: a run that is ended from
+   outside leaves copies of both decks in the folder for temporary files, until a
+   report with images an hour or more later removes them. Without PowerPoint the
+   report is schematic and carries an `images_unavailable` warning, which names the
    slides where PowerPoint drew only some. `copy_left_behind` names a folder
    with copies of both decks that could not be removed: have the user close
    PowerPoint and delete it.

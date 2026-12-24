@@ -4,7 +4,7 @@ mod common;
 
 use common::{compare, deck, edited, read, saved};
 use pptdif::diff::{Comparison, Kind};
-use pptdif::html::{Images, SlideImage, TableLayout, render};
+use pptdif::html::{Images, NoImage, SlideImage, TableLayout, render};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{RawSlide, content_slide, everything, paragraphs_shape, placed_box, smartart, text_shape};
 
@@ -80,7 +80,16 @@ fn slides_without_an_image_are_named() {
         let html = render(&c, &a, &b, Some(images));
         html.split_once(r#"<p class="warn" title=""#).map(|(_, rest)| rest[..rest.find("</p>").unwrap()].to_owned())
     };
-    let mut images = Images { why: Some("PowerPoint said <no>".to_owned()), ..Images::default() };
+    // Only what PowerPoint said itself stays as it is.
+    for (why, korean) in [
+        (NoImage::NotWindows, "슬라이드 그림은 Windows에서"),
+        (NoImage::NoPowerPoint, "이 컴퓨터에 PowerPoint가 설치되어"),
+        (NoImage::TooLong(std::time::Duration::from_secs(300)), "PowerPoint가 300초 안에"),
+    ] {
+        let said = notice(&Images { why: Some(why), ..Images::default() }).unwrap();
+        assert!(said.starts_with(korean), "{said}");
+    }
+    let mut images = Images { why: Some(NoImage::Said("PowerPoint said <no>".to_owned())), ..Images::default() };
     let none = "PowerPoint said &lt;no&gt;\">PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.";
     assert_eq!(notice(&images).unwrap(), none);
     images.other = [1, 3, 4, 5].map(|n| (n, image())).into();

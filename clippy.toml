@@ -1,1 +1,1 @@
-doc-valid-idents = ["PresentationML", "DrawingML", "PowerPoint", "SmartArt", "OOXML", ".."]
+doc-valid-idents = ["PresentationML", "DrawingML", "PowerPoint", "PowerShell", "SmartArt", "OOXML", ".."]

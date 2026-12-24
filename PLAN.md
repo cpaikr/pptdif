@@ -164,15 +164,23 @@ order. What is said here on how to fix them is decided, but not yet tried.
   ([TODO.md](TODO.md#verification)). Nothing is tagged: the owner pushes the
   tag.
 - That slide export through COM renders hidden slides and honours the slide size.
-- PowerPoint drawing a report's slides, whose script was rewritten without a
-  Windows to run it on. What to try with `compare A B --format html -o FILE`, and
-  what should come of it:
+- PowerPoint drawing a report's slides. The scripts were rewritten and run
+  against a stand-in for PowerPoint, on PowerShell 7 here and on Windows' own 5.1 in
+  CI, but never with PowerPoint. What to try with `compare A B --format html -o
+  FILE`, and what should come of it:
   - two ordinary decks: every changed slide has its image, PowerPoint is gone
     afterwards, and `%TEMP%` holds no `pptdif-images-` folder;
-  - a `.pptm`, a `.potx`, and a `.ppsx`: the same, no macro ran, and PowerPoint's
-    own macro setting (File > Options > Trust Center) is as before;
+  - a `.pptm`, a `.potx`, and a `.ppsx`: the same, and no macro ran. With a
+    PowerPoint that stays open, `$app.AutomationSecurity` is afterwards what it was
+    (`$app = New-Object -ComObject PowerPoint.Application` in PowerShell);
   - another presentation open in PowerPoint meanwhile, and one of the two decks
-    itself: both stay open, unsaved work included;
+    itself: both stay open, unsaved work included. The same with only the start
+    screen open, and with a presentation in Protected View;
+  - a dialog opened in PowerPoint for some seconds while it draws (File > Options):
+    no image is missing;
+  - two reports at once: the second starts to draw when the first is done;
+  - a report ended with Ctrl+C while PowerPoint draws: the next one closes the copy
+    that is still open, and one an hour later removes its folder;
   - a deck that PowerPoint offers to repair: `images_unavailable` names its
     slides, and the other deck keeps its images;
   - a dialog left open in PowerPoint: the command ends after some minutes, and
