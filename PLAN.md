@@ -76,16 +76,52 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   it, which `check.py` tests with every commit.
 
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
-order:
+order. What is said here on how to fix them is decided, but not yet tried.
 
-1. No difference goes unsaid (1, 2, 4 to 11, 13 to 19, 25, 27, 29, 30, 33, 54):
-   the reader keeps what it has no field for and compares it, and a test changes
-   each attribute, text, and element of the fixtures on its own.
-2. Charts and SmartArt by the same rule (3, 12, 26).
-3. Pairing (20 to 24, 28, 31, 32, 35).
-4. The report (36, 37, 42 to 46, 51, 52).
-5. The command line, deep nesting, and PowerPoint (34, 38 to 41, 47 to 50).
-6. Tests that would pass while the feature is broken, and docs (53).
+1. **No difference goes unsaid** (1, 2, 4 to 11, 13 to 19, 25, 27, 29, 30, 33,
+   54). The reader keeps every attribute, text, and element it has no field for,
+   by its path and value (`textBox.anchor`, `effects.outerShdw.blurRad`), and
+   the comparison lists each one that differs. What doesn't count (ids, language
+   and proofing marks, locks, editing aids) stands in one list, in the reader
+   and in comparing.md. Embedded parts compare by a hash of their content. A
+   test changes each distinct place in the two PowerPoint-saved fixtures and
+   expects a change unless the place is on that list. No property says the same
+   on both sides. Formatting of a paragraph whose text changed compares over the
+   words its marks call the same. A run's formats are held once each
+   (`Arc`), which is what makes `max_records` true.
+2. **Charts and SmartArt by the same rule** (3, 12, 26). A chart's axes, legend,
+   and labels keep their paths, a series' own ones go with the series, and the
+   test covers `charts/` and `diagrams/`. Categories are one change where all
+   series share them, and dates show as dates. Series pair by name across the
+   plots of a combined chart. The figures of `cx:chartSpace` are read from
+   `cx:chartData`, marked unverified until PowerPoint has saved one. SmartArt's
+   text is read from the points of its data part (`dgm:pt`), in the order of its
+   connections, as the paragraphs of the shape.
+3. **Pairing** (20 to 24, 28, 31, 32, 35). A shape's text or picture found once
+   on each side pairs ahead of an id and name that say otherwise. Shapes without
+   text pair by kind, outline, and place. Groups pair by their members, masters
+   by their theme's name and then their layouts, sections by their slides.
+   `a16:creationId` on shapes and `p14:creationId` on slides are in the fixtures
+   and may serve as identity, if a copy can't mislead. Blank cells are no tokens.
+   Comments pair through a map. The pass for rewritten slides says in a warning
+   of its own that it was left out.
+4. **The report** (36, 37, 42 to 46, 51, 52). Fills, lines, spacing, and text
+   styles in Korean words with plain values, as xldif's
+   `html/words.rs` does for Excel, and only the parts that differ. A chart shows
+   its title, kind, and figures. xldif has the rest to follow: a policy that
+   lets only the report's own script run, a bound on its size that says what was
+   left out, and `scripts/report_check.py`, which runs it in a browser. Tags are
+   placed over a grid of taken places, not against each other. The library gives
+   warnings as data, and the command line and the report each word them.
+5. **The command line, deep nesting, and PowerPoint** (34, 38 to 41, 47 to 50).
+   Commands run on a thread with a 16 MB stack, as docdif's do. The output path
+   is checked before the comparison and replaced in one step. Warnings say
+   `base` or `other`. The copy PowerPoint opens keeps its extension, macros are
+   off, the limit grows with the number of slides, a slide without an image is
+   drawn schematically by itself, and a copy left behind is named.
+6. **Tests that would pass while the feature is broken, and docs** (53). Match
+   each sentence of comparing.md and each invariant of ARCHITECTURE.md with a
+   test, and sample `cargo-mutants`, as xldif did.
 
 **Assumed for the owner** (tell the next run to change any of these):
 
