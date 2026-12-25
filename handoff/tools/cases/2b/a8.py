@@ -1,0 +1,31 @@
+from c import *
+import re
+s=BASE; M="ppt/slideMasters/slideMaster1.xml"; sl="ppt/slides/slide1.xml"
+print(re.findall(r'<p:cNvPr id="\d+" name="[^"]*"',s[M].decode()))
+def onm(x,part=M): return sub(s,part,"</p:spTree>",x+"</p:spTree>")
+def TM(t,a,b,**k): T(t,onm(a),onm(b),**k)
+tb=lambda grid=(1000000,1000000),x=100000,h=370840:tbl([[tc("N"),tc("V")],[tc("A"),tc("1")]],grid=grid,x=x,h=h)
+TM("master table moved + widths",tb(),tb((1000000,2000000),x=900000))
+TM("master table widths only",tb(),tb((1000000,2000000)))
+m1,m2=sp(id=21,name="M1",text="First member words",x=200000,y=200000),sp(id=22,name="M2",text="Second member words",x=200000,y=1300000)
+TM("master group scaled inside + moved",grp(m1),grp(m1,off=(500000,0),cho=(0,0),che=(9000000,9000000)))
+TM("master group rotated? alt",grp(m1),grp(m1,nv=' descr="q"'))
+TM("master copies identical, second recoloured",grp(m1,name="C")+grp(m1,name="C"),grp(m1,name="C")+grp(m1,name="C",pr='<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>'))
+TM("master empty group added","",grp("",name="E"))
+TM("master nudge 0.2pt",m1,sp(id=21,name="M1",text="First member words",x=202540,y=200000))
+TM("master nudge 0.2pt + fill",m1,sp(id=21,name="M1",text="First member words",sppr='<a:xfrm><a:off x="202540" y="200000"/><a:ext cx="3000000" cy="1000000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>'))
+TM("master shape swapped z",m1+m2,m2+m1)
+# placeholders on layout/master: line that lends
+E=lambda t,part,a,b,**k:T(t,s,sub(s,part,a,b),**k)
+i=s[M].decode().index("<p:spPr>"); print(s[M].decode()[i:i+300])
+ph=lambda l,k="title":sub(s,M,"</a:prstGeom>","</a:prstGeom>"+l)
+T("master title ln noFill+w vs ln w",ph('<a:ln w="25400"><a:noFill/></a:ln>'),ph('<a:ln w="25400"/>'))
+T("master title ln w",s,ph('<a:ln w="25400"/>'))
+T("master title noFill",s,ph('<a:noFill/>'))
+# slide on them
+def child(l): return lambda own: sub(ph(l),sl,"</p:spTree>",sp(id=77,name="T",ph='<p:ph type="title" idx="77"/>',sppr=own)+"</p:spTree>")
+c=child('<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:ln w="25400" cap="rnd"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill><a:prstDash val="dash"/></a:ln>')
+T("slide ph writes solid over a dashed master",c(''),c('<a:ln><a:prstDash val="solid"/></a:ln>'))
+T("slide ph writes what master gives",c(''),c('<a:ln w="25400" cap="rnd"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill><a:prstDash val="dash"/></a:ln>'))
+T("slide ph noFill over filled",c(''),c('<a:noFill/>'))
+T("slide ph flat cap",c(''),c('<a:ln cap="flat"/>'))
