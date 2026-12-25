@@ -60,10 +60,14 @@ Status:
 
 ## Unattended run, 2026-12-24
 
-An audit of the whole project, due by 2026-12-25 14:30 KST. All of it has been
-read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
+An audit of the whole project. All of it was read, and what was found is in
+[TODO.md](TODO.md#audit-2026-12-24). The owner ended the run on the morning of
+2026-12-25, in the middle of items 2, 3, and 5, to go on from another computer.
+This section is the handover. Main has item 1. Items 2, 3, and 5 are on branches
+that aren't ready for main yet. Of 2b only the first point is done, and items 4 and 6
+are not begun.
 
-**Landed:**
+**On main:**
 
 - What xldif, pptdif, and docdif had copied from one another comes from xldif's
   repository now, at one commit ("Relation to xldif" below). A part that is
@@ -98,44 +102,149 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   random are refused or compared without a crash. What the public decks show of
   the file format is in [TODO.md](TODO.md#verification).
 
-**Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
-order. What is said here on how to fix them is decided, but not yet tried.
+**On branches,** without pull requests. The two that hold code begin at
+`1e58af6` and share their first eleven commits, up to `cc64b71`.
 
-2. **Charts and SmartArt by the same rule** (3, 12, 26). A chart's axes, legend,
-   and labels keep their paths, a series' own ones go with the series, and the
-   test covers `charts/` and `diagrams/`. Categories are one change where all
-   series share them, and dates show as dates. Series pair by name across the
-   plots of a combined chart. The figures of `cx:chartSpace` are read from
-   `cx:chartData`, marked unverified until PowerPoint has saved one. SmartArt's
-   text is read from the points of its data part (`dgm:pt`), in the order of its
-   connections, as the paragraphs of the shape.
-3. **Pairing** (20 to 24, 28, 31, 32, 35, 55). A shape's text or picture found once
-   on each side pairs ahead of an id and name that say otherwise. Shapes without
-   text pair by kind, outline, and place. Groups pair by their members, masters
-   by their theme's name and then their layouts, sections by their slides.
-   `a16:creationId` on shapes and `p14:creationId` on slides are in the fixtures
-   and may serve as identity, if a copy can't mislead. Blank cells are no tokens.
-   Comments pair through a map. The pass for rewritten slides says in a warning
-   of its own that it was left out.
-4. **The report** (36, 37, 42 to 46, 51, 52). Fills, lines, spacing, and text
-   styles in Korean words with plain values, as xldif's
-   `html/words.rs` does for Excel, and only the parts that differ. A chart shows
-   its title, kind, and figures. xldif has the rest to follow: a policy that
+| Branch | Holds | State on 2026-12-25 | Open |
+| --- | --- | --- | --- |
+| `handoff/charts-and-powerpoint` (`2505f94`) | Items 2 and 5, and point 1 of 2b | `scripts/check.py` with 360 tests, and Rust 1.89, pass on macOS | Seven findings on charts and SmartArt, a review of the newest code, Windows |
+| `handoff/pairing` (`700087a`) | Item 3, broken off | `scripts/check.py` with 363 tests, and Rust 1.89, pass on macOS | Blank cells, comments, the documents, a review, Windows |
+| `handoff/briefs-and-tools` (`54089b5`) | A brief for each item that is left, two reviews word for word, and the scripts that measured pptdif on public decks | For reading, not for main | Can go when the audit is finished |
+
+### `handoff/charts-and-powerpoint`
+
+- **Charts and SmartArt by the same rule** (3, 12, 26). What differs in a chart is
+  said by name, on the chart or on the series: before, it was a hash, shown only
+  where the figures were the same. Waterfall, funnel, and the other newer charts
+  read like the older ones. A SmartArt's boxes are text, which `text` shows, the
+  report draws, and slides pair by. `tests/unsaid.rs` makes about 9,500 edits. In
+  the public decks 1,786 more places of charts and SmartArt were changed: nothing
+  crashed, and what went unsaid is on the list or doesn't show.
+- **The command line and PowerPoint** (34, 38 to 41, 47 to 50). A deck with 248
+  groups in one another no longer ends the program on Windows. Where a report goes
+  is checked before a deck is read, a new one gets its name once it is complete,
+  and one that `--force` replaces stays the same file, put back where writing
+  fails. Each warning and error says which deck it is about. PowerPoint draws
+  slide by slide with macros off, for one run at a time. What has to be undone in
+  it is on record in the scratch folder, so that a second script or the next run
+  undoes it if the first was ended.
+- **What it took from a first review:** an axis that changed along with the chart's
+  kind, two boxes merged into one, numbers that another program writes with more
+  digits, and files of 70 KB that took 450 MB or 19 s. A second review found nine
+  faults in the command line and the scripts, all fixed since (`52a57d2`,
+  `64e2622`), and seven in charts and SmartArt, which are open:
+
+1. A line that moved to another box of a SmartArt is described falsely.
+   `box.withPrevious`, which no release has had, becomes `box.with` and names the
+   line that the moved one is now beside.
+2. What a new or removed plot of a combined chart says goes unsaid: whether it is
+   stacked, and its labels.
+3. `plot[2]` can name the wrong plot. Plots go by their kind instead
+   (`barChart.gapWidth`).
+4. A line chart turned into a scatter or radar chart says that its markers went.
+5. Merged and split boxes are hidden when the report opens, as formatting is.
+6. A title that is added or removed is said twice, and `autoTitleDeleted`,
+   `automatic`, and `blank` have no Korean word in the report.
+7. A category axis turned into a date axis loses its units without a word. Also a
+   label of 100 KB over 3,000 points still takes 670 MB.
+
+The decided design of each, with its places in the code, is in
+[charts-and-smartart.md](https://github.com/cpaikr/pptdif/blob/handoff/briefs-and-tools/handoff/charts-and-smartart.md).
+Nobody but their author has looked at `output.rs` and the PowerPoint part since
+those nine fixes, and no script has met PowerPoint. The branch has taken the findings
+it settles out of its TODO.md.
+
+### `handoff/pairing`
+
+Findings 20 to 23, 28, 31, 32, and 55 are built, each with a test. Shapes pair by
+PowerPoint's creation id, then by what they hold, then by id and name, and those
+without text by place, look, and overlap. Groups pair by their members. Slides
+pair by whole paragraphs, then by creation id, by the words they share, and by
+their neighbours, before the pass for rewrites, which has a warning of its own
+when it is left out (`rewrites_unchecked`). Masters and layouts pair by id, name,
+content, and the slides on them, and a section that lost its name by its slides.
+
+On 541 pairs of consecutive revisions of public decks, held against PowerPoint's
+own ids, 21 of 4,877 slides pair wrongly and 8 are missed (before: 23 and 32).
+With the ids taken out of the files it is 23 and 20.
+
+Open:
+
+- blank cells still count as something that two table rows share (24, `grid.rs` and
+  `axes.rs`);
+- comments of one text pair in quadratic time (35, `comment_changes` in
+  `diff/objects.rs`), and so may other loops: `ordered_pairs`,
+  `arrangement_properties`;
+- no document says any of it yet: comparing.md, SKILL.md (the new warning),
+  ARCHITECTURE.md, "Alignment" below, TODO.md;
+- the review. 694 pairs of the public test decks compared without a fault: no id
+  twice, and the same changes both ways round;
+- a slide with nothing on it doesn't pair once its layout is renamed, unless the
+  layouts have ids. That is rare and may stay.
+
+The decisions behind it are in
+[3-pairing.md](https://github.com/cpaikr/pptdif/blob/handoff/briefs-and-tools/handoff/3-pairing.md).
+
+### Next steps, in this order
+
+1. **Land `handoff/charts-and-powerpoint`.** Fix the seven findings, break the new
+   code on purpose in one place at a time and add a test wherever none notices, and
+   have somebody who didn't write it review `output.rs` and the PowerPoint part for
+   what could lose a file or disturb a PowerPoint that the user works in. Merge main
+   into the branch rather than rebase it: only its last state agrees with this
+   section. Then run the full check and Rust 1.89, push it to main as a fast-forward,
+   and look at the run on Windows, where the scripts meet Windows PowerShell 5.1 for
+   the first time. Don't put `[skip ci]` into the last commit of a push with code.
+2. **Finish and land `handoff/pairing`:** `git rebase --onto main cc64b71
+   handoff/pairing`, and skip its commit `85726a6`, which only put this section back.
+   Conflicts are likely in `diff.rs`, `diff/text.rs`, `html.rs`, `model.rs`, and
+   `reader.rs`. Then what is open above.
+3. **Item 2b, what takes effect**
+   ([brief](https://github.com/cpaikr/pptdif/blob/handoff/briefs-and-tools/handoff/2b-what-takes-effect.md),
+   point 1 is done). A shape's style gives its text a font and a colour, and the
+   presentation's default style gives a table's cells their size: both show as
+   values before and after. `--tolerance` covers every length. Four kinds of small
+   files no longer take seconds or 150 MB. What programs write and nobody can see
+   goes: a transition without an effect, the colour of a bullet that isn't there, a
+   font for letters that the paragraph lacks.
+4. **Item 4, the report** (36, 37, 42 to 46, 51;
+   [brief](https://github.com/cpaikr/pptdif/blob/handoff/briefs-and-tools/handoff/4-report.md)).
+   Fills, lines, spacing, and text styles in Korean words with plain values, as
+   xldif's `html/words.rs` does for Excel, and only the parts that differ. A chart
+   shows its title, kind, and figures. xldif has the rest to follow: a policy that
    lets only the report's own script run, a bound on its size that says what was
    left out, and `scripts/report_check.py`, which runs it in a browser. Tags are
-   placed over a grid of taken places, not against each other. The library gives
-   warnings as data, and the command line and the report each word them.
-5. **The command line, deep nesting, and PowerPoint** (34, 38 to 41, 47 to 50).
-   Commands run on a thread with a 16 MB stack, as docdif's do. The output path
-   is checked before the comparison and replaced in one step. Warnings say
-   `base` or `other`. The copy PowerPoint opens keeps its extension, macros are
-   off, the limit grows with the number of slides, a slide without an image is
-   drawn schematically by itself, and a copy left behind is named.
-6. **Tests that would pass while the feature is broken, and docs** (53). Match
-   each sentence of comparing.md and each invariant of ARCHITECTURE.md with a
-   test, and sample `cargo-mutants`, as xldif did.
+   placed over a grid of taken places, not against each other.
+5. **Item 6, tests that would pass while the feature is broken, and docs** (53;
+   [brief](https://github.com/cpaikr/pptdif/blob/handoff/briefs-and-tools/handoff/6-tests-and-docs.md)).
+   Match each sentence of comparing.md and each invariant of ARCHITECTURE.md with a
+   test, and sample `cargo-mutants`, as xldif did. Of a first sample of 144 breaks
+   38 went unnoticed, and the brief lists them.
+6. Take what is settled out of TODO.md, and say here that the audit is finished.
 
-**Assumed for the owner** (tell the next run to change any of these):
+What is said here and in the briefs on how to fix things is decided, but only
+tried where it says so.
+
+### Checking it on another computer
+
+- `rustup` with stable (1.92.0 was used) and 1.89.0 with clippy, for
+  `cargo +1.89.0 clippy --workspace --all-targets --locked -- -D warnings`. Cargo
+  fetches `dif-core` and `dif-cli` from xldif's public repository.
+- Python 3.9 or later with python-pptx 1.0.2 in a virtual environment, for
+  `python scripts/check.py`.
+- The tests of the PowerPoint scripts take PowerShell. On Windows they find it.
+  Elsewhere they pass without a look unless `PPTDIF_POWERSHELL` names a `pwsh`
+  (7.7.1 was used, unpacked from its release archive).
+- A Chrome or Edge that can run without a window, to look at reports (item 4).
+- `PPTDIF_NO_UPDATE_CHECK=1` for measurements and scripts that call pptdif.
+- The private corpus (`fixtures/private/`) was not there during the run, so
+  `check.py` read only the public fixtures. Run it once where the corpus is.
+- The public decks and how to get them again are described in the
+  [README of the tools](https://github.com/cpaikr/pptdif/blob/handoff/briefs-and-tools/handoff/README.md).
+
+### Assumed for the owner
+
+Tell the next run to change any of these:
 
 - Where two slides, shapes, or columns changed places, either one may be called
   moved, by the rule xldif and docdif use. Alternative: always the one that
@@ -147,20 +256,52 @@ order. What is said here on how to fix them is decided, but not yet tried.
   is refused with the part's name. Before, it compared as if the chart weren't
   there. A missing picture, video, or embedded file is a difference. Of the 719
   public decks two are refused for it, both cut down by hand, and one of them
-  lacks only SmartArt's drawings, which item 2 stops asking for. Alternative: a
-  warning, and the rest compares.
-- pptdif turns the date serials of a chart into dates itself (item 2).
-  Alternative: xldif's number formats moved to `dif-core`. An earlier session of
-  this run did that inside xldif's checkout, which was not its to change, and undid
-  it: nothing was committed, and that checkout is clean. The patch is kept in this
-  checkout, outside Git, at `target/for-xldif/numfmt.patch`.
+  lacks only SmartArt's drawings, which `handoff/charts-and-powerpoint` no longer
+  asks for. Alternative: a warning, and the rest compares.
+- pptdif turns the date serials of a chart into dates itself
+  (`handoff/charts-and-powerpoint`). Alternative: xldif's number formats move to
+  `dif-core`. An earlier session of this run tried that and undid it, as xldif is
+  not this run's to change. The patch is on `handoff/briefs-and-tools`, for xldif at
+  `9e3e267`, the commit that `Cargo.toml` names.
+- When the run ended, nothing of items 2, 3, and 5 went to main, though all tests
+  passed, because a review had shown false statements that aren't fixed yet.
+  Alternative: land item 5 by itself, which takes picking its commits out from between
+  those of item 2.
 
-**Waiting for Windows:**
+### Waiting for Windows
 
 - The release after v0.0.18 and an upgrade to it and from it
   ([TODO.md](TODO.md#verification)). Nothing is tagged: the owner pushes the
   tag.
 - That slide export through COM renders hidden slides and honours the slide size.
+- PowerPoint drawing a report's slides, once `handoff/charts-and-powerpoint` has
+  landed. Its scripts have run only against a stand-in for PowerPoint, on
+  PowerShell 7. What to try with `compare A B --format html -o FILE`, and what
+  should come of it:
+  - two ordinary decks: every changed slide has its image, PowerPoint is gone
+    afterwards, and `%TEMP%` holds no `pptdif-images-` folder. The same from
+    PowerShell 7, and for the last of three reports made one after another;
+  - a `.pptm`, a `.potx`, and a `.ppsx`: the same, and no macro ran. With a
+    PowerPoint that stays open, `$app.AutomationSecurity` is afterwards what it was
+    (`$app = New-Object -ComObject PowerPoint.Application` in PowerShell);
+  - another presentation open in PowerPoint meanwhile, and one of the two decks
+    itself: both stay open, unsaved work included. The same with only the start
+    screen open, and with a presentation in Protected View;
+  - a dialog opened in PowerPoint for some seconds while it draws (File > Options):
+    no image is missing;
+  - two reports at once: the second starts to draw when the first is done;
+  - a report ended with Ctrl+C, and one whose window is closed, while PowerPoint
+    draws: some seconds later the copies are closed, PowerPoint is gone, and so is
+    the folder. If `powershell.exe` was ended with it (in the Task Manager), the
+    next report does all of that before it draws;
+  - a deck that PowerPoint offers to repair: `images_unavailable` names its
+    slides, and the other deck keeps its images;
+  - a dialog left open in PowerPoint: the command ends after about 40 seconds, or
+    at its limit where a call doesn't come back, and says that a dialog may be
+    open. Either the copies are closed and the folder is gone, or
+    `copy_left_behind` names it, and the next report removes it;
+  - decks saved from an e-mail or from the web, which PowerPoint opens protected;
+  - more than 100 changed slides, for the time it takes.
 
 ## Decisions
 
