@@ -311,8 +311,14 @@ fn sections_report_renames_and_moved_slides() {
     assert_eq!(c.objects.len(), 2, "{:?}", c.objects);
     assert!(c.objects.iter().all(|o| o.status == Status::Changed && o.properties[0].name == "slides"));
     let renamed = build(&[("Opening", &[0]), ("Body", &[1, 2])]);
-    let statuses: Vec<Status> = compare(&a, &renamed).objects.iter().map(|o| o.status).collect();
-    assert_eq!(statuses, [Status::OnlyBase, Status::OnlyOther]);
+    let c = compare(&a, &renamed);
+    assert_eq!((c.objects.len(), c.objects[0].status), (1, Status::Changed), "{:?}", c.objects);
+    let name = &c.objects[0].properties[0];
+    assert_eq!((&*name.name, &name.base, &name.other), ("name", &"Intro".into(), &"Opening".into()));
+    // One that has none of its slides is another.
+    let another = build(&[("Opening", &[1]), ("Body", &[0, 2])]);
+    let statuses: Vec<Status> = compare(&a, &another).objects.iter().map(|o| o.status).collect();
+    assert_eq!(statuses, [Status::OnlyBase, Status::Changed, Status::OnlyOther]);
 }
 
 #[test]
@@ -669,7 +675,7 @@ fn deck_level_changes_share_the_limit() {
     let c = compare(&build(&[("A", &[0]), ("B", &[1]), ("C", &[2])]), &build(&[("X", &[0]), ("Y", &[1]), ("Z", &[2])]));
     let listing = diff::listing(&c, &diff::Filter { limit: 2, ..diff::Filter::default() });
     assert_eq!((listing.listed, listing.objects.len()), (2, 2));
-    assert_eq!(listing.omitted["objects"]["section"], 4);
+    assert_eq!(listing.omitted["objects"]["section"], 1);
 }
 
 #[test]

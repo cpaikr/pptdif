@@ -4,15 +4,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
 use super::objects::{arrangement_properties, geometry_json, out_of_order, points, shape_changes};
+use super::templates::{Templates, first_choices, order_property};
 use super::values::Names;
 use super::{Change, Kind, ObjectChange, Paired, Property, Status, Work, shape_ref, shape_text, shapes};
-use crate::model::{
-    Format, LayoutDef, LevelStyle, Levels, MasterDef, Page, Presentation, Shape, Size, Template, Theme,
-};
+use crate::model::{Format, LayoutDef, LevelStyle, Levels, MasterDef, Page, Presentation, Shape, Size, Theme};
 use crate::node::Hash;
 use crate::place::Placed;
 
@@ -30,16 +30,17 @@ pub(super) fn changes(
     base: &Presentation,
     other: &Presentation,
     slide_pairs: &[(usize, usize)],
+    templates: &Templates,
     tolerance: i64,
     work: &mut Work<'_>,
 ) -> Vec<ObjectChange> {
     let mut changes = Vec::new();
-    let props = deck_properties(base, other, &work.names);
+    let props = deck_properties(base, other, templates, &work.names);
     if !props.is_empty() {
         changes.push(object(Kind::Deck, "deck".to_owned(), None, None, props));
     }
     changes.extend(section_changes(base, other, slide_pairs));
-    changes.extend(template_changes(base, other, tolerance, work));
+    changes.extend(template_changes(base, other, templates, tolerance, work));
     changes
 }
 
@@ -48,7 +49,12 @@ fn size_shown(size: Size) -> String {
     format!("{} x {} pt", points(size.cx), points(size.cy))
 }
 
-fn deck_properties(base: &Presentation, other: &Presentation, names: &Names<'_>) -> Vec<Property> {
+fn deck_properties(
+    base: &Presentation,
+    other: &Presentation,
+    templates: &Templates,
+    names: &Names<'_>,
+) -> Vec<Property> {
     let mut props = Vec::new();
     if base.format != other.format {
         props.push(Property::new("format", json!(base.format), json!(other.format)));
@@ -63,8 +69,11 @@ fn deck_properties(base: &Presentation, other: &Presentation, names: &Names<'_>)
         });
     }
     props.extend(names.differences(&base.properties, &other.properties));
-    let masters = |deck: &Presentation| occurrence_keys(deck.masters.iter().map(|m| m.name.as_deref()));
-    props.extend(order_property("masters", &masters(base), &masters(other)));
+    let shown = [(0, base), (1, other)].map(|(side, deck)| {
+        let masters = templates.master_names[side].iter().zip(&deck.template.masters);
+        masters.map(|(name, m)| (name.as_str(), m.creation_id.as_deref())).collect()
+    });
+    props.extend(order_property("masters", &templates.masters, &shown));
     // The styles that tables on both sides use. A style on one side only
     // came with its table, or PowerPoint kept it from one that is gone.
     let used = |deck: &Presentation| -> HashSet<String> {
@@ -87,10 +96,12 @@ fn deck_properties(base: &Presentation, other: &Presentation, names: &Names<'_>)
 // ---------------------------------------------------------------------------
 // Sections
 
-/// Sections pair by name, the k-th of a name with the k-th; a paired
-/// section whose slides are not the same slides (through the slide
-/// pairing) lists both. Ids carry the occurrence (`name#k`), so sections
-/// sharing a name keep distinct ids.
+/// Sections pair by name, the k-th of a name with the k-th. One left without
+/// its name was renamed if it shares half of its slides or more with one left
+/// on the other side, and more than with any other. A paired section whose
+/// slides are not the same slides (through the slide pairing) lists both. Ids
+/// carry the occurrence (`name#k`), so sections sharing a name keep distinct
+/// ids.
 fn section_changes(base: &Presentation, other: &Presentation, slide_pairs: &[(usize, usize)]) -> Vec<ObjectChange> {
     let position = |deck: &Presentation| -> HashMap<u32, usize> {
         deck.slides.iter().enumerate().map(|(i, s)| (s.id, i)).collect()
@@ -103,8 +114,31 @@ fn section_changes(base: &Presentation, other: &Presentation, slide_pairs: &[(us
     let mut changes = Vec::new();
     let keys = |deck: &Presentation| occurrence_keys(deck.sections.iter().map(|s| Some(s.name.as_str())));
     let (oa, ob) = (keys(base), keys(other));
-    let pairs = same_keys(&oa, &ob);
-    let mut moved = out_of_order("order", &pairs);
+    let mut pairs = same_keys(&oa, &ob);
+    let sections = |deck: &Presentation, pos: &HashMap<u32, usize>, paired: HashSet<usize>| -> HashMap<usize, usize> {
+        let left = deck.sections.iter().enumerate().filter(|(k, _)| !paired.contains(k));
+        left.flat_map(|(k, s)| slides_of(&s.slide_ids, pos).into_iter().map(move |i| (i, k))).collect()
+    };
+    let left = [
+        sections(base, &pa, pairs.iter().map(|p| p.0).collect()),
+        sections(other, &pb, pairs.iter().map(|p| p.1).collect()),
+    ];
+    let shared = slide_pairs.iter().filter_map(|(i, j)| Some((*left[0].get(i)?, *left[1].get(j)?)));
+    pairs.extend(first_choices(shared).into_iter().filter_map(|((i, j), n)| {
+        let most = base.sections[i].slide_ids.len().max(other.sections[j].slide_ids.len());
+        (2 * n >= most).then_some((i, j))
+    }));
+    pairs.sort_unstable();
+    // Which of two that changed places moved depends on the side it is seen
+    // from, so that is a fixed one.
+    let mut moved = if oa <= ob {
+        out_of_order("order", &pairs)
+    } else {
+        let mut turned: Vec<(usize, usize)> = pairs.iter().map(|&(i, j)| (j, i)).collect();
+        turned.sort_unstable();
+        let moved = out_of_order("order", &turned).into_iter();
+        moved.map(|((j, i), p)| ((i, j), Property { name: p.name, base: p.other, other: p.base })).collect()
+    };
     let paired: HashMap<usize, usize> = pairs.iter().copied().collect();
     for (i, (s, key)) in base.sections.iter().zip(&oa).enumerate() {
         let Some(&j) = paired.get(&i) else {
@@ -115,6 +149,9 @@ fn section_changes(base: &Presentation, other: &Presentation, slide_pairs: &[(us
         let (mine, theirs) = (slides_of(&s.slide_ids, &pa), slides_of(&t.slide_ids, &pb));
         let mapped: Vec<Option<usize>> = mine.iter().map(|i| to_other.get(i).copied()).collect();
         let mut props = Vec::new();
+        if s.name != t.name {
+            props.push(Property::new("name", s.name.as_str(), t.name.as_str()));
+        }
         // Another slide in the place of one is a change of the slides.
         if mine != theirs && mapped != theirs.iter().map(|j| Some(*j)).collect::<Vec<_>>() {
             let one_based = |v: &[usize]| json!(v.iter().map(|x| x + 1).collect::<Vec<_>>());
@@ -122,7 +159,7 @@ fn section_changes(base: &Presentation, other: &Presentation, slide_pairs: &[(us
         }
         props.extend(moved.remove(&(i, j)));
         if !props.is_empty() {
-            let id = format!("section:{key}:{key}");
+            let id = format!("section:{key}:{}", ob[j]);
             changes.push(object(Kind::Section, id, Some(&s.name), Some(&t.name), props));
         }
     }
@@ -136,8 +173,7 @@ fn section_changes(base: &Presentation, other: &Presentation, slide_pairs: &[(us
 // ---------------------------------------------------------------------------
 // Layouts, masters, and themes
 
-/// The k-th of each name, as `name#k`: how sections and template parts
-/// pair.
+/// The k-th of each name, as `name#k`.
 fn occurrence_keys<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Vec<String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     names
@@ -154,12 +190,6 @@ fn occurrence_keys<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Vec<Stri
 fn same_keys(a: &[String], b: &[String]) -> Vec<(usize, usize)> {
     let at: HashMap<&str, usize> = b.iter().enumerate().map(|(j, k)| (k.as_str(), j)).collect();
     a.iter().enumerate().filter_map(|(i, k)| Some((i, *at.get(k.as_str())?))).collect()
-}
-
-/// Both lists of keys, where what they share stands in another order.
-fn order_property(name: &'static str, a: &[String], b: &[String]) -> Option<Property> {
-    let pairs = same_keys(a, b);
-    (!pairs.is_sorted_by_key(|p| p.1)).then(|| Property::new(name, json!(a), json!(b)))
 }
 
 /// These levels of one side's list style.
@@ -398,84 +428,78 @@ fn master_properties(a: &MasterDef, b: &MasterDef, tolerance: i64, work: &mut Wo
     props
 }
 
-/// Masters pair by name (the k-th of a name with the k-th), their layouts
-/// by name within paired masters; a changed master, layout, or theme is
-/// one change here, not one per slide that inherits from it.
+/// A changed master, layout, or theme is one change here, not one per slide
+/// that inherits from it.
 fn template_changes(
     base: &Presentation,
     other: &Presentation,
+    templates: &Templates,
     tolerance: i64,
     work: &mut Work<'_>,
 ) -> Vec<ObjectChange> {
     let (ta, tb) = (&base.template, &other.template);
-    let ka = occurrence_keys(ta.masters.iter().map(|m| m.name.as_deref()));
-    let kb = occurrence_keys(tb.masters.iter().map(|m| m.name.as_deref()));
+    let [ka, kb] = &templates.master_names;
+    let [lka, lkb] = &templates.layout_names;
     let mut changes = Vec::new();
-    let master_pairs = same_keys(&ka, &kb);
-    for key in ka.iter().filter(|k| !kb.contains(k)) {
+    let paired: [HashSet<usize>; 2] =
+        [templates.masters.iter().map(|p| p.0).collect(), templates.masters.iter().map(|p| p.1).collect()];
+    for (_, key) in ka.iter().enumerate().filter(|(i, _)| !paired[0].contains(i)) {
         changes.push(object(Kind::Master, format!("master:{key}:-"), Some(key), None, Vec::new()));
     }
-    for key in kb.iter().filter(|k| !ka.contains(k)) {
+    for (_, key) in kb.iter().enumerate().filter(|(j, _)| !paired[1].contains(j)) {
         changes.push(object(Kind::Master, format!("master:-:{key}"), None, Some(key), Vec::new()));
     }
     if let Some(p) = levels_property("defaultTextStyle", &ta.default_style, &tb.default_style, &work.names) {
         changes.push(object(Kind::Master, "defaultTextStyle".to_owned(), None, None, vec![p]));
     }
-    // Layouts no master lists pair among themselves, under master `-`.
-    let listed = master_pairs.iter().map(|&(i, j)| (Some(i), Some(j), ka[i].as_str()));
-    for (i, j, key) in listed.chain(std::iter::once((None, None, "-"))) {
-        // This master's layouts, by name.
-        let layouts = |t: &Template, m: Option<usize>| -> Vec<usize> {
-            (0..t.layouts.len()).filter(|&l| t.layouts[l].master == m).collect()
-        };
-        let (la, lb) = (layouts(ta, i), layouts(tb, j));
-        let lka = occurrence_keys(la.iter().map(|&l| ta.layouts[l].name.as_deref()));
-        let lkb = occurrence_keys(lb.iter().map(|&l| tb.layouts[l].name.as_deref()));
+    let renamed = |a: &Option<Arc<str>>, b: &Option<Arc<str>>| {
+        (a != b).then(|| Property::new("name", a.as_deref(), b.as_deref()))
+    };
+    let of = [ta, tb].map(|t| {
+        let mut of: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+        t.layouts.iter().enumerate().for_each(|(l, layout)| of.entry(layout.master).or_default().push(l));
+        of
+    });
+    let to: HashMap<usize, usize> = templates.layouts.iter().copied().collect();
+    let to_base: HashMap<usize, usize> = templates.layouts.iter().map(|&(x, y)| (y, x)).collect();
+    // Layouts no master lists come last, under master `-`.
+    let listed = templates.masters.iter().map(|&(i, j)| (Some(i), Some(j), ka[i].as_str(), kb[j].as_str()));
+    for (i, j, key_a, key_b) in listed.chain(std::iter::once((None, None, "-", "-"))) {
+        let (la, lb) = (of[0].get(&i).map_or(&[][..], Vec::as_slice), of[1].get(&j).map_or(&[][..], Vec::as_slice));
         if let (Some(i), Some(j)) = (i, j) {
             let (ma, mb) = (&ta.masters[i], &tb.masters[j]);
-            let mut props = master_properties(ma, mb, tolerance, work);
-            props.extend(order_property("layouts", &lka, &lkb));
+            let mut props: Vec<Property> = renamed(&ma.name, &mb.name).into_iter().collect();
+            props.extend(master_properties(ma, mb, tolerance, work));
+            let pairs: Vec<(usize, usize)> = la.iter().filter_map(|x| Some((*x, *to.get(x)?))).collect();
+            let shown = [(lka, ta, la), (lkb, tb, lb)].map(|(names, t, own)| {
+                own.iter().map(|&l| (names[l].as_str(), t.layouts[l].creation_id.as_deref())).collect()
+            });
+            props.extend(order_property("layouts", &pairs, &shown));
             if !props.is_empty() {
-                changes.push(object(Kind::Master, format!("master:{key}:{key}"), Some(key), Some(key), props));
+                changes.push(object(Kind::Master, format!("master:{key_a}:{key_b}"), Some(key_a), Some(key_b), props));
             }
             let props = theme_properties(ma.theme.as_ref(), mb.theme.as_ref(), &work.names);
             if !props.is_empty() {
-                changes.push(object(Kind::Theme, format!("theme:{key}:{key}"), Some(key), Some(key), props));
+                changes.push(object(Kind::Theme, format!("theme:{key_a}:{key_b}"), Some(key_a), Some(key_b), props));
             }
         }
-        let id = |a: &str, b: &str| format!("layout:{key}/{a}:{key}/{b}");
-        for (x, lkey) in la.iter().zip(&lka) {
-            let Some(y) = lkb.iter().position(|k| k == lkey) else {
-                changes.push(object(Kind::Layout, id(lkey, "-"), Some(lkey), None, Vec::new()));
+        let id = |a: &str, b: &str| format!("layout:{key_a}/{a}:{key_b}/{b}");
+        for &x in la {
+            let name = &lka[x];
+            let Some(&y) = to.get(&x) else {
+                changes.push(object(Kind::Layout, id(name, "-"), Some(name), None, Vec::new()));
                 continue;
             };
-            let (sa, sb): (&LayoutDef, &LayoutDef) = (&ta.layouts[*x], &tb.layouts[lb[y]]);
-            let props = page_properties((&sa.shapes, &sa.page), (&sb.shapes, &sb.page), tolerance, work);
+            let (sa, sb): (&LayoutDef, &LayoutDef) = (&ta.layouts[x], &tb.layouts[y]);
+            let mut props: Vec<Property> = renamed(&sa.name, &sb.name).into_iter().collect();
+            props.extend(page_properties((&sa.shapes, &sa.page), (&sb.shapes, &sb.page), tolerance, work));
             if !props.is_empty() {
-                changes.push(object(Kind::Layout, id(lkey, lkey), Some(lkey), Some(lkey), props));
+                changes.push(object(Kind::Layout, id(name, &lkb[y]), Some(name), Some(&lkb[y]), props));
             }
         }
-        for lkey in lkb.iter().filter(|k| !lka.contains(k)) {
-            changes.push(object(Kind::Layout, id("-", lkey), None, Some(lkey), Vec::new()));
+        for name in lb.iter().filter(|y| !to_base.contains_key(y)).map(|&y| &lkb[y]) {
+            changes.push(object(Kind::Layout, id("-", name), None, Some(name), Vec::new()));
         }
     }
     changes
-}
-
-/// Each slide's layout as template comparison names it (`master/layout`,
-/// each the k-th of its name), so a slide that moves between two layouts of
-/// one name is seen to move.
-pub(super) fn layout_keys(deck: &Presentation) -> Vec<Option<String>> {
-    let t = &deck.template;
-    let masters = occurrence_keys(t.masters.iter().map(|m| m.name.as_deref()));
-    let mut seen: HashMap<(Option<usize>, String), usize> = HashMap::new();
-    let mut keys: HashMap<&str, String> = HashMap::new();
-    for l in &t.layouts {
-        let name = l.name.as_deref().unwrap_or_default().to_owned();
-        let k = seen.entry((l.master, name.clone())).or_default();
-        *k += 1;
-        let master = l.master.and_then(|m| masters.get(m)).map_or("-", String::as_str);
-        keys.insert(l.part.as_str(), format!("{master}/{name}#{k}"));
-    }
-    deck.slides.iter().map(|s| s.layout_part.as_deref().and_then(|p| keys.get(p).cloned())).collect()
 }

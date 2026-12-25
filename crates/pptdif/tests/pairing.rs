@@ -4,11 +4,12 @@
 
 mod common;
 
-use common::{assert_mirrors, assert_same, changes, compare, deck, edited, of, said};
-use pptdif::diff::{Change, Comparison, Kind, ShapeRef, Status};
+use common::{assert_mirrors, assert_same, changes, compare, deck, edited, of, read, said};
+use pptdif::diff::{Change, Comparison, Kind, ObjectChange, ShapeRef, Status};
 use pptdif::model::Presentation;
 use pptdif_fixtures::{
-    RawDeck, RawSlide, chart_frame, chart_part, content_slide, group, picture_of, placed_box, table, text_shape,
+    RawDeck, RawSlide, chart_frame, chart_part, content_slide, group, picture_of, placed_box, placeholder_def, table,
+    text_shape,
 };
 
 const INCH: i64 = 914_400;
@@ -422,6 +423,142 @@ fn slides_without_words_pair_by_their_neighbours_and_shapes() {
 }
 
 // ---------------------------------------------------------------------------
+// Masters, layouts, and sections
+
+/// The deck with an id of PowerPoint's in each of these masters or layouts.
+fn with_part_ids(raw: &RawDeck, ids: &[(&str, &str)]) -> Presentation {
+    let own = |id: &str| {
+        format!(
+            r#"</p:spTree><p:extLst><p:ext uri="{{BB962C8B-B14F-4D97-AF65-F5344CB8AC3E}}"><p14:creationId xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" val="{id}"/></p:ext></p:extLst></p:cSld>"#
+        )
+    };
+    let edits: Vec<_> = ids.iter().map(|(part, id)| (format!("ppt/{part}.xml"), own(id))).collect();
+    let edits: Vec<_> = edits.iter().map(|(part, own)| (part.as_str(), "</p:spTree></p:cSld>", own.as_str())).collect();
+    pptdif::read_bytes(edited(raw, &edits)).unwrap()
+}
+
+/// What changed about the deck: the kind, what it is called on either side,
+/// and the properties.
+fn on_deck(c: &Comparison) -> Vec<String> {
+    let one = |o: &ObjectChange| {
+        let side =
+            |v: &Option<serde_json::Value>| v.as_ref().map_or("-".to_owned(), |v| v.as_str().unwrap().to_owned());
+        let properties: Vec<&str> = o.properties.iter().map(|p| &*p.name).collect();
+        format!("{} {} > {}: {}", o.kind.as_str(), side(&o.base), side(&o.other), properties.join(" "))
+    };
+    c.objects.iter().map(one).collect()
+}
+
+/// A deck of one slide for each of these layouts.
+fn on_layouts(raw: RawDeck, layouts: &[usize]) -> RawDeck {
+    let titles = ["Harbour", "Railings", "Weather", "Costs"];
+    let slide =
+        |(title, &layout): (&&str, &usize)| RawSlide::new(layout, &text_shape(2, "Title 1", Some(("title", 0)), title));
+    titles.iter().zip(layouts).map(slide).fold(raw, RawDeck::slide)
+}
+
+#[test]
+fn a_master_before_the_first_is_one_change() {
+    let raw = || on_layouts(RawDeck::new().theme("Office", ""), &[0, 1]);
+    let more = raw().another_master("Client", &["Title Slide"]);
+    let c = compare(&read(&raw()), &read(&more.masters_reversed()));
+    assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+    assert_eq!(on_deck(&c), ["master - > Client: "]);
+}
+
+#[test]
+fn masters_in_another_order_are_one_change() {
+    let raw = || on_layouts(RawDeck::new().theme("Office", "").another_master("Client", &["Title Slide"]), &[0, 1, 2]);
+    let c = compare(&read(&raw()), &read(&raw().masters_reversed()));
+    assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+    assert_eq!(said(&c), [r#"deck masters: ["Office","Client"] => ["Client","Office"]"#]);
+}
+
+#[test]
+fn a_renamed_theme_or_layout_is_one_change() {
+    // Whether slides are on it or not, with an id or without.
+    let raw = |theme: &str, layouts: [&str; 2], slides: &[usize]| {
+        let title = placeholder_def(2, "Title 1", ("title", 0), (0, 0, 8 * INCH, INCH), "");
+        on_layouts(RawDeck::new().theme(theme, "").layout_names(&layouts).layout_shapes(0, &title), slides)
+    };
+    for slides in [&[0, 0, 1][..], &[]] {
+        let a = read(&raw("Office", ["Cover", "Text"], slides));
+        let c = compare(&a, &read(&raw("Client", ["Cover", "Text"], slides)));
+        assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+        assert_eq!(on_deck(&c), ["theme Office > Client: name"]);
+        let c = compare(&a, &read(&raw("Office", ["Front", "Text"], slides)));
+        assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+        assert_eq!(on_deck(&c), ["layout Cover > Front: name"]);
+    }
+    // All of it, which only the slides can tell.
+    let a = read(&raw("Office", ["Cover", "Text"], &[0, 0, 1]));
+    let c = compare(&a, &read(&raw("Client", ["Front", "Body"], &[0, 0, 1])));
+    assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+    assert_eq!(on_deck(&c), ["theme Office > Client: name", "layout Cover > Front: name", "layout Text > Body: name"]);
+    // And a slide without anything on it, which has only its layout.
+    let blank = |name: &str| {
+        let raw = RawDeck::new().layout_names(&[name]).slide(RawSlide::new(0, ""));
+        with_part_ids(&raw, &[("slideLayouts/slideLayout1", "7")])
+    };
+    assert_eq!(compare(&blank("Blank"), &blank("Empty")).slides.len(), 1);
+}
+
+#[test]
+fn ids_tell_masters_and_layouts_of_one_name() {
+    let raw = |second: &str| {
+        let deck =
+            RawDeck::new().theme("Office", "").layout_names(&["Text", second]).another_master("Office", &["Text"]);
+        on_layouts(deck, &[])
+    };
+    let ids = |raw: &RawDeck, ids: [&str; 4]| {
+        let parts = [
+            "slideMasters/slideMaster1",
+            "slideMasters/slideMaster2",
+            "slideLayouts/slideLayout1",
+            "slideLayouts/slideLayout2",
+        ];
+        with_part_ids(raw, &parts.into_iter().zip(ids).collect::<Vec<_>>())
+    };
+    let a = ids(&raw("Text"), ["1", "2", "3", "4"]);
+    // The masters changed places, and so did the layouts of one.
+    let c = compare(&a, &ids(&raw("Text").masters_reversed(), ["1", "2", "3", "4"]));
+    assert_eq!(on_deck(&c), ["deck - > -: masters"]);
+    let c = compare(&a, &ids(&raw("Text"), ["1", "2", "4", "3"]));
+    assert_eq!(on_deck(&c), ["master Office#1 > Office#1: layouts"]);
+    // An id on two of them says nothing.
+    let c = compare(&ids(&raw("Quote"), ["1", "1", "3", "3"]), &ids(&raw("Quote"), ["1", "1", "3", "3"]));
+    assert!(c.objects.is_empty(), "{:?}", c.objects);
+}
+
+#[test]
+fn a_slide_that_went_to_another_master_says_which() {
+    let raw = |layout: usize| {
+        let deck =
+            RawDeck::new().theme("Office", "").layout_names(&["Text", "Quote"]).another_master("Client", &["Text"]);
+        read(&on_layouts(deck, &[0, 1, 2, layout]))
+    };
+    let c = compare(&raw(0), &raw(2));
+    assert_eq!(said(&c), [r#"slide layout: "Office / Text" => "Client / Text""#]);
+    assert_eq!(said(&compare(&raw(0), &raw(1))), [r#"slide layout: "Text" => "Quote""#]);
+}
+
+#[test]
+fn a_renamed_section_is_the_one_with_its_slides() {
+    let raw = |sections: &[(&str, &[usize])]| {
+        let raw = on_layouts(RawDeck::new(), &[1; 4]);
+        read(&sections.iter().fold(raw, |raw, (name, slides)| raw.section(name, slides)))
+    };
+    let a = raw(&[("Intro", &[0, 1]), ("Works", &[2, 3])]);
+    let c = compare(&a, &raw(&[("Opening", &[0, 1]), ("Works", &[2, 3])]));
+    assert_eq!(on_deck(&c), ["section Intro > Opening: name"]);
+    let c = compare(&a, &raw(&[("Opening", &[0]), ("Works", &[1, 2, 3])]));
+    assert_eq!(on_deck(&c), ["section Intro > Opening: name slides", "section Works > Works: slides"]);
+    // Both halves have as much of it, so neither is it.
+    let c = compare(&a, &raw(&[("Opening", &[0]), ("Plan", &[1]), ("Works", &[2, 3])]));
+    assert_eq!(on_deck(&c), ["section Intro > -: ", "section - > Opening: ", "section - > Plan: "]);
+}
+
+// ---------------------------------------------------------------------------
 // What holds of any deck
 
 mod properties {
@@ -483,8 +620,55 @@ mod properties {
         (items, places).prop_map(|(items, places)| items.into_iter().zip(places).collect())
     }
 
+    /// Decks of a few masters and sections: the theme and the layouts of each
+    /// master, the layout of each slide, and the section it starts.
+    fn templates() -> impl Strategy<Value = RawDeck> {
+        let names = || prop::collection::vec(0usize..3, 1..3);
+        let masters = prop::collection::vec((0usize..3, names()), 1..4);
+        (masters, prop::collection::vec((0usize..6, prop::option::weighted(0.4, 0usize..3)), 0..5)).prop_map(
+            |(masters, slides)| {
+                const THEMES: [&str; 3] = ["Office", "Client", "Office"];
+                const LAYOUTS: [&str; 3] = ["Cover", "Text", "Quote"];
+                let layouts: Vec<Vec<&str>> =
+                    masters.iter().map(|(_, names)| names.iter().map(|&n| LAYOUTS[n]).collect()).collect();
+                let raw = RawDeck::new().theme(THEMES[masters[0].0], "").layout_names(&layouts[0]);
+                let more = masters.iter().zip(&layouts).skip(1);
+                let raw = more.fold(raw, |raw, ((theme, _), layouts)| raw.another_master(THEMES[*theme], layouts));
+                let all: usize = layouts.iter().map(Vec::len).sum();
+                let on: Vec<usize> = slides.iter().map(|(layout, _)| layout % all).collect();
+                let mut sections: Vec<(&str, Vec<usize>)> = Vec::new();
+                for (n, (_, starts)) in slides.iter().take(4).enumerate() {
+                    if let Some(name) = starts {
+                        sections.push((["Intro", "Works", "Costs"][*name], Vec::new()));
+                    }
+                    if let Some((_, slides)) = sections.last_mut() {
+                        slides.push(n);
+                    }
+                }
+                sections.iter().fold(on_layouts(raw, &on), |raw, (name, slides)| raw.section(name, slides))
+            },
+        )
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(192))]
+
+        #[test]
+        fn a_deck_of_masters_and_sections_is_itself(a in templates()) {
+            assert_same(&read(&a));
+        }
+
+        #[test]
+        fn swapping_mirrors_masters_and_sections(a in templates(), b in templates()) {
+            assert_mirrors(&read(&a), &read(&b));
+        }
+
+        #[test]
+        fn masters_in_another_order_change_nothing_else(a in templates()) {
+            let c = compare(&read(&a), &read(&a.masters_reversed()));
+            prop_assert!(changes(&c).is_empty(), "{:?}", changes(&c));
+            prop_assert!(said(&c).iter().all(|line| line.starts_with("deck masters: ")), "{:?}", said(&c));
+        }
 
         #[test]
         fn a_deck_is_itself(a in items(0)) {

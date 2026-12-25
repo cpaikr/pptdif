@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use dif_core::align::{self, Item, MIN_SIMILARITY, Options, fnv, longest_increasing};
 
+use super::templates::Matching;
 use super::{AlignMode, Pairs, Work, best_first, content_tokens, hash, leaves, normalize, rewrite};
 use crate::model::{Paragraph, Presentation, Shape, ShapeKind, Slide};
 use crate::place::placed;
@@ -42,11 +43,13 @@ pub(super) fn title_of(slide: &Slide) -> Option<String> {
     (!title.trim().is_empty()).then_some(title)
 }
 
-pub(super) fn slide_item(slide: &Slide) -> Item {
+/// What a slide pairs on. `layout` stands for its layout, the same on both
+/// sides if the layouts are.
+pub(super) fn slide_item(slide: &Slide, layout: u64) -> Item {
     let mut tokens: Vec<u64> =
         leaves(&slide.shapes).into_iter().filter(|s| !is_running_placeholder(s)).flat_map(content_tokens).collect();
     tokens.sort_unstable();
-    Item { key: title_of(slide).map(|t| normalize(&t)), tokens, shape: slide.layout.as_deref().map_or(0, hash) }
+    Item { key: title_of(slide).map(|t| normalize(&t)), tokens, shape: layout }
 }
 
 fn items_hash(items: &[Item]) -> u64 {
@@ -58,27 +61,6 @@ fn items_hash(items: &[Item]) -> u64 {
     }
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     fnv(&refs)
-}
-
-/// The pairs so far, and what is left on each side.
-struct Matching {
-    pairs: Pairs,
-    paired: [Vec<bool>; 2],
-}
-
-impl Matching {
-    fn free(&self, side: usize) -> Vec<usize> {
-        (0..self.paired[side].len()).filter(|&i| !self.paired[side][i]).collect()
-    }
-
-    fn take(&mut self, pairs: impl IntoIterator<Item = (usize, usize)>) {
-        for (i, j) in pairs {
-            if !self.paired[0][i] && !self.paired[1][j] {
-                (self.paired[0][i], self.paired[1][j]) = (true, true);
-                self.pairs.push((i, j));
-            }
-        }
-    }
 }
 
 pub(super) fn match_slides(
@@ -103,7 +85,7 @@ pub(super) fn match_slides(
     let (a, b) = if flip { (other, base) } else { (base, other) };
     let (first, second) = if flip { (decks.1, decks.0) } else { decks };
     let alignment = align::align(a, b, Options { positional_equal_gaps: false });
-    let mut m = Matching { pairs: Vec::new(), paired: [vec![false; a.len()], vec![false; b.len()]] };
+    let mut m = Matching::new([a.len(), b.len()]);
     let said = [first, second].map(Said::read);
     let aligned: Pairs = alignment.pairs.iter().chain(&alignment.moves).copied().collect();
     let apart = only_dressed_alike([a, b], &aligned, &said);
@@ -302,7 +284,7 @@ fn by_creation_id(decks: [&Presentation; 2], m: &Matching, said: &[Said; 2]) -> 
 
 /// The most times two slides are met over a word they share. Beyond it the
 /// words that stand on most slides, which tell the least, are left out.
-const MAX_MEETINGS: usize = 4_000_000;
+const MAX_MEETINGS: usize = 2_000_000;
 
 /// Two slides that share a word few others have, and are each other's first
 /// choice by so much, need no more than this in common: a short title of which
@@ -323,13 +305,6 @@ fn by_words(decks: [&Presentation; 2], items: [&[Item]; 2], m: &Matching, said: 
             }
         }
     }
-    let mut on: Vec<(u64, [Vec<usize>; 2])> = on.into_iter().collect();
-    on.sort_by_key(|(_, [a, b])| a.len() * b.len());
-    let mut met = 0;
-    on.retain(|(_, [a, b])| {
-        met += a.len() * b.len();
-        met <= MAX_MEETINGS
-    });
     // On how many slides of a deck a word is, paired ones too. One that is on
     // each of them tells as little as it does.
     let slides_with = said.each_ref().map(|said| {
@@ -337,19 +312,30 @@ fn by_words(decks: [&Presentation; 2], items: [&[Item]; 2], m: &Matching, said: 
         said.words.iter().flatten().for_each(|word| *with.entry(*word).or_default() += 1);
         with
     });
-    let most = |word: u64| slides_with.iter().map(|with| with.get(&word).map_or(0, |n| *n)).max().unwrap_or(0);
-    let on: Vec<(usize, [Vec<usize>; 2])> = on.into_iter().map(|(word, slides)| (most(word), slides)).collect();
+    let most = |word: u64| slides_with.iter().map(|with| with.get(&word).map_or(0, |n| *n)).max().unwrap_or(1);
     let few = (items[0].len().min(items[1].len()) / 8).max(2);
+    let mut on: Vec<(usize, [Vec<usize>; 2])> = on.into_iter().map(|(word, slides)| (most(word), slides)).collect();
+    on.sort_by_key(|(_, [a, b])| a.len() * b.len());
+    // The words left out below count as not shared.
     let mut size = [0, 1].map(|side| vec![0.0_f64; free[side].len()]);
-    let mut words_of: Vec<Vec<usize>> = vec![Vec::new(); free[0].len()];
-    for (word, (most, slides)) in on.iter().enumerate() {
+    let mut met = 0;
+    on.retain(|(most, slides)| {
         for (size, slides) in size.iter_mut().zip(slides) {
             for &n in slides {
                 size[n] += 1.0 / *most as f64;
             }
         }
+        met += slides[0].len() * slides[1].len();
+        met <= MAX_MEETINGS
+    });
+    let mut words_of: Vec<Vec<usize>> = vec![Vec::new(); free[0].len()];
+    for (word, (_, slides)) in on.iter().enumerate() {
         slides[0].iter().for_each(|&n| words_of[n].push(word));
     }
+    let untitled = [0, 1].map(|side| {
+        let lines = free[side].iter().map(|&i| Item { key: None, tokens: items[side][i].tokens.clone(), shape: 0 });
+        lines.collect::<Vec<_>>()
+    });
     // The best and the second best that each slide met, and how many are as
     // good as the best.
     let mut best = [0, 1].map(|side| vec![(0.0_f64, 0.0_f64, 0_usize); free[side].len()]);
@@ -371,9 +357,13 @@ fn by_words(decks: [&Presentation; 2], items: [&[Item]; 2], m: &Matching, said: 
             let words = both / (size[0][n] + size[1][k] - both);
             let (i, j) = (free[0][n], free[1][k]);
             let titles = titles_alike(said, i, j).unwrap_or(0.0);
-            let untitled = |item: &Item| Item { key: None, tokens: item.tokens.clone(), shape: 0 };
-            let paragraphs = align::similarity(&untitled(&items[0][i]), &untitled(&items[1][j]));
+            let lines = [&untitled[0][n], &untitled[1][k]];
+            let share = lines[0].tokens.iter().any(|line| lines[1].tokens.binary_search(line).is_ok());
+            let paragraphs = if share { align::similarity(lines[0], lines[1]) } else { 0.0 };
             let alike = words.max(words.midpoint(titles)).max(paragraphs);
+            if alike < FIRST_CHOICE - AHEAD {
+                continue;
+            }
             // Whole paragraphs had their say before.
             if alike >= FIRST_CHOICE && titles < MIN_SIMILARITY && share_lines_only(decks, items, i, j) {
                 continue;

@@ -37,10 +37,12 @@ mod objects;
 mod rewrite;
 mod shapes;
 mod slides;
+mod templates;
 mod text;
 mod values;
 
 use slides::{is_running_placeholder, match_slides, slide_item, title_of};
+use templates::Templates;
 use text::{ParagraphPair, Shared};
 use values::Names;
 
@@ -849,13 +851,26 @@ impl<'s> Paired<'s> {
     }
 }
 
+/// How the layouts of two slides differ.
+struct Layouts {
+    same: bool,
+    property: Option<Property>,
+}
+
+impl Layouts {
+    fn mirrored(self) -> Self {
+        let turned = |p: Property| Property { name: p.name, base: p.other, other: p.base };
+        Self { property: self.property.map(turned), ..self }
+    }
+}
+
 fn compare_slide(
     a: &Slide,
     ai: usize,
     b: &Slide,
     bi: usize,
     tolerance: i64,
-    layouts: (Option<&String>, Option<&String>),
+    layouts: Layouts,
     work: &mut Work<'_>,
 ) -> Vec<Change> {
     // A fixed orientation, as for the slides.
@@ -867,7 +882,7 @@ fn compare_slide(
         compare_slide_oriented(a, ai, b, bi, tolerance, layouts, work)
     } else {
         work.names.flip();
-        let (changes, pairs) = compare_slide_oriented(b, bi, a, ai, tolerance, (layouts.1, layouts.0), work);
+        let (changes, pairs) = compare_slide_oriented(b, bi, a, ai, tolerance, layouts.mirrored(), work);
         work.names.flip();
         for pair in &mut work.table_pairs {
             std::mem::swap(&mut pair.base, &mut pair.other);
@@ -938,15 +953,15 @@ fn compare_slide_oriented(
     b: &Slide,
     bi: usize,
     tolerance: i64,
-    (ka, kb): (Option<&String>, Option<&String>),
+    layouts: Layouts,
     work: &mut Work<'_>,
 ) -> (Vec<Change>, Pairs) {
     let mut changes = Vec::new();
     let mut paired = Paired::new(&a.shapes, &b.shapes);
     let [la, lb] = &paired.leaves;
-    // A slide on another layout (by name, or one of two of a name)
-    // inherits from something else: what it inherits is reported.
-    work.inherited = a.layout != b.layout || ka != kb;
+    // A slide on another layout inherits from something else: what it
+    // inherits is reported.
+    work.inherited = !layouts.same;
     let [pa, pb] = &paired.places;
     let (pairs, inferred) = shapes::pair([la, lb], [pa, pb], work);
     paired.pairs = pairs;
@@ -957,12 +972,7 @@ fn compare_slide_oriented(
     if a.hidden != b.hidden {
         props.push(Property::new("hidden", a.hidden, b.hidden));
     }
-    if a.layout != b.layout {
-        props.push(Property::new("layout", a.layout.as_deref(), b.layout.as_deref()));
-    } else if ka != kb {
-        // Two layouts of one name: told apart by master and occurrence.
-        props.push(Property::new("layout", ka.cloned(), kb.cloned()));
-    }
+    props.extend(layouts.property);
     props.extend(work.names.page_differences(&a.page, &b.page));
     if !props.is_empty() {
         changes.push(changed(Kind::Slide, Side::slide(ai), Side::slide(bi), props));
@@ -1093,8 +1103,12 @@ pub fn compare(
     other: &Presentation,
     options: CompareOptions,
 ) -> Comparison {
-    let ia: Vec<Item> = base.slides.iter().map(slide_item).collect();
-    let ib: Vec<Item> = other.slides.iter().map(slide_item).collect();
+    let decks = [base, other];
+    let on = Templates::new(decks, &[]).of_slides(decks);
+    let items = |side: usize| -> Vec<Item> {
+        decks[side].slides.iter().zip(&on[side]).map(|(slide, &layout)| slide_item(slide, layout)).collect()
+    };
+    let (ia, ib) = (items(0), items(1));
     let mut work = Work {
         names: Names::new(base, other, &[]),
         strict_table: false,
@@ -1109,8 +1123,8 @@ pub fn compare(
         inherited: false,
         template: false,
     };
-    let (layout_a, layout_b) = (deck::layout_keys(base), deck::layout_keys(other));
     let matched = match_slides((base, other), &ia, &ib, options.align, &mut work);
+    let templates = Templates::new(decks, &matched.pairs);
     work.names = Names::new(base, other, &matched.pairs);
     let by_base: HashMap<usize, usize> = matched.pairs.iter().copied().collect();
     let paired_other: HashSet<usize> = matched.pairs.iter().map(|p| p.1).collect();
@@ -1122,9 +1136,11 @@ pub fn compare(
             {
                 let b = &other.slides[j];
                 let moved = matched.moved.contains(&(i, j));
-                let keys = (layout_a.get(i).and_then(Option::as_ref), layout_b.get(j).and_then(Option::as_ref));
+                let same = templates.same_layout(i, j);
+                let property = if same { None } else { templates.layout_property(decks, i, j) };
                 work.inferred_slide = matched.inferred.contains(&(i, j));
-                let changes = compare_slide(a, i + 1, b, j + 1, options.tolerance, keys, &mut work);
+                let changes =
+                    compare_slide(a, i + 1, b, j + 1, options.tolerance, Layouts { same, property }, &mut work);
                 let status = if moved {
                     Status::Moved
                 } else if changes.is_empty() {
@@ -1184,7 +1200,7 @@ pub fn compare(
         pair.related.sort_unstable();
         assign_ids(pair);
     }
-    let objects = deck::changes(base, other, &matched.pairs, options.tolerance, &mut work);
+    let objects = deck::changes(base, other, &matched.pairs, &templates, options.tolerance, &mut work);
     Comparison {
         base: DeckRef { file: base_file.to_owned(), slides: base.slides.len() },
         other: DeckRef { file: other_file.to_owned(), slides: other.slides.len() },

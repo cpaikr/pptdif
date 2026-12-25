@@ -154,6 +154,9 @@ pub struct RawDeck {
     /// The theme's `a:themeElements` content and name.
     theme: String,
     theme_name: String,
+    /// More masters: the names of their themes and of their layouts.
+    more_masters: Vec<(String, Vec<String>)>,
+    masters_reversed: bool,
 }
 
 impl Default for RawDeck {
@@ -180,6 +183,8 @@ impl RawDeck {
             master_styles: String::new(),
             theme: String::new(),
             theme_name: "Synthetic".to_owned(),
+            more_masters: Vec::new(),
+            masters_reversed: false,
         }
     }
 
@@ -266,6 +271,21 @@ impl RawDeck {
         self
     }
 
+    /// Another master like the first, with a theme and layouts of its own.
+    /// Slides name its layouts by index after those of the masters before it.
+    #[must_use]
+    pub fn another_master(mut self, theme: &str, layouts: &[&str]) -> Self {
+        self.more_masters.push((theme.to_owned(), layouts.iter().map(|n| (*n).to_owned()).collect()));
+        self
+    }
+
+    /// The deck lists its last master first.
+    #[must_use]
+    pub fn masters_reversed(mut self) -> Self {
+        self.masters_reversed = true;
+        self
+    }
+
     /// The theme's name and the content of its `a:themeElements`.
     #[must_use]
     pub fn theme(mut self, name: &str, elements_xml: &str) -> Self {
@@ -290,7 +310,17 @@ impl RawDeck {
         parts.push(("_rels/.rels".to_owned(), rels(&[("rId1", "officeDocument", "ppt/presentation.xml")])));
 
         // presentation.xml and its relationships.
-        let mut pres_rels = vec![("rId1".to_owned(), "slideMaster", "slideMasters/slideMaster1.xml".to_owned())];
+        let mut pres_rels = Vec::new();
+        let mut master_ids: Vec<String> = Vec::new();
+        for n in 1..=self.more_masters.len() + 1 {
+            let rid = if n == 1 { "rId1".to_owned() } else { format!("rIdM{n}") };
+            master_ids.push(format!(r#"<p:sldMasterId id="{}" r:id="{rid}"/>"#, 2_147_483_548 + 100 * n));
+            pres_rels.push((rid, "slideMaster", format!("slideMasters/slideMaster{n}.xml")));
+        }
+        if self.masters_reversed {
+            master_ids.reverse();
+        }
+        let master_ids = master_ids.concat();
         let mut slide_ids = String::new();
         for (i, _) in self.slides.iter().enumerate() {
             let rid = format!("rId{}", i + 2);
@@ -324,51 +354,58 @@ impl RawDeck {
         parts.push((
             "ppt/presentation.xml".to_owned(),
             format!(
-                r#"<p:presentation {NAMESPACES}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>{slide_ids}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>{}{sections}</p:presentation>"#,
+                r#"<p:presentation {NAMESPACES}><p:sldMasterIdLst>{master_ids}</p:sldMasterIdLst><p:sldIdLst>{slide_ids}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>{}{sections}</p:presentation>"#,
                 self.presentation_extra
             ),
         ));
         parts.push(("ppt/_rels/presentation.xml.rels".to_owned(), owned_rels(&pres_rels)));
 
-        // The master, its theme, and its layouts.
-        let mut layout_ids = String::new();
-        let mut master_rels = vec![("rId1".to_owned(), "theme", "../theme/theme1.xml".to_owned())];
-        for (i, name) in self.layouts.iter().enumerate() {
-            let rid = format!("rId{}", i + 2);
-            let _ = write!(layout_ids, r#"<p:sldLayoutId id="{}" r:id="{rid}"/>"#, 2_147_483_649 + i);
-            master_rels.push((rid, "slideLayout", format!("../slideLayouts/slideLayout{}.xml", i + 1)));
-            let part = format!("ppt/slideLayouts/slideLayout{}.xml", i + 1);
+        // The masters, their themes, and their layouts.
+        let first = (&self.theme_name, &self.layouts);
+        let masters = std::iter::once(first).chain(self.more_masters.iter().map(|(theme, layouts)| (theme, layouts)));
+        let mut layouts_before = 0;
+        for (n, (theme_name, layouts)) in (1..).zip(masters) {
+            let mut layout_ids = String::new();
+            let mut master_rels = vec![("rId1".to_owned(), "theme", format!("../theme/theme{n}.xml"))];
+            for (i, name) in layouts.iter().enumerate() {
+                let (rid, k) = (format!("rId{}", i + 2), layouts_before + i);
+                let _ = write!(layout_ids, r#"<p:sldLayoutId id="{}" r:id="{rid}"/>"#, 2_147_483_549 + 100 * n + i);
+                master_rels.push((rid, "slideLayout", format!("../slideLayouts/slideLayout{}.xml", k + 1)));
+                let part = format!("ppt/slideLayouts/slideLayout{}.xml", k + 1);
+                parts.push((
+                    part.clone(),
+                    format!(
+                        r#"<p:sldLayout {NAMESPACES}><p:cSld name="{}"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:spTree></p:cSld></p:sldLayout>"#,
+                        escape(name),
+                        self.layout_shapes.get(k).map_or("", String::as_str)
+                    ),
+                ));
+                parts.push((
+                    format!("ppt/slideLayouts/_rels/slideLayout{}.xml.rels", k + 1),
+                    rels(&[("rId1", "slideMaster", &format!("../slideMasters/slideMaster{n}.xml"))]),
+                ));
+                add_override(&part, "slideLayout");
+            }
+            layouts_before += layouts.len();
+            let part = format!("ppt/slideMasters/slideMaster{n}.xml");
             parts.push((
                 part.clone(),
                 format!(
-                    r#"<p:sldLayout {NAMESPACES}><p:cSld name="{}"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:spTree></p:cSld></p:sldLayout>"#,
-                    escape(name),
-                    self.layout_shapes.get(i).map_or("", String::as_str)
+                    r#"<p:sldMaster {NAMESPACES}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:spTree></p:cSld><p:sldLayoutIdLst>{layout_ids}</p:sldLayoutIdLst><p:txStyles>{}</p:txStyles></p:sldMaster>"#,
+                    self.master_shapes, self.master_styles
                 ),
             ));
+            parts.push((format!("ppt/slideMasters/_rels/slideMaster{n}.xml.rels"), owned_rels(&master_rels)));
+            add_override(&part, "slideMaster");
             parts.push((
-                format!("ppt/slideLayouts/_rels/slideLayout{}.xml.rels", i + 1),
-                rels(&[("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")]),
+                format!("ppt/theme/theme{n}.xml"),
+                format!(
+                    r#"<a:theme xmlns:a="{A}" name="{}"><a:themeElements>{}</a:themeElements></a:theme>"#,
+                    escape(theme_name),
+                    self.theme
+                ),
             ));
-            add_override(&part, "slideLayout");
         }
-        parts.push((
-            "ppt/slideMasters/slideMaster1.xml".to_owned(),
-            format!(
-                r#"<p:sldMaster {NAMESPACES}><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{}</p:spTree></p:cSld><p:sldLayoutIdLst>{layout_ids}</p:sldLayoutIdLst><p:txStyles>{}</p:txStyles></p:sldMaster>"#,
-                self.master_shapes, self.master_styles
-            ),
-        ));
-        parts.push(("ppt/slideMasters/_rels/slideMaster1.xml.rels".to_owned(), owned_rels(&master_rels)));
-        add_override("ppt/slideMasters/slideMaster1.xml", "slideMaster");
-        parts.push((
-            "ppt/theme/theme1.xml".to_owned(),
-            format!(
-                r#"<a:theme xmlns:a="{A}" name="{}"><a:themeElements>{}</a:themeElements></a:theme>"#,
-                escape(&self.theme_name),
-                self.theme
-            ),
-        ));
 
         // Slides, with their notes and comments.
         for (i, slide) in self.slides.iter().enumerate() {

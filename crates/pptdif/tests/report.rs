@@ -279,6 +279,9 @@ fn properties_and_the_deck_have_korean_names() {
     {
         assert!(html.contains(name), "{name}");
     }
+    // Under one theme's name their masters pair, so that both are compared.
+    let a = pptdif::read_bytes(edited(&raw, &[("ppt/theme/theme1.xml", "name=\"Harbour\"", "name=\"Office Theme\"")]))
+        .unwrap();
     let c = compare(&a, &saved("powerpoint-saved.pptx"));
     let labels = labels(&render(&c, &a, &saved("powerpoint-saved.pptx"), None));
     let own_terms: Vec<&String> = labels.iter().filter(|l| l.starts_with(|c: char| c.is_ascii())).collect();
@@ -316,7 +319,10 @@ fn smartart_is_drawn_as_its_text() {
 #[test]
 fn a_new_name_or_layout_alone_is_formatting() {
     let slide = || deck(vec![RawSlide::new(1, &text_shape(2, "Title 3", Some(("title", 0)), "Scope"))]);
-    let formats = |edit: fn(&mut pptdif::model::Slide)| -> Vec<bool> {
+    let to_another_layout = |s: &mut pptdif::model::Slide| {
+        (s.layout, s.layout_part) = (Some("Title Slide".into()), Some("ppt/slideLayouts/slideLayout1.xml".into()));
+    };
+    let formats = |edit: &dyn Fn(&mut pptdif::model::Slide)| -> Vec<bool> {
         let (a, mut b) = (slide(), slide());
         edit(&mut b.slides[0]);
         let c = compare(&a, &b);
@@ -324,18 +330,18 @@ fn a_new_name_or_layout_alone_is_formatting() {
         let html = render(&c, &a, &b, None);
         differences(&html).as_array().unwrap().iter().map(|d| d["format"].as_bool().unwrap()).collect()
     };
-    assert_eq!(formats(|s| s.shapes[0].name = "Title 1".into()), [true]);
-    assert_eq!(formats(|s| s.layout = Some("Basic".into())), [true]);
+    assert_eq!(formats(&|s| s.shapes[0].name = "Title 1".into()), [true]);
+    assert_eq!(formats(&to_another_layout), [true]);
     assert_eq!(
-        formats(|s| {
+        formats(&|s| {
             s.shapes[0].name = "Title 1".into();
             s.shapes[0].hidden = true;
         }),
         [false]
     );
     assert_eq!(
-        formats(|s| {
-            s.layout = Some("Basic".into());
+        formats(&|s| {
+            to_another_layout(s);
             s.hidden = true;
         }),
         [false]
