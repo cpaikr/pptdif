@@ -98,43 +98,17 @@ read, and what was found is in [TODO.md](TODO.md#audit-2026-12-24).
   random are refused or compared without a crash. What the public decks show of
   the file format is in [TODO.md](TODO.md#verification).
 
-- Charts and SmartArt by the same rule (item 2 of the list below as it was). What
-  differs in a chart is said by name, on the chart or on the series: before, it
-  was a hash, shown only where the figures were the same. Waterfall, funnel, and
-  the other newer charts read like the older ones. A SmartArt's boxes are text,
-  which `text` shows, the report draws, and slides pair by. `tests/unsaid.rs`
-  makes about 9,500 edits now. In the public decks 1,786 more places of charts and
-  SmartArt were changed: nothing crashed, and what went unsaid is on the list or
-  doesn't show. 701 of the 719 equal themselves. In 541 pairs of consecutive
-  revisions of public decks, nine SmartArts read as another hash. Six now say which
-  words and boxes changed, and three, whose connections only stood in another order
-  in the file, say nothing. A review before the push found what those edits, made
-  one at a time, had not: an axis that changed along with the chart's kind, two
-  boxes merged into one, a colour said to be gone that the box still had, numbers
-  that another program writes with more digits, and files of 70 KB that took
-  450 MB or 19 s.
-
-- The command line and PowerPoint (item 5 of the list below as it was). A deck
-  with 248 groups in one another no longer ends the program on Windows. Where a
-  report goes is checked before a deck is read. A new one gets its name once it is
-  complete, and one that `--force` replaces stays the same file, with its rights.
-  Each warning and error says which of the two decks it is about. PowerPoint draws
-  slide by slide with macros off, for one run at a time. pptdif asks again while
-  PowerPoint is busy, closes only what it opened, and names a copy that it had to
-  leave behind. The tests run the scripts against a stand-in: nobody has run them
-  with PowerPoint yet ("Waiting for Windows" below).
-
 **Next action:** the findings in [TODO.md](TODO.md#audit-2026-12-24), in this
-order, and 2b, which the review of item 1 and the revisions of public decks
-found. What is said here on how to fix them is decided, but not yet tried.
+order. What is said here on how to fix them is decided, but not yet tried.
 
-- 2b. **What takes effect.** A shape's style gives its text a font and a colour,
-  and the presentation's default style gives a table's cells their size: both show
-  as values before and after. `--tolerance` covers every length. Four kinds of
-  small files no longer take seconds or 150 MB. What programs write and nobody can
-  see goes: a transition without an effect, the colour of a bullet that isn't
-  there, a font for letters that the paragraph lacks.
-
+2. **Charts and SmartArt by the same rule** (3, 12, 26). A chart's axes, legend,
+   and labels keep their paths, a series' own ones go with the series, and the
+   test covers `charts/` and `diagrams/`. Categories are one change where all
+   series share them, and dates show as dates. Series pair by name across the
+   plots of a combined chart. The figures of `cx:chartSpace` are read from
+   `cx:chartData`, marked unverified until PowerPoint has saved one. SmartArt's
+   text is read from the points of its data part (`dgm:pt`), in the order of its
+   connections, as the paragraphs of the shape.
 3. **Pairing** (20 to 24, 28, 31, 32, 35, 55). A shape's text or picture found once
    on each side pairs ahead of an id and name that say otherwise. Shapes without
    text pair by kind, outline, and place. Groups pair by their members, masters
@@ -149,7 +123,14 @@ found. What is said here on how to fix them is decided, but not yet tried.
    its title, kind, and figures. xldif has the rest to follow: a policy that
    lets only the report's own script run, a bound on its size that says what was
    left out, and `scripts/report_check.py`, which runs it in a browser. Tags are
-   placed over a grid of taken places, not against each other.
+   placed over a grid of taken places, not against each other. The library gives
+   warnings as data, and the command line and the report each word them.
+5. **The command line, deep nesting, and PowerPoint** (34, 38 to 41, 47 to 50).
+   Commands run on a thread with a 16 MB stack, as docdif's do. The output path
+   is checked before the comparison and replaced in one step. Warnings say
+   `base` or `other`. The copy PowerPoint opens keeps its extension, macros are
+   off, the limit grows with the number of slides, a slide without an image is
+   drawn schematically by itself, and a copy left behind is named.
 6. **Tests that would pass while the feature is broken, and docs** (53). Match
    each sentence of comparing.md and each invariant of ARCHITECTURE.md with a
    test, and sample `cargo-mutants`, as xldif did.
@@ -165,9 +146,10 @@ found. What is said here on how to fix them is decided, but not yet tried.
 - A deck that names a part and doesn't hold it, such as a chart's or a layout's,
   is refused with the part's name. Before, it compared as if the chart weren't
   there. A missing picture, video, or embedded file is a difference. Of the 719
-  public decks one is refused for it, which was cut down by hand. Alternative: a
+  public decks two are refused for it, both cut down by hand, and one of them
+  lacks only SmartArt's drawings, which item 2 stops asking for. Alternative: a
   warning, and the rest compares.
-- pptdif turns the date serials of a chart into dates itself.
+- pptdif turns the date serials of a chart into dates itself (item 2).
   Alternative: xldif's number formats moved to `dif-core`. An earlier session of
   this run did that inside xldif's checkout, which was not its to change, and undid
   it: nothing was committed, and that checkout is clean. The patch is kept in this
@@ -179,34 +161,6 @@ found. What is said here on how to fix them is decided, but not yet tried.
   ([TODO.md](TODO.md#verification)). Nothing is tagged: the owner pushes the
   tag.
 - That slide export through COM renders hidden slides and honours the slide size.
-- PowerPoint drawing a report's slides. The scripts were rewritten and run
-  against a stand-in for PowerPoint, on PowerShell 7 here and on Windows' own 5.1 in
-  CI, but never with PowerPoint. What to try with `compare A B --format html -o
-  FILE`, and what should come of it:
-  - two ordinary decks: every changed slide has its image, PowerPoint is gone
-    afterwards, and `%TEMP%` holds no `pptdif-images-` folder. The same from
-    PowerShell 7, and for the last of three reports made one after another;
-  - a `.pptm`, a `.potx`, and a `.ppsx`: the same, and no macro ran. With a
-    PowerPoint that stays open, `$app.AutomationSecurity` is afterwards what it was
-    (`$app = New-Object -ComObject PowerPoint.Application` in PowerShell);
-  - another presentation open in PowerPoint meanwhile, and one of the two decks
-    itself: both stay open, unsaved work included. The same with only the start
-    screen open, and with a presentation in Protected View;
-  - a dialog opened in PowerPoint for some seconds while it draws (File > Options):
-    no image is missing;
-  - two reports at once: the second starts to draw when the first is done;
-  - a report ended with Ctrl+C, and one whose window is closed, while PowerPoint
-    draws: some seconds later the copies are closed, PowerPoint is gone, and so is
-    the folder. If `powershell.exe` was ended with it (in the Task Manager), the
-    next report does all of that before it draws;
-  - a deck that PowerPoint offers to repair: `images_unavailable` names its
-    slides, and the other deck keeps its images;
-  - a dialog left open in PowerPoint: the command ends after about 40 seconds, or
-    at its limit where a call doesn't come back, and says that a dialog may be
-    open. Either the copies are closed and the folder is gone, or
-    `copy_left_behind` names it, and the next report removes it;
-  - decks saved from an e-mail or from the web, which PowerPoint opens protected;
-  - more than 100 changed slides, for the time it takes.
 
 ## Decisions
 
