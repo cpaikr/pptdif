@@ -197,8 +197,12 @@ The decisions behind it are in
    the first time. Don't put `[skip ci]` into the last commit of a push with code.
 2. **Finish and land `handoff/pairing`:** `git rebase --onto main cc64b71
    handoff/pairing`, and skip its commit `85726a6`, which only put this section back.
-   Conflicts are likely in `diff.rs`, `diff/text.rs`, `html.rs`, `model.rs`, and
-   `reader.rs`. Then what is open above.
+   Tried on the first branch as it is now, only `crates/pptdif-cli/tests/cli.rs`
+   conflicted: keep `the_listing_names_a_moved_slide` from the one side and the new
+   `a_rewritten_slide_is_marked_for_review_in_all_formats` from the other. It built,
+   and all tests passed but three in `tests/charts.rs`, which expect the entries of a
+   slide in the old order: pairing gives them one order, whichever deck comes first.
+   Then what is open above.
 3. **Item 2b, what takes effect**
    ([brief](https://github.com/cpaikr/pptdif/blob/handoff/briefs-and-tools/handoff/2b-what-takes-effect.md),
    point 1 is done). A shape's style gives its text a font and a colour, and the
