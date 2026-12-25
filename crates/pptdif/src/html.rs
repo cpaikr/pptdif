@@ -40,8 +40,14 @@ pub enum NoImage {
     NoPowerPoint,
     /// It didn't finish in this time.
     TooLong(Duration),
-    /// In its own words, or in those of whoever asked it.
-    Said(String),
+    /// It didn't answer: it was at something else, or a dialog was open in it.
+    Busy,
+    /// In its own words.
+    Refused(String),
+    /// There was no copy of the deck for it to open, in the system's words.
+    NoCopy(String),
+    /// PowerShell, which asks it, didn't run, in the system's words.
+    NoPowerShell(String),
 }
 
 impl Images {
@@ -1388,7 +1394,10 @@ fn without_image(images: &Images, comparison: &Comparison) -> Option<(String, St
             "PowerPoint가 {}초 안에 끝내지 못했습니다. PowerPoint에 대화 상자가 열려 있었을 수 있습니다.",
             limit.as_secs()
         ),
-        Some(NoImage::Said(said)) => said.clone(),
+        Some(NoImage::Busy) => "PowerPoint가 다른 작업 중이거나 대화 상자가 열려 있어 응답하지 않았습니다. 대화 상자를 닫고 다시 실행해 주세요.".to_owned(),
+        Some(NoImage::Refused(said)) => format!("PowerPoint가 그림을 만들지 못했습니다: {said}"),
+        Some(NoImage::NoCopy(said)) => format!("PowerPoint로 열 사본을 만들지 못했습니다: {said}"),
+        Some(NoImage::NoPowerShell(said)) => format!("PowerShell을 실행하지 못했습니다: {said}"),
         None => String::new(),
     };
     Some((notice, why))

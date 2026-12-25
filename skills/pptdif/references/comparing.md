@@ -38,12 +38,12 @@ Start broad, then narrow:
    slides as PowerPoint renders them, which takes about a minute; add
    `--no-images` for a quick schematic report. It gives up by itself after four
    minutes and five seconds for each slide, and a second report waits for the
-   first, so give it that time rather than end it: a run that is ended from
-   outside leaves copies of both decks in the folder for temporary files, until a
-   report with images an hour or more later removes them. Without PowerPoint the
-   report is schematic and carries an `images_unavailable` warning, which names the
-   slides where PowerPoint drew only some. `copy_left_behind` names a folder
-   with copies of both decks that could not be removed: have the user close
+   first, so give it that time rather than end it. Without PowerPoint the report
+   is schematic and carries an `images_unavailable` warning, which says why, and
+   names the slides where PowerPoint drew only some. Where it says that PowerPoint
+   was busy, have the user close the dialog that is open there and run the command
+   again. `copy_left_behind` names a folder with copies of both decks that could
+   not be removed: the next report with images does that, or have the user close
    PowerPoint and delete it.
 
 `--tolerance PT` (default 0.5) ignores smaller nudges of position and size.

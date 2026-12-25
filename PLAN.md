@@ -184,7 +184,8 @@ found. What is said here on how to fix them is decided, but not yet tried.
   CI, but never with PowerPoint. What to try with `compare A B --format html -o
   FILE`, and what should come of it:
   - two ordinary decks: every changed slide has its image, PowerPoint is gone
-    afterwards, and `%TEMP%` holds no `pptdif-images-` folder;
+    afterwards, and `%TEMP%` holds no `pptdif-images-` folder. The same from
+    PowerShell 7, and for the last of three reports made one after another;
   - a `.pptm`, a `.potx`, and a `.ppsx`: the same, and no macro ran. With a
     PowerPoint that stays open, `$app.AutomationSecurity` is afterwards what it was
     (`$app = New-Object -ComObject PowerPoint.Application` in PowerShell);
@@ -194,13 +195,16 @@ found. What is said here on how to fix them is decided, but not yet tried.
   - a dialog opened in PowerPoint for some seconds while it draws (File > Options):
     no image is missing;
   - two reports at once: the second starts to draw when the first is done;
-  - a report ended with Ctrl+C while PowerPoint draws: the next one closes the copy
-    that is still open, and one an hour later removes its folder;
+  - a report ended with Ctrl+C, and one whose window is closed, while PowerPoint
+    draws: some seconds later the copies are closed, PowerPoint is gone, and so is
+    the folder. If `powershell.exe` was ended with it (in the Task Manager), the
+    next report does all of that before it draws;
   - a deck that PowerPoint offers to repair: `images_unavailable` names its
     slides, and the other deck keeps its images;
-  - a dialog left open in PowerPoint: the command ends after some minutes, and
-    either the copies are closed and the folder is gone, or `copy_left_behind`
-    names it;
+  - a dialog left open in PowerPoint: the command ends after about 40 seconds, or
+    at its limit where a call doesn't come back, and says that a dialog may be
+    open. Either the copies are closed and the folder is gone, or
+    `copy_left_behind` names it, and the next report removes it;
   - decks saved from an e-mail or from the web, which PowerPoint opens protected;
   - more than 100 changed slides, for the time it takes.
 

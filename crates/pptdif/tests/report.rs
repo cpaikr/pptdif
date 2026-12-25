@@ -80,22 +80,26 @@ fn slides_without_an_image_are_named() {
         let html = render(&c, &a, &b, Some(images));
         html.split_once(r#"<p class="warn" title=""#).map(|(_, rest)| rest[..rest.find("</p>").unwrap()].to_owned())
     };
-    // Only what PowerPoint said itself stays as it is.
+    // Only what somebody else said stays as it is.
+    let said = || "said".to_owned();
     for (why, korean) in [
         (NoImage::NotWindows, "슬라이드 그림은 Windows에서"),
         (NoImage::NoPowerPoint, "이 컴퓨터에 PowerPoint가 설치되어"),
         (NoImage::TooLong(std::time::Duration::from_secs(300)), "PowerPoint가 300초 안에"),
+        (NoImage::Busy, "PowerPoint가 다른 작업 중이거나 대화 상자가 열려 있어"),
+        (NoImage::NoCopy(said()), "PowerPoint로 열 사본을 만들지 못했습니다: said\""),
+        (NoImage::NoPowerShell(said()), "PowerShell을 실행하지 못했습니다: said\""),
     ] {
         let said = notice(&Images { why: Some(why), ..Images::default() }).unwrap();
         assert!(said.starts_with(korean), "{said}");
     }
-    let mut images = Images { why: Some(NoImage::Said("PowerPoint said <no>".to_owned())), ..Images::default() };
-    let none = "PowerPoint said &lt;no&gt;\">PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.";
+    let mut images = Images { why: Some(NoImage::Refused("It is <damaged>".to_owned())), ..Images::default() };
+    let none = "PowerPoint가 그림을 만들지 못했습니다: It is &lt;damaged&gt;\">PowerPoint로 슬라이드 그림을 만들지 못해 도형과 글자만으로 나타냈습니다.";
     assert_eq!(notice(&images).unwrap(), none);
     images.other = [1, 3, 4, 5].map(|n| (n, image())).into();
     images.base.insert(1, image());
-    let some = "PowerPoint said &lt;no&gt;\">PowerPoint로 그림을 만들지 못한 슬라이드는 도형과 글자만으로 나타냈습니다 (이전 3-5).";
-    assert_eq!(notice(&images).unwrap(), some);
+    let some = "\">PowerPoint로 그림을 만들지 못한 슬라이드는 도형과 글자만으로 나타냈습니다 (이전 3-5).";
+    assert!(notice(&images).unwrap().ends_with(some));
     images.base = images.other.clone();
     assert_eq!(notice(&images), None);
 }

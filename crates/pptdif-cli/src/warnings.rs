@@ -90,7 +90,14 @@ pub fn of_images(images: &Images, left: Option<&Path>, comparison: &Comparison, 
         Some(NoImage::TooLong(limit)) => {
             format!("PowerPoint did not finish within {} seconds (a dialog may be open in it)", limit.as_secs())
         }
-        Some(NoImage::Said(said)) => said.clone(),
+        Some(NoImage::Busy) => {
+            "PowerPoint did not answer, as it was busy or a dialog was open in it: close the dialog \
+                                and run the command again"
+                .to_owned()
+        }
+        Some(NoImage::Refused(said)) => format!("PowerPoint did not export them ({said})"),
+        Some(NoImage::NoCopy(said)) => format!("no copy could be made for PowerPoint to open ({said})"),
+        Some(NoImage::NoPowerShell(said)) => format!("PowerShell did not run ({said})"),
         None => "PowerPoint gave no image of them".to_owned(),
     };
     let missing = images.missing(comparison);
@@ -108,8 +115,7 @@ pub fn of_images(images: &Images, left: Option<&Path>, comparison: &Comparison, 
     if let Some(folder) = left {
         let message = format!(
             "copies of the compared decks are left in {}, as PowerPoint holds them: close PowerPoint (in the Task \
-             Manager where it has no window) and delete the folder, or leave that to a report with slide images an \
-             hour or more later",
+             Manager where it has no window) and delete the folder, or leave that to the next report with slide images",
             folder.display()
         );
         out.push(Warning::new("copy_left_behind", message));
@@ -137,14 +143,16 @@ mod tests {
         let names = deck_names(["v1.pptx", "v2.pptx"]);
         let said = |base: &[usize], other: &[usize], left: Option<&Path>| {
             let images = |slides: &[usize]| slides.iter().map(|&n| (n, SlideImage::default())).collect();
-            let why = Some(NoImage::Said("PowerPoint is busy".to_owned()));
+            let why = Some(NoImage::Refused("It is damaged".to_owned()));
             let images = Images { base: images(base), other: images(other), why };
             let warnings = of_images(&images, left, &comparison, &names);
             warnings.into_iter().map(|w| (w.code, w.message, w.deck)).collect::<Vec<_>>()
         };
         let drawn =
             || ("rendered_by_powerpoint", "changed slides are drawn as PowerPoint renders them".to_owned(), None);
-        let without = |message: &str, deck| ("images_unavailable", format!("{message}: PowerPoint is busy"), deck);
+        let without = |message: &str, deck| {
+            ("images_unavailable", format!("{message}: PowerPoint did not export them (It is damaged)"), deck)
+        };
         assert_eq!(said(&[1, 2, 3, 4], &[1, 2, 3, 4], None), [drawn()]);
         assert_eq!(said(&[], &[], None), [without("slides are drawn schematically", None)]);
         assert_eq!(
