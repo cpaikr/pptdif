@@ -341,9 +341,9 @@ fn by_words(decks: [&Presentation; 2], items: [&[Item]; 2], m: &Matching, said: 
     let mut best = [0, 1].map(|side| vec![(0.0_f64, 0.0_f64, 0_usize); free[side].len()]);
     let mut found: Vec<(f64, usize, usize, bool)> = Vec::new();
     let mut shared = vec![(0.0_f64, false); free[1].len()];
-    for n in 0..free[0].len() {
+    for (n, own) in words_of.iter().enumerate() {
         let mut met = Vec::new();
-        for &word in &words_of[n] {
+        for &word in own {
             let (most, slides) = &on[word];
             for &k in &slides[1] {
                 if shared[k].0 == 0.0 {
