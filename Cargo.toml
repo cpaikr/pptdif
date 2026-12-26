@@ -11,8 +11,7 @@ license = "Elastic-2.0"
 
 [workspace.dependencies]
 clap = { version = "4.5", features = ["derive"] }
-# What xldif, pptdif, and docdif share is developed in xldif's repository and
-# taken at one commit of its main branch.
+# Pin both crates to the same commit on xldif's main branch.
 dif-cli = { git = "https://github.com/cpaikr/xldif", rev = "9e3e26723521d82768459b4914c64e3fb7571f78" }
 dif-core = { git = "https://github.com/cpaikr/xldif", rev = "9e3e26723521d82768459b4914c64e3fb7571f78" }
 serde = { version = "1.0", features = ["derive", "rc"] }

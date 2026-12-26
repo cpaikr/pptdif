@@ -1,6 +1,5 @@
 //! `pptdif`: the command line over the `pptdif` library. The process boundary,
-//! the JSON envelope, release checks, and upgrades are `dif-cli`'s, shared with
-//! `xldif` and `docdif`.
+//! the JSON envelope, release checks, and upgrades come from xldif's `dif-cli`.
 
 mod cli;
 mod commands;

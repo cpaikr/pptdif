@@ -69,8 +69,8 @@ are not begun.
 
 **On main:**
 
-- What xldif, pptdif, and docdif had copied from one another comes from xldif's
-  repository now, at one commit ("Relation to xldif" below). A part that is
+- pptdif pins both shared crates to one commit in xldif's repository
+  ("Relation to xldif" below). docdif still has local copies. A part that is
   empty, foreign, or goes on after its end is an error: before, an empty
   `presentation.xml` read as a deck of no slides. A paragraph that moved and was
   edited is one change with its words marked. `inspect` and `text` print what
@@ -312,7 +312,7 @@ Tell the next run to change any of these:
 | Decision | Choice | Why |
 |---|---|---|
 | Build or reuse | Build. Study sugatoray/pptxdiff (Apache-2.0) as prior art for slide similarity and coverage | The survey (2026-11-26) found no tool that pairs slides by content and gives agents a change list without Office or a browser. sugatoray/pptxdiff comes closest: content-aligned slides, word marks, formatting and geometry, but it is an early single-author browser app whose headless mode drives the page through Playwright and whose JSON is shaped for its UI. Aspose.Slides answers only equal or not; GroupDocs, Draftable, and Litera produce redlines; PowerPoint's own Compare is interactive and being retired; the git-oriented tools compare text or rendered images only |
-| Relation to xldif | Take what the three tools share from xldif's repository, as Git dependencies pinned to one commit (2026-12-24): `crates/dif-core` (`package`, `xml`, `error`, `align`, `textdiff`) and `crates/dif-cli` (one document per run, the JSON envelope, the release check, `upgrade`). A fix to them is made there and arrives with a new `rev`. How many records a deck may hold stays pptdif's own limit, and so does which commands look for a release | With a copy in each of three tools, docdif's audit fixed seven faults that the other two still had. A pinned commit keeps CI and releases independent, which a `../xldif` path would not. A repository for the crates alone was the alternative; for three tools it would be one more to keep |
+| Relation to xldif | Pin both Git dependencies to one commit from xldif's repository (2026-12-24): `crates/dif-core` (`package`, `xml`, `error`, `align`, `textdiff`) and `crates/dif-cli` (one document per run, the JSON envelope, the release check, `upgrade`). A fix to them is made there and arrives with a new `rev`. How many records a deck may hold stays pptdif's own limit, and so does which commands look for a release | With a copy in each of three tools, docdif's audit fixed seven faults that the other two still had. A pinned commit keeps CI and releases independent, which a `../xldif` path would not. A repository for the crates alone was the alternative; for three tools it would be one more to keep |
 | Language and layout | Rust workspace: `crates/pptdif` (library, no process I/O), `crates/pptdif-cli` (clap, process contract), `crates/pptdif-fixtures` (test decks) | Same boundaries, lints (clippy pedantic, `unsafe_code = "forbid"`), and release profile as xldif |
 | Presentation reader | Own read-only OOXML reader on `zip` + `quick-xml` | A diff needs exact control over placeholder and style inheritance and over hostile-input bounds; no Rust library offers both |
 | File types | `.pptx` and `.pptm` (macros not diffed), read as saved. `.ppt` and password-protected decks through a copy PowerPoint saves as `.pptx`, where PowerPoint is installed; elsewhere `unsupported_format` | xldif's rule: the converter's format knowledge is not duplicated, and the copy goes through the same reader |
@@ -334,7 +334,7 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
                                                             process contract, release check, upgrade
 ```
 
-`dif-core`, shared with xldif and docdif as `dif-cli` is:
+`dif-core` and `dif-cli` come from xldif. `dif-core` includes the following modules.
 
 - **`package`, `xml`, `error`:** the bounded ZIP archive, relationships,
   content types, and a pull parser with a depth cap.

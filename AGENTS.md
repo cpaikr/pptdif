@@ -39,10 +39,11 @@
   `../dsdai`.
 - Packages, XML, alignment, and text differences are `dif-core`'s, and the
   JSON envelope, release checks, and upgrades are `dif-cli`'s. Both are in
-  xldif's repository, and docdif uses them too. Fix a fault in them there,
+  xldif's repository. Fix a fault in them there,
   then take the fix by setting the new commit as `rev` for both in
   `Cargo.toml` and running `cargo update -p dif-core -p dif-cli`. Don't work
-  around it here.
+  around it here. Check docdif's local copies separately. If the same fault
+  affects Word, port the fix and add a synthetic Word regression in docdif.
 - A file-format fact is verified only after it has been observed in a
   PowerPoint-saved deck. Until then, mark it as unverified in `TODO.md` and
   the code.

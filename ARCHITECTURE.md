@@ -16,7 +16,7 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
                                                             process contract, release check, upgrade
 ```
 
-- `dif-core` and `dif-cli` are what pptdif shares with `xldif` and `docdif`.
+- `dif-core` and `dif-cli` are shared with `xldif`. `docdif` uses local copies.
   They live in [xldif's repository](https://github.com/cpaikr/xldif/tree/main/crates)
   and are taken at the commit [Cargo.toml](Cargo.toml) names. They know no
   presentation: pptdif gives them the words for messages (`package::Format`,
