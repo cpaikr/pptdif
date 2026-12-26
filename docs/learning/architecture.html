@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="no-referrer">
+<title>Did every slide move? | pptdif architecture</title>
+<style>
+:root{--ink:#222443;--body:#34384d;--muted:#555b73;--rule:#d9daea;--accent:#4c43a7;--sky:#ebe9ff;--tint:#f6f6fb;--paper:#fff;--warm:#fff0e6;--ochre:#913b17;--line:#9197bc;--column:46rem}
+*{box-sizing:border-box}
+html{font:100%/1.65 system-ui,sans-serif;color:var(--body);background:var(--paper);font-variant-numeric:tabular-nums;scroll-padding-top:1.4rem}
+body,h1,h2,h3,p,figure,ol,ul,dl,dd{margin:0}
+body{font-size:1.065rem;overflow-wrap:anywhere}
+button,select,input,code,kbd,output,pre{font:inherit}
+svg text{font-family:inherit}
+button,select,summary{cursor:pointer}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.18em}
+a:hover{text-decoration-thickness:2px}
+a:focus-visible,button:focus-visible,select:focus-visible,summary:focus-visible{outline:.18rem solid var(--accent);outline-offset:.22rem;border-radius:.2rem}
+h1,h2,h3,strong,dt,b{color:var(--ink)}
+h1,h2,h3{letter-spacing:-.036em;line-height:1.15;text-wrap:balance}
+h1{font-size:clamp(2.55rem,5vw,4.65rem);line-height:1.01;font-weight:720;letter-spacing:-.042em;max-width:17ch}
+h2{font-size:clamp(1.9rem,3vw,2.58rem);font-weight:725;margin:.45rem 0 1.2rem}
+h3{font-size:1.37rem;margin:2rem 0 .65rem;letter-spacing:-.025em}
+code{font-size:.95em;line-height:inherit;font-weight:585;color:var(--ink)}
+p+p{margin-top:1rem}
+p{max-width:68ch}
+abbr{text-decoration:none}
+[id]{scroll-margin-top:.65rem}
+.wrap{width:min(69rem,91%);margin-inline:auto}
+.skip{position:absolute;inset:.5rem auto auto .5rem;background:white;padding:.75rem;z-index:5;transform:translateY(-200%)}
+.skip:focus{transform:none}
+.brand{display:flex;align-items:center;gap:.8rem;justify-content:space-between;padding:1.1rem 0;border-bottom:1px solid var(--rule)}
+.logo{display:flex;align-items:center;gap:.58rem;line-height:1;font-size:1.01rem;font-weight:680;color:var(--ink);letter-spacing:-.024em}
+.logo svg{width:2rem;flex:none;color:var(--accent)}
+.small,.micro,.label,.caption,figcaption{font-size:.89rem;line-height:1.5;color:var(--muted)}
+.label{display:block;color:var(--accent);font-size:.745rem;letter-spacing:.105em;text-transform:uppercase;font-weight:760}
+.hero{display:grid;align-items:center;grid-template-columns:1.18fr 1fr;gap:2rem;padding:3.65rem 0 2rem}
+.lead{font-size:clamp(1.1rem,1.8vw,1.37rem);line-height:1.5;margin-top:1.2rem;letter-spacing:-.013em;max-width:42ch;text-wrap:pretty}
+.hero svg{width:100%;max-width:30rem;height:auto;justify-self:end;display:block}
+.hero .label{margin-bottom:.9rem}
+.seal{display:flex;gap:.35rem 1.5rem;flex-wrap:wrap;justify-content:space-between;font-size:.855rem;color:var(--muted);border-bottom:1px solid var(--rule);padding:0 0 1.6rem}
+.seal code{letter-spacing:.018em}
+.layout{display:grid;grid-template-columns:minmax(12rem,15rem) minmax(0,var(--column));gap:clamp(2.5rem,6vw,6.2rem);align-items:start;padding-top:3rem}
+aside{position:sticky;top:1.5rem;max-height:calc(100vh - 3rem);overflow:auto;padding:.4rem .45rem .45rem}
+aside .label{color:var(--muted);margin-bottom:.85rem}
+aside ol{list-style:none;padding:0}
+aside li+li{margin-top:.28rem}
+aside a{display:flex;gap:.65rem;align-items:baseline;padding:.44rem 0;color:var(--muted);font-weight:540;text-decoration:none;font-size:.925rem;line-height:1.35}
+aside a span{font-size:.78rem;letter-spacing:.025em}
+aside a[aria-current],aside a:hover{font-weight:690;color:var(--accent)}
+aside .top{display:inline-block;border-top:1px solid var(--rule);margin-top:1.35rem;padding-top:.88rem;font-size:.85rem}
+main{min-width:0}
+main>section{min-width:0;padding-bottom:3.35rem}
+main>section+section{border-top:1px solid var(--rule);padding-top:3.3rem}
+figure{margin:1.55rem 0 1.75rem}
+figcaption{margin-top:.72rem;max-width:78ch}
+figcaption strong{font-weight:660}
+.panel{padding:1.4rem;background:var(--tint);border:1px solid var(--rule);border-radius:.95rem}
+figure .label,details .label{margin-bottom:.75rem}
+figure p{font-size:.975rem;line-height:1.52}
+ol,ul{padding-left:1.3rem}
+li::marker{color:var(--accent);font-weight:680}
+.steps li+li{margin-top:.8rem}
+.steps li{padding-left:.28rem}
+details{margin-top:1.4rem;font-size:.95rem;color:var(--body);border-left:3px solid var(--accent);background:var(--tint);padding:.74rem 1rem;border-radius:0 .6rem .6rem 0}
+summary{color:var(--accent);font-weight:655}
+summary::marker{font-size:.8em}
+details[open]>summary{margin-bottom:.72rem}
+details p+p{margin-top:.7rem}
+details.notes{border-left:0;background:none;padding:.3rem 0 0;font-size:.9rem}
+details.notes summary{color:var(--muted);font-weight:600;display:list-item;width:fit-content}
+details.notes a{font-weight:590}
+details.notes ul{margin-top:.65rem;padding-left:1.15rem}
+details.notes li+li{margin-top:.55rem}
+details.notes small{font-size:.94em;color:var(--muted)}
+.matrix{width:100%;border-collapse:collapse;font-size:.94rem;line-height:1.53;text-align:left}
+.matrix th,.matrix td{vertical-align:top;padding:.72rem .6rem;border-bottom:1px solid var(--rule)}
+.matrix th{font-weight:660;color:var(--ink)}
+.matrix th:first-child,.matrix td:first-child{padding-left:0}
+.matrix td:last-child,.matrix th:last-child{padding-right:0}
+.matrix thead th{border-bottom:1.5px solid var(--line)}
+.matrix tbody th{width:30%}
+.interactive{display:none}
+.js .interactive{display:flex}
+button,select{background:var(--paper);padding:.57rem .88rem;min-height:2.7rem;border-radius:.45rem;border:1px solid var(--line);color:var(--ink);font-size:.945rem;line-height:1.28;font-weight:625}
+button:not(:disabled):hover,select:hover{border-color:var(--accent);color:var(--accent);background:var(--sky)}
+button[aria-pressed=true],button.primary{color:#fff;background:var(--accent);border-color:var(--accent)}
+button[aria-pressed=true]:hover,button.primary:not(:disabled):hover{background:#10483d;color:#fff}
+button:disabled{cursor:default;color:var(--muted);border-color:var(--rule);background:var(--tint)}
+footer{padding:1.35rem 0 3.6rem;border-top:1px solid var(--rule);display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+footer a{font-weight:650}
+@media(max-width:950px){
+ .wrap{width:min(92%,var(--column))}
+ .layout{grid-template-columns:minmax(0,1fr);gap:2.6rem;padding-top:1.7rem}
+ aside{position:static;max-height:none;padding:0;overflow:visible}
+ aside ol{display:grid;grid-template-columns:1fr 1fr;gap:.18rem 1rem}
+ aside li+li{margin:0}
+ aside a{padding:.42rem .1rem}
+ aside .top{display:none}
+ .hero{gap:1rem;padding:2rem 0 1.5rem;grid-template-columns:1.12fr 1fr}
+}
+@media(max-width:700px){
+ body{font-size:1rem}
+ .wrap{width:calc(100% - 2.3rem)}
+ .hero{grid-template-columns:1fr;justify-items:start;padding:2rem 0 1.4rem;gap:1.4rem}
+ .hero svg{justify-self:center;max-width:24rem}
+ h1{font-size:clamp(2.4rem,9.3vw,3.55rem)}
+ .brand{padding:.95rem 0}.brand .small{font-size:.8rem}
+ .seal{padding-bottom:1.1rem;font-size:.815rem}
+ .seal code{font-size:.925em;letter-spacing:0}
+ .layout{gap:2.1rem}
+ aside a{gap:.45rem;font-size:.868rem}
+ aside ol{gap:.12rem .7rem}
+ .panel{padding:1rem}
+ main>section{padding-bottom:2.5rem}
+ main>section+section{padding-top:2.5rem}
+
+ .matrix{font-size:.9rem}.matrix th,.matrix td{padding:.56rem .44rem}
+ button,select{font-size:.93rem;padding:.57rem .72rem}
+}
+@media(max-width:400px){
+ .brand .logo{font-size:.91rem}
+ .brand .small{font-size:.75rem}
+ .logo svg{width:1.6rem}
+ aside ol{grid-template-columns:1fr}
+ .seal code{font-size:.91em}
+}
+@media print{
+ @page{margin:16mm}
+ body{font-size:10.5pt}
+ .wrap{width:100%}
+ .layout{display:block}
+ aside,.interactive,.skip,footer>a,.js .interactive{display:none}
+ .hero{padding:1rem 0;gap:1rem;grid-template-columns:1.1fr 1fr}
+ h1{font-size:30pt}h2{font-size:21pt}
+ main>section{padding-bottom:1rem}
+ main>section+section{padding-top:1.2rem}
+ h2,h3,summary{break-after:avoid}
+ figure,.panel,.flow li,tr,.node{break-inside:avoid}
+ figure,details{margin:1rem 0}
+}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.05rem;margin-top:1.1rem}
+.pair>div{border-top:1px solid var(--rule);padding-top:.8rem}
+.pair p{font-size:.91rem}
+.callout{background:var(--sky);border-left:3px solid var(--accent);padding:.9rem 1rem;margin-top:1rem;line-height:1.45}
+.callout>strong{display:block;font-size:1rem;margin-bottom:.32rem}
+.callout p{margin-top:.25rem;font-size:.92rem}
+.callout.refused{background:var(--warm);border-color:var(--ochre)}
+.callout.refused strong{color:var(--ochre)}
+.tape{background:var(--ink);color:white;border-radius:.45rem;padding:1rem 1.15rem;line-height:1.7;font-weight:560;font-size:.95rem}
+.tape em{font-style:normal;color:#d2ccff;font-weight:670}
+.tape span{display:block}
+.tape + .small{margin-top:.6rem}
+.checkgroup{display:none}
+.js .checkgroup{display:grid;grid-template-columns:1fr 1fr;gap:.4rem .8rem;margin-bottom:.8rem}
+.checkgroup label{display:flex;align-items:center;gap:.45rem;min-height:2.6rem;font-size:.94rem;line-height:1.4;cursor:pointer;font-weight:580}
+.checkgroup input{width:1.12rem;height:1.12rem;accent-color:var(--accent);flex:none}
+.checkgroup input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+.checkgroup label:has(input:disabled){opacity:.68}
+h1{max-width:13ch}
+.hero svg{max-width:28.5rem}
+.workflow{display:grid;grid-template-columns:3.5rem 1fr;gap:.65rem .8rem;align-items:stretch}
+.workflow .phase{display:flex;align-items:center;justify-content:center;font-size:1rem;color:var(--accent);font-weight:700;border-left:2px solid var(--line);line-height:1.32}
+.workflow .task{padding:.82rem 1rem;border:1px solid var(--rule);border-radius:.45rem;background:white;line-height:1.45;font-size:.92rem}
+.workflow .task strong{font-size:1.03rem}
+.workflow .task.highlight{border:1.5px solid var(--accent);background:var(--sky)}
+.workflow .task span{display:block;font-size:.9rem;margin-top:.15rem}
+.pair>div strong{display:block;font-size:1rem;margin-bottom:.26rem}
+.tree{padding:.2rem 0;line-height:1.45}
+.tree p{font-weight:600}
+.tree span{display:block;font-size:.91rem;color:var(--muted);font-weight:450}
+.tree>div{margin-left:.33rem}
+.tree div{border-left:2px solid var(--line);margin-left:.54rem;padding-top:.75rem;padding-left:1.5rem;position:relative}
+.tree div:before{content:"";width:1rem;border-bottom:2px solid var(--line);position:absolute;top:1.5rem;left:0}
+.tree .cell{color:var(--accent)}
+.labels{display:flex;justify-content:space-between;gap:.7rem;color:var(--muted);margin:.4rem 0;font-size:.85rem;font-weight:665}
+.bridge{display:grid;grid-template-columns:minmax(0,1fr) 32% minmax(0,1fr);align-items:start}
+.rail{display:grid;grid-auto-rows:3.2rem;align-content:start}
+.ticket{margin:.2rem 0;background:white;display:flex;align-items:center;gap:.44rem;padding:.36rem .7rem;border:1px solid var(--line);border-radius:.4rem;color:var(--ink);font-size:.96rem;font-weight:625;line-height:1.25}
+.ticket b{font-size:.86rem;font-weight:570;color:var(--muted)}
+.ticket em{margin-left:auto;font-size:.76rem;line-height:1.16;font-style:normal;font-weight:610;text-align:right}
+.ticket.moved,.ticket.changed{background:var(--sky);color:var(--accent);border:1.5px solid var(--accent)}
+.ticket.added{background:var(--warm);color:var(--ochre);border:1.5px dashed var(--ochre)}
+.bridge svg{display:block;width:100%;height:19.2rem;color:var(--line)}
+.bridge svg path{fill:none;stroke:currentColor;stroke-width:1.7;vector-effect:non-scaling-stroke}
+.bridge path.marked{color:var(--accent);stroke-width:3.2}
+.bridge path.edited{stroke-dasharray:6 4;color:var(--accent);stroke-width:2.5}
+#lanes:has(.rail:last-child>.ticket:nth-child(5):last-child) svg{height:16rem}
+#lanes:has(.rail:last-child>.ticket:nth-child(5):last-child){padding-bottom:0}
+#box-lanes svg{height:11.55rem}
+#box-lanes .rail{grid-auto-rows:3.85rem}
+.seq{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.85rem;align-items:center;padding-top:.9rem;border-top:1px solid var(--rule)}
+.seq span{font-size:.92rem;font-weight:600;flex-grow:1}
+.seq b{display:grid;place-items:center;width:2.25rem;height:2.25rem;border:1px solid var(--line);border-radius:.4rem;font-size:1.07rem;background:white}
+.seq b.moved{background:var(--accent);color:#fff;border:2px solid var(--accent);outline:1px solid var(--accent);outline-offset:2px}
+.js .actions{display:flex;gap:.5rem;flex-wrap:wrap;margin:.7rem 0}
+.lane-key{font-size:.85rem;color:var(--muted);margin-top:.5rem}
+.foot{font-size:.89rem;color:var(--muted);margin-top:1.1rem}
+.codepath{display:grid;grid-template-columns:repeat(4,1fr);gap:.45rem}
+.codepath div{border-top:2px solid var(--accent);padding:.6rem .3rem .5rem;background:var(--sky);text-align:center}
+.codepath span{display:block;font-size:.83rem;color:#3d3964}
+.codepath strong{display:block;font-size:1.25rem}
+.word{display:flex;gap:.6rem 1rem;justify-content:space-around;align-items:center;background:white;border:1px solid var(--rule);border-radius:.5rem;padding:.9rem;margin-top:1rem;flex-wrap:wrap;font-size:1.12rem;font-weight:560}
+mark{font-weight:700;color:var(--accent);background:var(--sky);padding:.08rem .2rem;border-radius:.18rem}
+mark.old{color:var(--ochre);background:var(--warm);text-decoration:line-through}
+.word b{font-weight:650;color:var(--muted);font-size:.84rem}
+.checkgroup label{font-size:.91rem}
+.checkgroup label:has(input:checked){color:var(--accent)}
+#shape-lab .bridge{grid-template-columns:minmax(0,1fr) 24% minmax(0,1fr)}
+#shape-lab .ticket{font-size:.93rem}
+@media(max-width:700px){
+ .pair{grid-template-columns:1fr;gap:.65rem}
+ .workflow{grid-template-columns:1.65rem 1fr;gap:.55rem .35rem}
+ .workflow .phase{font-size:.81rem}
+ .workflow .task{padding:.76rem .74rem}
+ .tree div{padding-left:.91rem;margin-left:.25rem}
+ .tree div:before{width:.55rem}
+ .js .checkgroup{grid-template-columns:1fr;gap:0}
+ .checkgroup label{min-height:2.42rem}
+ .bridge{grid-template-columns:minmax(0,1fr) 21% minmax(0,1fr)}
+ .ticket,#shape-lab .ticket{font-size:.86rem;padding:.2rem .35rem;gap:.26rem;display:grid;grid-template-columns:auto 1fr;align-content:center;row-gap:.04rem}
+ .ticket b{font-size:.76rem}.ticket em{font-size:.72rem;margin:0;grid-column:1/-1;text-align:left}
+ #shape-lab .ticket{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:.03rem}
+ .seq{gap:.38rem}.seq span{width:100%;margin-bottom:.32rem}
+ .codepath{grid-template-columns:1fr 1fr}
+ .word{flex-direction:column;align-items:flex-start;font-size:1.03rem}
+}
+@media(max-width:370px){
+ .panel{padding:.85rem}
+ .seq b{width:1.9rem;height:1.9rem}
+ .ticket{padding-inline:.22rem}
+ .workflow{grid-template-columns:1fr}
+ .workflow .phase{display:none}
+}
+@media print{.js .checkgroup,.js .actions{display:none}.tape,.tape em{background:white;color:var(--ink)}}
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#map">Skip to the architecture</a>
+<header class="wrap">
+  <div class="brand">
+    <div class="logo">
+      <svg viewBox="0 0 32 30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="21" height="16" rx="2"/><path d="M7 10h11M7 14h6M28 10h2v16H10v-2"/></svg>
+      pptdif
+    </div>
+    <span class="small">Architecture · <time datetime="2026-12-25">25 Dec 2026</time></span>
+  </div>
+  <div class="hero">
+    <div>
+      <span class="label">Comparing PowerPoint decks</span>
+      <h1>Did every slide move?</h1>
+      <p class="lead">An editor brings Harvest to the front, revises a quantity and adds a tools list. Every original page number changes. Why does pptdif report just one move?</p>
+    </div>
+    <svg viewBox="0 0 450 266" role="img" aria-labelledby="hero-title hero-desc">
+      <title id="hero-title">Two versions of the Harvest slide</title>
+      <desc id="hero-desc">Original slide four becomes slide one. The line Crates 120 changes to Crates 140 while Pears 80 stays the same.</desc>
+      <rect width="450" height="266" rx="14" fill="#f6f6fb"/>
+      <g font-size="14.5" font-weight="625" fill="#555b73"><text x="25" y="33">Before · slide 4</text><text x="248" y="96">After · slide 1</text></g>
+      <rect x="23" y="44" width="181" height="135" rx="5" fill="white" stroke="#9197bc" stroke-width="1.4"/>
+      <rect x="246" y="107" width="181" height="135" rx="5" fill="white" stroke="#4c43a7" stroke-width="2"/>
+      <path d="M24 52V49Q24 45 28 45H199Q203 45 203 49V52Z M247 115V112Q247 108 251 108H422Q426 108 426 112V115Z" fill="#4c43a7"/>
+      <rect x="103" y="100" width="42" height="26" rx="3" fill="#ffeadc"/>
+      <rect x="326" y="163" width="42" height="26" rx="3" fill="#e8e3ff"/>
+      <g fill="#222443" font-weight="680" font-size="22"><text x="43" y="85">Harvest</text><text x="266" y="148">Harvest</text></g>
+      <g fill="#34384d" font-weight="530" font-size="17"><text x="43" y="119">Crates</text><text x="43" y="149">Pears</text><text x="110" y="149">80</text><text x="266" y="182">Crates</text><text x="266" y="212">Pears</text><text x="333" y="212">80</text></g>
+      <g font-weight="700" font-size="17"><text x="108" y="119" fill="#913b17">120</text><text x="331" y="182" fill="#4c43a7">140</text></g>
+      <path d="M212 86H219Q225 86 225 92V135Q225 141 231 141H238M231 134L238 141L231 148" stroke="#4c43a7" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+    </svg>
+  </div>
+  <div class="seal">
+    <span>Rust comparison engine, command-line interface and report</span>
+    <span>Later changes are outside this snapshot.</span>
+    <span>Commit <a href="https://github.com/cpaikr/pptdif/commit/26c44caf3c38c7db15e28c4fb1c948f14247b173"><code>26c44caf3c38c7db15e28c4fb1c948f14247b173</code></a></span>
+    <span>All slides in this lesson are invented.</span>
+  </div>
+</header>
+<div class="wrap layout">
+<aside>
+  <nav aria-label="Chapters">
+    <span class="label">Contents</span>
+    <ol>
+      <li><a href="#map"><span>01</span>From two files to a report</a></li>
+      <li><a href="#reader"><span>02</span>Inside a slide</a></li>
+      <li><a href="#match"><span>03</span>Which slide moved?</a></li>
+      <li><a href="#shapes"><span>04</span>Which shape changed?</a></li>
+      <li><a href="#result"><span>05</span>Reading the result</a></li>
+    </ol>
+    <a class="top" href="#top">Back to the question</a>
+  </nav>
+</aside>
+<main>
+<section id="map">
+  <span class="label">01 · From two files to a report</span>
+  <h2>Where is the decision made?</h2>
+  <p>Our orchard team has two versions of a short presentation. A reviewer wants to know what to check. The first job is to find the counterpart of each slide. Only then can comparing two lines of text tell us whether a quantity changed.</p>
+  <figure>
+    <div class="panel">
+      <div class="tape"><span><em>pptdif compare</em> v0.pptx v7.pptx</span></div>
+      <div class="workflow" style="margin-top:1rem">
+        <div class="phase">01</div>
+        <div class="task"><strong>Command line · pptdif-cli</strong><span>clap parses two paths, content or position alignment and a geometry tolerance. Pass the paths to the reader.</span></div>
+        <div class="phase">02</div>
+        <div class="task"><strong>Reader · pptdif + dif-core</strong><span>Open each ZIP package, follow relationships between XML parts, resolve inherited values. Return two Presentation models.</span></div>
+        <div class="phase">03</div>
+        <div class="task highlight"><strong>diff::compare · pptdif</strong><span>Pair slides, then shapes and paragraphs. Collect changes in a single Comparison.</span></div>
+        <div class="phase">04</div>
+        <div class="task"><strong>Selection · diff::listing</strong><span>Choose slide numbers and kinds of changes. Preserve the full summary.</span></div>
+      </div>
+      <div class="pair">
+        <div><strong>Standard output · dif-cli</strong><p>A JSON result for the calling program, or a plain text view when requested.</p></div>
+        <div><strong>Optional file · pptdif-cli</strong><p>A saved report. HTML uses the same pairs, the decks and optional pictures from PowerPoint.</p></div>
+      </div>
+    </div>
+    <figcaption>These steps run in one Rust executable. The optional image export happens after the comparison. A slide picture can change the presentation of a finding, never its pairing.</figcaption>
+  </figure>
+  <p>The <code>pptdif</code> library owns the presentation rules. It borrows package reading, XML parsing, sequence alignment and word differences from <code>dif-core</code>. The command line uses <code>dif-cli</code> to produce one response even when a command fails. Both shared crates come from one specific revision of xldif, pinned in Cargo.toml.</p>
+  <p><code>inspect</code> and <code>text</code> stop after reading one deck. The former reports structure without slide text. The latter lists paragraphs and notes. The agent skill helps choose the command and interpret the response. The fixture crate builds invented decks for tests and supplies the examples here.</p>
+  <details class="notes"><summary>Source notes · process and library</summary>
+    <ul>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/Cargo.toml#L1-L25" title="pptdif/Cargo.toml · lines 1-25">Workspace and dependency pins</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/Cargo.toml#L10-L20" title="pptdif/crates/pptdif/Cargo.toml · lines 10-20">library dependencies</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-cli/src/main.rs#L16-L54" title="pptdif/crates/pptdif-cli/src/main.rs · lines 16-54">command dispatch</a> place the boundaries. The shared-crate links below use the revision pinned here.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-cli/src/commands.rs#L30-L111" title="pptdif/crates/pptdif-cli/src/commands.rs · lines 30-111">Opening the inputs and comparing</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/views.rs#L123-L151" title="pptdif/crates/pptdif/src/views.rs · lines 123-151">inspection</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/views.rs#L300-L316" title="pptdif/crates/pptdif/src/views.rs · lines 300-316">text view</a> show where the paths diverge. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-cli/src/process.rs#L41-L97" title="xldif/crates/dif-cli/src/process.rs · lines 41-97">Process contract</a> handles output and optional advisories.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-fixtures/src/lib.rs#L636-L675" title="pptdif/crates/pptdif-fixtures/src/lib.rs · lines 636-675">Synthetic content slides</a> provide title and body placeholders. <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-cli/tests/cli.rs#L93-L123" title="pptdif/crates/pptdif-cli/tests/cli.rs · lines 93-123">Inspection tests</a> check that slide text stays out of the structural view.</li>
+    </ul>
+  </details>
+</section>
+
+<section id="reader">
+  <span class="label">02 · Inside a slide</span>
+  <h2>What does the reader know about Harvest?</h2>
+  <p>A PPTX is a ZIP archive of connected parts. A slide's position comes from the presentation's ordered list. A relationship ID is a local reference to a part inside the archive. The saved slide ID is another number again. In these generated decks the same Harvest content has different IDs on each side.</p>
+  <figure>
+    <div class="panel">
+      <span class="label">Base file · v0.pptx</span>
+      <div class="tree">
+        <p>ppt/presentation.xml<span>Fourth entry in sldIdLst · saved ID 259 · relationship rId5</span></p>
+        <div><p>ppt/_rels/presentation.xml.rels<span>rId5 points to slides/slide4.xml</span></p>
+          <div><p>ppt/slides/slide4.xml<span>Slide with two shapes in drawing order</span></p>
+            <div><p>Shape 2 · title placeholder<span>Paragraph 1 &nbsp; “Harvest”</span></p></div>
+            <div><p>Shape 3 · body placeholder, index 1<span class="cell">Paragraph 1 &nbsp; “Crates 120”</span><span>Paragraph 2 &nbsp; “Pears 80”</span></p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <figcaption>The edited Harvest sits at index 1 with saved ID 256. Cross-file identity is still an open question even after both files have been parsed.</figcaption>
+  </figure>
+  <p>The reader follows the root <code>officeDocument</code> relationship to find the main part. It checks content type and XML structure, then builds <code>Presentation.slides</code> in show order. Each <code>Slide</code> has a vector of shapes, a layout reference and any notes. A paragraph holds runs, the individual pieces of text, fields and line breaks.</p>
+  <p>There is a cost to expanding XML. The package reader sets archive limits and <code>Budget</code> counts model records and distinct property sets. Equal formatting maps share memory through <code>Arc</code>, a reference-counted pointer. A missing required part can stop the comparison before a partial model looks like missing content.</p>
+  <h3>Two readings of the same run</h3>
+  <p>Each <code>Run</code> keeps both the formatting it actually writes and the formatting in effect. For example, if a title has no explicit size, its layout or master can supply it. Changing the master can produce one master change under <code>objects</code>. Writing an override on one title can produce a local change. A table's style is compared at the table level, with cell-by-cell effects of that style left unresolved.</p>
+  <p>There are two text views too. <code>Paragraph::text()</code> shows a saved slide-number field as the reader saw it. <code>compared()</code> represents a field by its type. A footer automatically renumbered from 4 to 1 stays equal. A typed “4” and a field displaying “4” are different things.</p>
+  <details class="notes"><summary>Source notes · package to in-memory model</summary>
+    <ul>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/reader.rs#L37-L79" title="pptdif/crates/pptdif/src/reader.rs · lines 37-79">Limits and budget</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/reader.rs#L133-L170" title="pptdif/crates/pptdif/src/reader.rs · lines 133-170">package entry</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/reader.rs#L661-L706" title="pptdif/crates/pptdif/src/reader.rs · lines 661-706">show order</a> connect to <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-fixtures/src/lib.rs#L273-L300" title="pptdif/crates/pptdif-fixtures/src/lib.rs · lines 273-300">the invented IDs and relationships</a>.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/model.rs#L82-L148" title="pptdif/crates/pptdif/src/model.rs · lines 82-148">Run and Paragraph</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/model.rs#L377-L400" title="pptdif/crates/pptdif/src/model.rs · lines 377-400">Shape</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/model.rs#L499-L519" title="pptdif/crates/pptdif/src/model.rs · lines 499-519">Slide</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/model.rs#L622-L641" title="pptdif/crates/pptdif/src/model.rs · lines 622-641">Presentation</a> define the structure.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/inherit.rs#L335-L379" title="pptdif/crates/pptdif/src/inherit.rs · lines 335-379">Resolved text</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/inherit.rs#L65-L108" title="pptdif/crates/pptdif/tests/inherit.rs · lines 65-108">template and override tests</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L133-L141" title="pptdif/crates/pptdif/tests/compare.rs · lines 133-141">renumbered fields</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/TODO.md#L6-L17" title="pptdif/TODO.md · lines 6-17">known limits</a> explain what counts as a change.</li>
+    </ul>
+  </details>
+</section>
+
+<section id="match">
+  <span class="label">03 · Which slide moved?</span>
+  <h2>What stays in order?</h2>
+  <p>The reader has finished. Now <code>slide_item</code> reduces each slide to three pieces of evidence for matching. The full original model stays available for finding the actual edits.</p>
+  <figure>
+    <table class="matrix" aria-label="Three fields of the Harvest alignment item">
+      <thead><tr><th scope="col">Item field</th><th scope="col">Original Harvest</th><th scope="col">Edited Harvest</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">key</th><td>harvest</td><td>harvest</td></tr>
+        <tr><th scope="row">tokens</th><td>harvest<br>crates120<br>pears80</td><td>harvest<br><mark>crates140</mark><br>pears80</td></tr>
+        <tr><th scope="row">shape</th><td>Title and Content</td><td>Title and Content</td></tr>
+      </tbody>
+    </table>
+    <figcaption>Token and layout names stand in for hashes. In memory, the tokens are sorted hashes of normalized content. The key comes from a title placeholder, lowercased with whitespace removed. “Shape” here describes the layout.</figcaption>
+  </figure>
+  <p>One normalized paragraph contributes one token. Table text, picture content and chart labels can contribute too. Running headers, footers, dates and slide numbers stay out of these tokens. A shared footer is weak evidence for deciding which slide is which.</p>
+  <p>Here the titles are unique. For harder cases the shared aligner finds reliable pairs, then scores possible matches between them while respecting order. It also looks for counterparts elsewhere. pptdif tries the strongest remaining similarities first, allowing a pair to cross earlier ones. Each side can be claimed only once.</p>
+  <details><summary>How similar are these two Harvest items?</summary>
+    <p>Two tokens are shared. The combined collection has four distinct values, counting the two versions of “Crates” separately. The token overlap is 2 ÷ 4 = 0.5. Identical titles score 1. With labels on both sides the similarity is their average, <strong>0.75</strong>.</p>
+    <p>This clears the 0.5 minimum for the later best-first pass. A unique title can pair the slides earlier, so this calculation shows the score available to the algorithm, independent of which pass claimed Harvest.</p>
+  </details>
+  <h3>Try editing the deck</h3>
+  <p>Once the pairs are fixed, read their new positions in the old order. Which positions form the longest strictly increasing subsequence? Those slides can stay in their original relative order while the rest move around them.</p>
+  <figure id="match-lab">
+    <div class="panel">
+      <span class="label">Orchard deck · edit and compare</span>
+      <div class="checkgroup" role="group" aria-label="Deck edits and alignment">
+        <label><input id="add" type="checkbox" checked> Insert Tools at 3</label>
+        <label><input id="move" type="checkbox" checked> Bring Harvest to 1</label>
+        <label><input id="edit" type="checkbox" checked> Change 120 to 140</label>
+        <label><input id="position" type="checkbox"> Pair by position</label>
+      </div>
+      <div class="labels"><span>Before · base</span><span>After · other</span></div>
+      <div class="bridge" id="lanes">
+        <div class="rail" id="base-rail">
+          <div class="ticket"><b>1</b>Map</div><div class="ticket"><b>2</b>Bees</div><div class="ticket"><b>3</b>Water</div><div class="ticket moved"><b>4</b>Harvest<em>120</em></div><div class="ticket"><b>5</b>Market</div>
+        </div>
+        <svg id="bridges" aria-hidden="true" viewBox="0 0 100 600" preserveAspectRatio="none">
+          <path d="M0 50 C45 50 55 150 100 150"/><path d="M0 150 C45 150 55 350 100 350"/>
+          <path d="M0 250 C45 250 55 450 100 450"/><path d="M0 450 C45 450 55 550 100 550"/>
+          <path class="marked" d="M0 350 C45 350 55 50 100 50"/>
+        </svg>
+        <div class="rail" id="other-rail">
+          <div class="ticket moved"><b>1</b>Harvest<em>140 · moved</em></div><div class="ticket"><b>2</b>Map</div><div class="ticket added"><b>3</b>Tools<em>new</em></div><div class="ticket"><b>4</b>Bees</div><div class="ticket"><b>5</b>Water</div><div class="ticket"><b>6</b>Market</div>
+        </div>
+      </div>
+      <div aria-live="polite" aria-atomic="true">
+        <div class="seq" id="sequence"><span>New positions in base order</span><b>2</b><b>4</b><b>5</b><b class="moved">1</b><b>6</b></div>
+        <div class="callout">
+          <strong id="counts">1 moved · 1 changed · 1 added</strong>
+          <p id="why">2, 4, 5, 6 stay in order. Harvest at 1 is outside that sequence. Its text also changed. Tools has no partner.</p>
+          <p id="entries">3 listed changes, including 1 text change.</p>
+        </div>
+      </div>
+    </div>
+    <figcaption>Each line joins a pair. A thick line marks a move. An added slide has no line and stays out of the sequence. The counts match the command’s output for these invented decks.</figcaption>
+  </figure>
+  <p>In the original example the increasing positions are <strong>2, 4, 5, 6</strong>. Only Harvest breaks that order. Internally the algorithm chooses a consistent direction by hashing the two sequences. It settles ties before turning the pairs back into the requested direction. Swapping the files should mirror the result even when two longest sequences tie.</p>
+  <p>With <code>--align position</code>, slide 1 pairs with slide 1 regardless of content. In the fully edited example all five original slides then appear changed. Each has a title and two bullets, so the comparison reports 15 text changes. It treats Market at position 6 as the addition.</p>
+  <h3>What if every line was rewritten?</h3>
+  <p>In a second deck, an untitled slide moves from 2 to 6. The only paragraph changes from “In the eastern orchard our volunteers packed 140 crates of early pears on Friday” to “On Friday our volunteers packed 162 crates of early pears in the eastern orchard.” The full paragraphs hash to different tokens.</p>
+  <p><code>rewrite::infer</code> can still connect distinctive fragments and table labels. It looks for a clear preference in both directions. This pair is <code>inferred: true</code> and deserves review. Equally plausible successors can stay separate. A <code>related</code> link points to a possible split or merge without consuming the extra slide.</p>
+  <p>That extra search is bounded. For example, if the combined profiles exceed the one-million-byte budget, inference can stop and set <code>fell_back</code>. Existing pairs remain intact. An <code>alignment_fallback</code> warning tells the reviewer to inspect uncertain pairings.</p>
+  <details class="notes"><summary>Source notes · alignment, movement and inference</summary>
+    <ul>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L374-L388" title="pptdif/crates/pptdif/src/diff.rs · lines 374-388">Title normalization</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L420-L459" title="pptdif/crates/pptdif/src/diff.rs · lines 420-459">slide tokens</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L507-L604" title="pptdif/crates/pptdif/src/diff.rs · lines 507-604">matching and moves</a> show how pptdif calls the shared engine. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-core/src/align.rs#L161-L178" title="xldif/crates/dif-core/src/align.rs · lines 161-178">Main alignment</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-core/src/align.rs#L611-L650" title="xldif/crates/dif-core/src/align.rs · lines 611-650">longest increasing sequence</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-core/src/align.rs#L688-L719" title="xldif/crates/dif-core/src/align.rs · lines 688-719">similarity</a> are in the pinned dependency.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff/rewrite.rs#L1-L55" title="pptdif/crates/pptdif/src/diff/rewrite.rs · lines 1-55">Fragment profiles</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff/rewrite.rs#L305-L363" title="pptdif/crates/pptdif/src/diff/rewrite.rs · lines 305-363">budget and inference</a> explain the later pass. Compare <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L411-L431" title="pptdif/crates/pptdif/tests/compare.rs · lines 411-431">rewriting and swapping</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L460-L479" title="pptdif/crates/pptdif/tests/compare.rs · lines 460-479">ambiguous rewrites</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L579-L610" title="pptdif/crates/pptdif/tests/compare.rs · lines 579-610">split tables</a>.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L66-L115" title="pptdif/crates/pptdif/tests/compare.rs · lines 66-115">Inserted, moved and edited slides</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L174-L201" title="pptdif/crates/pptdif/tests/compare.rs · lines 174-201">position and filtering tests</a> establish the simpler cases.</li>
+    </ul>
+  </details>
+</section>
+
+<section id="shapes">
+  <span class="label">04 · Which shape changed?</span>
+  <h2>How does it find the edited number?</h2>
+  <p>Once Harvest is paired, the next problem is local to that slide. Shapes may overlap or change drawing order, so <code>pair_shapes</code> matches them as a set. It builds maps from keys to lists of unused shape positions. A key earns a match when it appears exactly once among the remaining shapes on each side.</p>
+  <ol class="steps" style="margin-top:1rem">
+    <li><strong>Placeholder type and index.</strong> Harvest's two title shapes share <code>title:0</code> and the body shapes share <code>body:1</code>. This settles both matches.</li>
+    <li><strong>ID with name, then kind with name.</strong> For still-free shapes, try the saved ID and name together, then the shape kind and a nonempty name.</li>
+    <li><strong>Content.</strong> Score remaining shapes of the same kind using words or object content. A kind alone cannot qualify an otherwise empty shape. Tables can also match through row and column labels. Indistinguishable leftovers sharing kind, ID and name pair in order.</li>
+  </ol>
+  <p>Inside the body, paragraphs have a meaningful order again. Their labels use the whole normalized text and their tokens represent individual words. “Pears 80” stays put. The first paragraphs align as a substitution. A separate word comparison marks the number.</p>
+  <figure>
+    <div class="panel">
+      <span class="label">One text change · p4:text:s3.1:s3.1</span>
+      <div class="codepath">
+        <div><strong>p4</strong><span>Slide pair 4</span></div>
+        <div><strong>text</strong><span>Kind</span></div>
+        <div><strong>s3.1</strong><span>Old shape 3, ¶1</span></div>
+        <div><strong>s3.1</strong><span>New shape 3, ¶1</span></div>
+      </div>
+      <div class="word">
+        <span><b>Slide 4</b> &nbsp; Crates <mark class="old">120</mark></span>
+        <span><b>Slide 1</b> &nbsp; Crates <mark>140</mark></span>
+      </div>
+    </div>
+    <figcaption>Both sets of marks cover [7, 10) in UTF-16 units. Seven units of “Crates ” stay outside the highlight. The stable location ID survives filtering the result to text alone.</figcaption>
+  </figure>
+  <h3>What can fool an identity match?</h3>
+  <p>Consider a one-slide file with two ordinary text boxes. A generator inserts Gold ahead of Red and Blue. The new deck can keep the existing identifiers or assign them again in drawing order. The visible words in the new deck are identical in both cases. Predict what the comparison lists.</p>
+  <figure id="shape-lab">
+    <div class="panel">
+      <span class="label">One new box · two ways to assign IDs</span>
+      <div class="interactive actions" role="group" aria-label="How the generator assigns shape identities">
+        <button type="button" id="keep" aria-pressed="true">Keep original IDs and names</button>
+        <button type="button" id="renumber" aria-pressed="false">Renumber in order</button>
+      </div>
+      <div class="labels"><span>Original boxes</span><span>New deck</span></div>
+      <div class="bridge" id="box-lanes">
+        <div class="rail">
+          <div class="ticket"><b>3 · Box 1</b>Red</div>
+          <div class="ticket"><b>4 · Box 2</b>Blue</div>
+        </div>
+        <svg id="box-bridges" aria-hidden="true" viewBox="0 0 100 300" preserveAspectRatio="none">
+          <path d="M0 50 C45 50 55 150 100 150"/><path d="M0 150 C45 150 55 250 100 250"/>
+        </svg>
+        <div class="rail" id="box-other">
+          <div class="ticket added"><b>5 · Box 3</b>Gold<em>added</em></div>
+          <div class="ticket"><b>3 · Box 1</b>Red</div>
+          <div class="ticket"><b>4 · Box 2</b>Blue</div>
+        </div>
+      </div>
+      <div class="callout" id="shape-result" aria-live="polite" aria-atomic="true">
+        <strong id="box-count">1 added shape · 0 text edits</strong>
+        <p id="box-reason">Red still owns 3 and Blue still owns 4. Only Gold is new.</p>
+      </div>
+    </div>
+    <figcaption>The lines show which text boxes the engine pairs. The outlined addition is the box that remains unmatched. Every box in this example is an ordinary shape without a placeholder.</figcaption>
+  </figure>
+  <p>When IDs and names are reassigned, Red pairs with Gold, Blue with Red, and the final Blue looks new. Both early matches are unique. They have already consumed their partners by the time content is considered. This reproduces a documented limitation of this revision. A run of unexpected text edits after an insertion is a reason to compare the slide pictures.</p>
+  <details><summary>Does moving a box by half a point count?</summary>
+    <p>A paired box's position and size use English Metric Units (EMU). One point is 12,700 EMU. The default tolerance is 6,350 EMU and the comparison uses strict greater-than. A horizontal offset of 6,350 produces no change. At 6,351 the change is <code>geometry</code>. Neither offset implies a slide move.</p>
+  </details>
+  <details class="notes"><summary>Source notes · shapes, paragraphs and marks</summary>
+    <ul>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L615-L749" title="pptdif/crates/pptdif/src/diff.rs · lines 615-749">Shape keys and fallback passes</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff/grid.rs#L179-L219" title="pptdif/crates/pptdif/src/diff/grid.rs · lines 179-219">additional table recovery</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L1094-L1120" title="pptdif/crates/pptdif/src/diff.rs · lines 1094-1120">paired shapes and groups</a> explain the priority. See <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/TODO.md#L37-L47" title="pptdif/TODO.md · lines 37-47">item 20 on reused identifiers</a>.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L771-L813" title="pptdif/crates/pptdif/src/diff.rs · lines 771-813">Paragraph alignment</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L1207-L1250" title="pptdif/crates/pptdif/src/diff.rs · lines 1207-1250">location IDs</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/html.rs#L94-L114" title="pptdif/crates/pptdif/src/html.rs · lines 94-114">UTF-16 highlights</a> connect the reader to the report. Compare <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L117-L131" title="pptdif/crates/pptdif/tests/compare.rs · lines 117-131">paragraph IDs</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/compare.rs#L339-L347" title="pptdif/crates/pptdif/tests/compare.rs · lines 339-347">word marks</a>.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L316-L330" title="pptdif/crates/pptdif/src/diff.rs · lines 316-330">Default tolerance</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff/objects.rs#L56-L70" title="pptdif/crates/pptdif/src/diff/objects.rs · lines 56-70">length comparison</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/objects.rs#L21-L42" title="pptdif/crates/pptdif/tests/objects.rs · lines 21-42">offset tests</a> explain the numerical boundary.</li>
+    </ul>
+  </details>
+</section>
+
+<section id="result">
+  <span class="label">05 · Reading the result</span>
+  <h2>Why can one slide appear in two counts?</h2>
+  <p>A <code>Comparison</code> owns slide pairs, deck-level changes and indicators of reduced comparison work. The default JSON listing leaves out pairs without changes. Our original orchard edit produces two visible pairs containing three individual changes.</p>
+  <figure>
+    <div class="tape">
+      <span><em>p4</em> &nbsp; Harvest · 4 to 1 · moved</span>
+      <span> &nbsp; slide &nbsp; moved &nbsp; 4 → 1</span>
+      <span> &nbsp; text &nbsp; changed &nbsp; Crates 120 → Crates 140</span>
+      <span style="margin-top:.65rem"><em>p6</em> &nbsp; Tools · onlyOther</span>
+      <span> &nbsp; slide &nbsp; added at 3</span>
+    </div>
+    <figcaption>Pair numbers follow the base deck. Unpaired additions come last, so p6 points at new slide 3. The HTML report reads in the later deck's order, starting p4, p1, p6.</figcaption>
+  </figure>
+  <p>Harvest has status <code>moved</code> and a separate text change. It contributes to both <code>slidesMoved</code> and <code>slidesChanged</code>. Adding the summary counters would count it twice. Tools contributes to <code>slidesOnlyOther</code>.</p>
+  <figure>
+    <table class="matrix" aria-label="Filtering the original orchard comparison">
+      <thead><tr><th scope="col">Selection</th><th scope="col">Listed</th><th scope="col">What survives</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Default</th><td>3</td><td>Move, text edit and addition</td></tr>
+        <tr><th scope="row">--kind text</th><td>1</td><td>Only the quantity edit</td></tr>
+        <tr><th scope="row">--slide 1</th><td>2</td><td>Both Harvest changes, since the new slide is 1</td></tr>
+        <tr><th scope="row">--limit 1</th><td>1</td><td>The move. The omitted counts name one text edit on p4 and one slide change on p6.</td></tr>
+      </tbody>
+    </table>
+    <figcaption>All four JSON listings share the same full summary. A limit trims entries after pairing. It cannot make pptdif choose a different partner.</figcaption>
+  </figure>
+  <h3>What survives after the command exits?</h3>
+  <p>The models and pairing maps last for one invocation. A caller can keep the JSON response or ask for a file. <code>--format html --no-images -o report.html</code> writes a self-contained schematic report. HTML honors the selected slides and change kinds but includes every matching change even with a listing limit. With image export enabled, Windows PowerPoint can draw the changed slides. If export fails the CLI warns and falls back to diagrams.</p>
+  <p>Successful JSON output has <code>ok</code>, <code>command</code>, <code>result</code>, <code>warnings</code>, <code>error</code> and <code>metadata</code>. The contract version here is “1”. A successful comparison exits 0 even when it finds edits. Requesting HTML without an output path fails with <code>invalid_argument</code> and exit 1. Omitting the second deck fails during argument parsing with <code>invalid_invocation</code> and exit 2.</p>
+  <p>The library reads local files. A successful JSON comparison can separately check GitHub for a release and append an advisory. <code>PPTDIF_NO_UPDATE_CHECK=1</code> disables that check. This lesson and the saved HTML report read offline.</p>
+  <details><summary>Check your model. What changes if only Tools is inserted?</summary>
+    <p>In content mode the new positions are 1, 2, 4, 5, 6. The sequence is already increasing. The sole change is a new slide at 3. In position mode the last three pairs have different titles and bullets, so the same files yield nine text changes and one addition.</p>
+  </details>
+  <details class="notes"><summary>Source notes · selection, rendering and exit status</summary>
+    <ul>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L281-L345" title="pptdif/crates/pptdif/src/diff.rs · lines 281-345">SlidePair and Comparison</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L1281-L1358" title="pptdif/crates/pptdif/src/diff.rs · lines 1281-1358">pair construction</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/diff.rs#L1401-L1486" title="pptdif/crates/pptdif/src/diff.rs · lines 1401-1486">summary and filters</a> show how a moved slide can also count as edited.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-cli/src/commands.rs#L117-L185" title="pptdif/crates/pptdif-cli/src/commands.rs · lines 117-185">Report selection and output</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-cli/src/powerpoint.rs#L161-L183" title="pptdif/crates/pptdif-cli/src/powerpoint.rs · lines 161-183">optional image export</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/html.rs#L494-L508" title="pptdif/crates/pptdif/src/html.rs · lines 494-508">reading order</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/src/html.rs#L1056-L1102" title="pptdif/crates/pptdif/src/html.rs · lines 1056-1102">embedded resources</a> lead to <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif/tests/report.rs#L115-L147" title="pptdif/crates/pptdif/tests/report.rs · lines 115-147">offline report tests</a>.</li>
+      <li><a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-cli/tests/cli.rs#L252-L284" title="pptdif/crates/pptdif-cli/tests/cli.rs · lines 252-284">File output</a>, <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/crates/pptdif-cli/tests/cli.rs#L318-L344" title="pptdif/crates/pptdif-cli/tests/cli.rs · lines 318-344">failure cases</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-cli/src/envelope.rs#L84-L112" title="xldif/crates/dif-cli/src/envelope.rs · lines 84-112">failure codes</a> and <a href="https://github.com/cpaikr/pptdif/blob/26c44caf3c38c7db15e28c4fb1c948f14247b173/README.md#L127-L136" title="pptdif/README.md · lines 127-136">update checks</a> cover the process contract.</li>
+    </ul>
+  </details>
+</section>
+</main>
+</div>
+<footer class="wrap small">
+  <span>pptdif · Historical snapshot · Source links open GitHub when online.</span>
+  <a href="#top">Back to the question ↑</a>
+</footer>
+<script>
+(() => {
+  'use strict'
+  const el=id=>document.getElementById(id)
+  const text=(id,value)=>{el(id).textContent=value}
+  const titles=['Map','Bees','Water','Harvest','Market']
+  function card(rail,index,name,modifier='',tag='') {
+    const ticket=document.createElement('div')
+    ticket.className='ticket '+modifier
+    const id=document.createElement('b')
+    id.textContent=index
+    ticket.append(id,document.createTextNode(name))
+    if(tag) {
+      const label=document.createElement('em')
+      label.textContent=tag
+      ticket.append(label)
+    }
+    rail.append(ticket)
+  }
+  function draw(svg,positions,height,styles) {
+    svg.setAttribute('viewBox','0 0 100 '+(height*100))
+    svg.replaceChildren()
+    for (const [i,destination] of positions.entries()) {
+      const path=document.createElementNS('http://www.w3.org/2000/svg','path')
+      const start=i*100+50,end=destination*100-50
+      path.setAttribute('d','M0 '+start+' C45 '+start+' 55 '+end+' 100 '+end)
+      path.setAttribute('class',styles[i]||'')
+      if(styles[i])svg.append(path)
+      else svg.prepend(path)
+    }
+  }
+  const plural=(n,noun)=>n+' '+noun+(n===1?'':'s')
+  function alignDeck() {
+    const add=el('add').checked,move=el('move').checked,edit=el('edit').checked,pos=el('position').checked
+    const next=titles.slice()
+    if(move)next.unshift(...next.splice(3,1))
+    if(add)next.splice(2,0,'Tools')
+    const dest=titles.map((title,i)=>pos?i+1:next.indexOf(title)+1)
+    const changed=titles.map((title,i)=>title!==next[dest[i]-1]||(edit&&title==='Harvest'))
+    const moving=titles.map(title=>!pos&&move&&title==='Harvest')
+    const statuses=titles.map((_,i)=>moving[i]?'moved':changed[i]?'changed':'')
+    const countMoves=moving.filter(Boolean).length
+    const countChanges=changed.filter(Boolean).length
+    const countText=titles.reduce((n,t,i)=>n+(t!==next[dest[i]-1]?3:Number(changed[i])),0)
+    const listed=countMoves+Number(add)+countText
+    const base=el('base-rail'),other=el('other-rail')
+    base.replaceChildren()
+    other.replaceChildren()
+    titles.forEach((t,i)=>card(base,i+1,t,statuses[i],t==='Harvest'?'120':''))
+    next.forEach((t,j)=>{
+      const i=dest.indexOf(j+1),kind=i<0?'added':statuses[i]
+      const number=t==='Harvest'?(edit?'140':'120'):''
+      card(other,j+1,t,kind,[number,kind].filter(Boolean).join(' · '))
+    })
+    draw(el('bridges'),dest,next.length,statuses.map(s=>s==='moved'?'marked':s?'edited':''))
+    const sequence=el('sequence')
+    sequence.querySelectorAll('b').forEach(el=>el.remove())
+    dest.forEach((d,i)=>{
+      const b=document.createElement('b')
+      if(moving[i])b.className='moved'
+      b.textContent=d
+      sequence.append(b)
+    })
+    text('counts',countMoves+' moved · '+countChanges+' changed · '+Number(add)+' added')
+    let reason
+    if(pos){
+      const mismatches=titles.filter((t,i)=>next[i]!==t).length
+      reason='Positions pair directly. '+(mismatches?plural(mismatches,'pair')+' contain different titles and bullets.':'Every title matches its partner.')
+      if(edit&&!mismatches)reason+=' Only the quantity changes.'
+      if(add)reason+=' '+next[5]+' at 6 looks new.'
+    }else{
+      reason=dest.filter((_,i)=>!moving[i]).join(', ')+' stay in order.'
+      if(move)reason+=' Harvest at 1 is outside that sequence.'
+      if(edit)reason+=move?' Its text also changed.':' Only Harvest has a text edit.'
+      if(add)reason+=' Tools has no partner.'
+    }
+    text('why',reason)
+    text('entries',plural(listed,'listed change')+', including '+plural(countText,'text change')+'.')
+  }
+  for (const box of document.querySelectorAll('.checkgroup input'))box.addEventListener('change',alignDeck)
+  function updateBoxes(reuse) {
+    el('keep').setAttribute('aria-pressed',String(!reuse))
+    el('renumber').setAttribute('aria-pressed',String(reuse))
+    const rail=el('box-other')
+    rail.replaceChildren()
+    const keys=reuse?[3,4,5]:[5,3,4]
+    for(const [i,title] of ['Gold','Red','Blue'].entries()){
+      const added=keys[i]===5
+      const kind=added?'added':reuse?'changed':''
+      card(rail,keys[i]+' · Box '+(keys[i]-2),title,kind,kind==='added'?kind:'')
+    }
+    draw(el('box-bridges'),reuse?[1,2]:[2,3],3,reuse?['edited','edited']:[])
+    text('box-count','1 added shape · '+(reuse?'2':'0')+' text edits')
+    text('box-reason',reuse?'3 now links Red to Gold. 4 links Blue to Red. Box 3 contains Blue and looks new.':'Red still owns 3 and Blue still owns 4. Only Gold is new.')
+    el('shape-result').classList.toggle('refused',reuse)
+  }
+  el('keep').addEventListener('click',()=>updateBoxes(false))
+  el('renumber').addEventListener('click',()=>updateBoxes(true))
+  alignDeck()
+  updateBoxes(false)
+  document.documentElement.classList.add('js')
+  const chapters=Array.from(document.querySelectorAll('main>section'))
+  const links=Array.from(document.querySelectorAll('aside li a'))
+  let previous,scheduled=false
+  function markReading() {
+    scheduled=false
+    const end=scrollY+innerHeight>=document.documentElement.scrollHeight-8
+    const index=end ? chapters.length-1 : Math.max(0,chapters.reduce((i,s,j)=>s.getBoundingClientRect().top<innerHeight*.32 ? j : i,0))
+    if (index!==previous) {
+      if (previous!==undefined) links[previous].removeAttribute('aria-current')
+      links[index].setAttribute('aria-current','location')
+      previous=index
+    }
+  }
+  function schedule() {
+    if (!scheduled) {
+      scheduled=true
+      requestAnimationFrame(markReading)
+    }
+  }
+  addEventListener('scroll',schedule,{passive:true})
+  addEventListener('resize',schedule)
+  document.addEventListener('toggle',schedule,true)
+  markReading()
+})()
+</script>
+</body>
+</html>
