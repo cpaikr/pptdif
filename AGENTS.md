@@ -66,7 +66,7 @@
   every CI platform. If they fail, nothing is published. Rerun a runner
   failure; otherwise fix the cause and release a new version.
 - The archive holds exactly `pptdif.exe`, `README.md`, and `LICENSE.md`,
-  because v0.0.2 to v0.0.18 upgrade to nothing else. So `scripts/notices.py`
+  because v0.0.2 to v0.0.19 upgrade to nothing else. So `scripts/notices.py`
   appends the notices of everything the executable links to the packaged
   `LICENSE.md`.
 

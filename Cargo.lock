@@ -608,7 +608,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pptdif"
-version = "0.0.18"
+version = "0.0.19"
 dependencies = [
  "dif-core",
  "pptdif-fixtures",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "pptdif-cli"
-version = "0.0.18"
+version = "0.0.19"
 dependencies = [
  "clap",
  "dif-cli",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "pptdif-fixtures"
-version = "0.0.18"
+version = "0.0.19"
 dependencies = [
  "zip",
 ]
