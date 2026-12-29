@@ -440,3 +440,25 @@ fn a_name_with_a_line_break_stays_on_its_line() {
     assert_eq!(lines.len(), 2, "{}", run.stdout);
     assert!(lines[1].contains(r"customShows.Short\nwarning\tnone\u{2028}: "), "{}", lines[1]);
 }
+
+#[test]
+fn table_wording_is_marked_in_json_and_reviewable_in_html() {
+    use pptdif_fixtures::{RawDeck, RawSlide, table};
+    let work = Work::new();
+    let file = |name, label: &str| {
+        let grid = table(4, "Terms", &[&["Item", "Terms"], &["A", label]]);
+        work.file(name, &RawDeck::new().slide(RawSlide::new(1, &grid)).to_bytes())
+    };
+    let base = file("a.pptx", "접수기간");
+    let other = file("b.pptx", "접수 기간");
+    let run = pptdif(["compare", s(&base), s(&other)]);
+    let result = envelope(&run);
+    let change = &result["result"]["slides"][0]["changes"][0];
+    assert_eq!(change["marks"], serde_json::json!({"base":[], "other":[[2,3]]}));
+    let report = work.0.join("review.html");
+    let run = pptdif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--no-images"]);
+    assert_eq!(run.code, 0);
+    let html = std::fs::read_to_string(report).unwrap();
+    assert!(html.contains(r#"id="review-open""#));
+    assert!(html.contains(r#"["same","접수"],["new"," "],["same","기간"]"#));
+}

@@ -274,10 +274,11 @@
   // Copies, and says so on the card's last line and on the button.
   var saying = 0;
   function copy(text, what, button) {
-    var said = tip.querySelector('.tip-said');
+    var area = button.closest('dialog') || tip;
+    var said = area.querySelector('.tip-said');
     function say(ok) {
       clearTimeout(saying);
-      [].forEach.call(tip.querySelectorAll('.done'), function (b) { b.classList.remove('done'); });
+      [].forEach.call(area.querySelectorAll('.done'), function (b) { b.classList.remove('done'); });
       said.textContent = ok ? what + ' 복사됨' : '복사가 막혀 있습니다. 글자를 선택해 ' + (touch.matches ? '복사하세요.' : 'Ctrl+C를 누르세요.');
       button.classList.toggle('done', ok);
       stay();
@@ -310,11 +311,11 @@
     if (side[1] == null || side[1] === '') return document.createDocumentFragment();
     return button('tip-copy', COPY, side[0] + ' 복사', function () { copy(side[1], side[0], this); });
   }
-  function describe(n, box, pin) {
+  function describe(n, box, pin, index) {
     var d = D[n];
     var row = el('div', 'tip-diff tone ' + (d.format ? 'fmt' : d.geometry ? 'geo' : d.status));
     var title = el('div', 'tip-head');
-    var i = shown.indexOf(n);
+    var i = index == null ? shown.indexOf(n) : index;
     if (i >= 0) title.appendChild(el('span', 'tag', i + 1));
     title.appendChild(el('span', 'tip-kind', d.kind));
     title.appendChild(el('span', 'tip-status', d.label));
@@ -323,7 +324,7 @@
     var a = d.base && d.base.text, b = d.other && d.other.text;
     if (a != null || b != null) {
       var short = (a || '').length <= 24 && (b || '').length <= 24 && (a || '').indexOf('\n') < 0 && (b || '').indexOf('\n') < 0;
-      if (short && a !== b) {
+      if (short && a !== b && !d.merged) {
         var line = el('div', 'tip-values');
         [[a, '이전', 'tip-old'], [b, '이후', 'tip-new']].forEach(function (v) {
           var side = line.appendChild(el('span', 'tip-side'));
@@ -341,7 +342,7 @@
           var old = m[0] === 'old';
           var edit = el(old ? 'del' : 'ins');
           edit.appendChild(spoken(old ? '[삭제: ' : '[추가: '));
-          edit.appendChild(document.createTextNode(m[1].replace(/\n/g, old ? '↵' : '↵\n')));
+          edit.appendChild(document.createTextNode((/^[ \t]+$/.test(m[1]) ? m[1].replace(/ /g, '␣').replace(/\t/g, '⇥') : m[1]).replace(/\n/g, old ? '↵' : '↵\n')));
           edit.appendChild(spoken(']'));
           text.appendChild(edit);
         });
@@ -387,6 +388,65 @@
     }
     box.appendChild(row);
   }
+  // Use the same difference numbers, text and copy actions as the slide cards.
+  var review = document.getElementById('review');
+  function setupReview() {
+    var pages = document.getElementById('review-pages');
+    var side = document.getElementById('review-side');
+    var form = document.getElementById('review-filter');
+    var list = document.getElementById('review-list');
+    var summary = document.getElementById('review-count');
+    function reviewText() {
+      var ranges = [];
+      for (var part of pages.value.trim() ? pages.value.split(',') : []) {
+        var match = /^\s*([1-9]\d*)\s*(?:-\s*([1-9]\d*))?\s*$/.exec(part);
+        if (!match || Number(match[2]) < Number(match[1]) || !Number.isSafeInteger(Number(match[2] || match[1]))) {
+          pages.setCustomValidity('슬라이드 번호나 범위를 입력하세요. 예: 1, 3-5');
+          pages.reportValidity();
+          return;
+        }
+        ranges.push([Number(match[1]), Number(match[2] || match[1])]);
+      }
+      list.replaceChildren();
+      var groups = new Map(), total = 0;
+      shown.forEach(function (n, i) {
+        var d = D[n], at = d[side.value];
+        if (!d.review || (ranges.length && (!at || !ranges.some(function (r) {
+          return at.slide >= r[0] && at.slide <= r[1];
+        })))) return;
+        if (!groups.has(d.pair)) groups.set(d.pair, []);
+        groups.get(d.pair).push([n, i]);
+        total++;
+      });
+      summary.textContent = total ? '슬라이드 ' + groups.size + '장 · 문구 변경 ' + total + '건' : '문구 변경이 없습니다.';
+      groups.forEach(function (items) {
+        var group = list.appendChild(el('details'));
+        group.appendChild(el('summary', null, D[items[0][0]].place + ' · ' + items.length + '건'));
+        // Only create cards when their slide is opened.
+        group.ontoggle = function () {
+          if (!group.open || group.children.length > 1) return;
+          items.forEach(function (item) { describe(item[0], group, true, item[1]); });
+        };
+        group.open = group === list.firstChild;
+      });
+      review.scrollTop = 0;
+    }
+    pages.oninput = function () { pages.setCustomValidity(''); };
+    form.onsubmit = function (e) { e.preventDefault(); reviewText(); };
+    form.onreset = function (e) {
+      e.preventDefault();
+      pages.value = '';
+      pages.setCustomValidity('');
+      reviewText();
+    };
+    document.getElementById('review-open').onclick = function () {
+      unpin();
+      review.showModal();
+      reviewText();
+    };
+    document.getElementById('review-close').onclick = function () { review.close(); };
+  }
+  setupReview();
   function fill(list, pin) {
     tip.classList.toggle('pinned', !!pin);
     tip.textContent = '';
@@ -569,6 +629,7 @@
   // A focused toggle (once clicked) takes no text, so it keeps the keys.
   function typing(t) { return t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'checkbox'); }
   document.addEventListener('keydown', function (e) {
+    if (review.open) return;
     // Ctrl+B is the panel's key in other programs, so it answers here too.
     if (e.code === 'KeyB' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
       e.preventDefault();

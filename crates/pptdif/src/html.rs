@@ -92,12 +92,15 @@ fn esc(text: &str) -> String {
 }
 
 /// `text` with the marked UTF-16 ranges wrapped in `<mark>`.
-fn marked(text: &str, ranges: &[(u32, u32)]) -> String {
+fn marked(text: &str, mut ranges: &[(u32, u32)], mut unit: u32) -> String {
     let mut out = String::new();
-    let mut unit = 0u32;
+
     let mut open = false;
     for c in text.chars() {
-        let inside = ranges.iter().any(|&(s, e)| unit >= s && unit < e);
+        while ranges.first().is_some_and(|&(_, end)| end <= unit) {
+            ranges = &ranges[1..];
+        }
+        let inside = ranges.first().is_some_and(|&(start, _)| start <= unit);
         if inside && !open {
             out.push_str("<mark>");
             open = true;
@@ -435,6 +438,7 @@ struct OnShape {
     /// By 1-based row and column; a whole row or column is listed on each
     /// of its cells.
     cells: BTreeMap<(usize, usize), Vec<usize>>,
+    cell_marks: BTreeMap<(usize, usize), Vec<(u32, u32)>>,
     rows: BTreeMap<usize, Vec<usize>>,
     columns: BTreeMap<usize, Vec<usize>>,
 }
@@ -477,7 +481,12 @@ impl OnSide {
         let on = self.shapes.entry(key).or_default();
         match (change.kind, side.paragraph, side.row, side.column) {
             // A cell's formatting is drawn on the cell, ahead of its paragraph.
-            (Kind::Table | Kind::Format, _, Some(r), Some(c)) => on.cells.entry((r, c)).or_default().push(n),
+            (Kind::Table | Kind::Format, _, Some(r), Some(c)) => {
+                on.cells.entry((r, c)).or_default().push(n);
+                if let Some(ranges) = marks.filter(|v| !v.is_empty()) {
+                    on.cell_marks.insert((r, c), ranges);
+                }
+            }
             (Kind::Text | Kind::Format, Some(p), _, _) => {
                 on.paragraphs.entry(p).or_default().push((n, marks.unwrap_or_default()));
             }
@@ -622,14 +631,35 @@ fn paragraph_style(p: &Paragraph, slide_cx: f64) -> String {
 }
 
 /// A shape's paragraphs, each its own element so a difference can sit on it.
-fn paragraphs(out: &mut String, text: &[Paragraph], on: Option<&OnShape>, statuses: &[Status], slide_cx: f64) {
+fn paragraphs(
+    out: &mut String,
+    text: &[Paragraph],
+    on: Option<&OnShape>,
+    statuses: &[Status],
+    slide_cx: f64,
+    cell: &[(u32, u32)],
+) {
+    let mut offset = 0;
     for (i, p) in text.iter().enumerate() {
         let here = on.and_then(|on| on.paragraphs.get(&(i + 1)));
         let numbers: Vec<usize> = here.map(|v| v.iter().map(|(n, _)| *n).collect()).unwrap_or_default();
-        let ranges: Vec<(u32, u32)> =
+        let mut ranges: Vec<(u32, u32)> =
             here.map(|v| v.iter().flat_map(|(_, m)| m.iter().copied()).collect()).unwrap_or_default();
+        ranges.sort_unstable();
         let content = p.text();
-        let body = if content.is_empty() { "\u{200b}".to_owned() } else { marked(&content, &ranges) };
+        let body = if content.is_empty() {
+            "\u{200b}".to_owned()
+        } else {
+            marked(
+                &content,
+                if cell.is_empty() { &ranges } else { &cell[cell.partition_point(|&(_, end)| end <= offset)..] },
+                offset,
+            )
+        };
+        if !cell.is_empty() {
+            // Joined cell paragraphs have one newline between them.
+            offset += u32::try_from(content.encode_utf16().count()).expect("cell text fits in u32") + 1;
+        }
         let _ = write!(
             out,
             r#"<p class="para{}" style="{}"{}>{body}</p>"#,
@@ -709,7 +739,8 @@ fn table_grid(
                 if numbers.is_empty() { "" } else { " d" },
                 target(&numbers, statuses)
             );
-            paragraphs(out, &cell.text, None, statuses, slide_cx);
+            let ranges = on.and_then(|shape| shape.cell_marks.get(&(r1, c1)));
+            paragraphs(out, &cell.text, None, statuses, slide_cx, ranges.map_or(&[], Vec::as_slice));
             out.push_str("</div>");
         }
     }
@@ -778,7 +809,7 @@ fn slide_box(
             }
             table_grid(&mut inner, table, layout, here, statuses, w);
         } else if let Some(text) = &shape.text {
-            paragraphs(&mut inner, text, here, statuses, w);
+            paragraphs(&mut inner, text, here, statuses, w, &[]);
         }
         let Some(p) = at else {
             if !group {
@@ -960,6 +991,9 @@ fn difference_data(d: &Difference<'_>) -> Value {
                 "base": side(&c.base),
                 "other": side(&c.other),
                 "props": props(&c.properties),
+                "review": matches!(c.kind, Kind::Text | Kind::Notes | Kind::Comment | Kind::Table | Kind::Shape)
+                    && c.base.as_ref().and_then(|s| s.text.as_deref()).unwrap_or_default()
+                        != c.other.as_ref().and_then(|s| s.text.as_deref()).unwrap_or_default(),
                 "merged": merged(c),
                 "dif": number_dif(c),
             })
@@ -1186,7 +1220,19 @@ pub fn render(comparison: &Comparison, base: &Presentation, other: &Presentation
     let data: Vec<Value> = all.iter().map(difference_data).collect();
     let _ = writeln!(
         out,
-        r#"</div></main><div id="tip" role="group" aria-label="차이 설명" hidden></div><div id="desc" hidden></div><script type="application/json" id="diffs">{}</script><script>{SCRIPT}</script></body></html>"#,
+        r#"</div></main>
+<dialog id="review" aria-labelledby="review-title">
+<div class="review-bar"><strong id="review-title">문구 변경 모아보기</strong>
+<button id="review-close" type="button">닫기</button>
+<form id="review-filter">
+<select aria-label="슬라이드 번호 기준" id="review-side"><option value="other">이후</option><option value="base">이전</option></select>
+<label>슬라이드 <input id="review-pages" placeholder="전체 또는 1, 3-5"></label>
+<button>적용</button><button type="reset">전체</button>
+</form>
+<div id="review-count" role="status"></div>
+<span class="tip-said" role="status"></span></div>
+<div id="review-list"></div></dialog>
+<div id="tip" role="group" aria-label="차이 설명" hidden></div><div id="desc" hidden></div><script type="application/json" id="diffs">{}</script><script>{SCRIPT}</script></body></html>"#,
         inline_json(&Value::Array(data))
     );
     out
@@ -1262,7 +1308,7 @@ fn toggles(out: &mut String, any_changed: bool) {
             r#"<label title="{title}"><input type="checkbox" role="switch" id="{id}"{checked} aria-keyshortcuts="{key}"> {label}<kbd aria-hidden="true">{key}</kbd></label>"#
         );
     }
-    out.push_str("</div>");
+    out.push_str(r#"<button id="review-open" type="button" aria-haspopup="dialog">문구 변경 모아보기</button></div>"#);
 }
 
 /// What the slide list says of a pair: how many differences it has, after
@@ -1494,8 +1540,8 @@ mod tests {
 
     #[test]
     fn marks_wrap_utf16_ranges() {
-        assert_eq!(super::marked("a 한글 b", &[(2, 4)]), "a <mark>한글</mark> b");
-        assert_eq!(super::marked("<x>", &[]), "&lt;x&gt;");
+        assert_eq!(super::marked("a 한글 b", &[(2, 4)], 0), "a <mark>한글</mark> b");
+        assert_eq!(super::marked("<x>", &[], 0), "&lt;x&gt;");
     }
 
     #[test]

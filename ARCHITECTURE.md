@@ -118,7 +118,11 @@ skills/pptdif ──(pptdif …; JSON on stdout)──► crates/pptdif-cli ─�
   comparison made; it never pairs anything again, so it cannot disagree
   with the JSON. A table the comparison marks `replaced` is drawn as one
   difference standing for its row, column, and cell changes. It fetches nothing: styles, script, and slide images are
-  inline.
+  inline. The wording review groups the same changes by slide. After
+  formatting and links are compared, a separate dif-core marker handles
+  whole cells and comments. Korean review marks exclude shared Hangul
+  syllables at replacement boundaries. The JSON and report use these
+  ranges in UTF-16 units, including newlines between cell paragraphs.
 - **Bounds.** File size, member count (before the list of members is read
   whole), each member's decompressed size (measured while reading), total
   decompressed size, relationships, XML depth, and the number of slides,

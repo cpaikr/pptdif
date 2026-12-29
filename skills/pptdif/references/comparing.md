@@ -32,7 +32,10 @@ Start broad, then narrow:
    the JSON stays `slide` or `shape`. Turning 변경 표시 (H) off shows
    the same slides without any marks. Clicking a difference keeps its
    description open, to select from or copy (C copies all of it, with the
-   slide's number).
+   slide's number). For wording changes across slides, open 문구 변경 모아보기.
+   Pick 이전 or 이후 and enter numbers or ranges such as `1, 3-5`. Expand
+   a slide to see deletions in red and additions in green. Copy either side
+   for the full text. An isolated space edit appears as ␣.
    On Windows with PowerPoint installed it draws the changed
    slides as PowerPoint renders them, which takes about a minute; add
    `--no-images` for a quick schematic report. Without PowerPoint the report
@@ -54,8 +57,10 @@ moved. Each change has a stable
 `id` (`p3:text:s3.2:s3.2` = pair 3, shape id 3 paragraph 2 on both sides), a
 `kind`, a `status`, `base` and `other` sides naming the slide, shape (`id`,
 `name`, `placeholder`), paragraph or table cell, and text, and often
-`properties` (each with `base` and `other`). A paragraph whose text changed
-may carry `marks`: the changed parts of each side's text as UTF-16 ranges.
+`properties` (each with `base` and `other`). A changed paragraph, comment or
+table cell may carry `marks` giving the changed parts of each side's text
+as zero-based, end-exclusive UTF-16 ranges. Cell offsets include one
+newline between paragraphs.
 One that moved may have changed too, so read both texts.
 
 | kind | meaning |

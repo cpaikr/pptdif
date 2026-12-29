@@ -391,14 +391,14 @@ ul.off.deck { max-width: 880px; }
    selected and copied, and closed. */
 #tip.pinned { pointer-events: auto; overscroll-behavior: contain; }
 #tip.pinned .tip-head { padding-right: 22px; }
-#tip button { display: inline-grid; place-items: center; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--soft); user-select: none; }
-#tip button:hover { background: var(--rail-hover); color: var(--ink); }
-#tip button svg { width: 16px; height: 16px; }
-#tip :is(.tip-copy, .tip-close) { width: 24px; }
-#tip .tip-copy { flex: none; margin: -3px 0; vertical-align: middle; }
-#tip button .ok, #tip button.done .ask { display: none; }
-#tip button.done .ok { display: inline; }
-#tip button.done { color: var(--accent); }
+:is(#tip, #review) button { display: inline-grid; place-items: center; height: 24px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--soft); user-select: none; }
+:is(#tip, #review) button:hover { background: var(--rail-hover); color: var(--ink); }
+:is(#tip, #review) button svg { width: 16px; height: 16px; }
+:is(#tip, #review) :is(.tip-copy, .tip-close) { width: 24px; }
+:is(#tip, #review) .tip-copy { flex: none; margin: -3px 0; vertical-align: middle; }
+:is(#tip, #review) button .ok, :is(#tip, #review) button.done .ask { display: none; }
+:is(#tip, #review) button.done .ok { display: inline; }
+:is(#tip, #review) button.done { color: var(--accent); }
 /* Over the first line's end, and kept there while a long card scrolls. */
 .tip-top { position: sticky; top: 0; z-index: 1; height: 0; text-align: right; }
 #tip .tip-close { margin: 10px 10px 0 0; background: var(--page); }
@@ -423,8 +423,8 @@ ul.off.deck { max-width: 880px; }
 .tip-new { color: var(--ink); font-weight: 600; }
 /* A long text once, its changed words in place. */
 .tip-merged { margin: 8px 0 0; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
-.tip-merged ins { padding: 1px 0; border-radius: 2px; background: color-mix(in srgb, var(--c) 16%, transparent); color: var(--ink); font-weight: 600; text-decoration: none; }
-.tip-merged del { text-decoration-thickness: 1px; }
+.tip-merged ins { color: var(--added); text-decoration: underline; text-underline-offset: 3px; font-weight: 600; background: #e7f8ee; }
+.tip-merged del { color: var(--removed); text-decoration: line-through; background: #fff0ed; }
 .tip-merged del + ins { margin-left: 4px; }
 /* Unseen but in `innerText`, inline so that it adds no line breaks there,
    and left out of a copied selection. */
@@ -495,9 +495,9 @@ table.tip-props td { padding: 2px 10px 2px 0; overflow-wrap: anywhere; }
   .tags { isolation: isolate; }
   .tags .tag:not(.cur, .on)::before { content: ""; position: absolute; inset: -9px; z-index: -1; }
   #panel { width: 40px; height: 40px; }
-  #tip button { height: 40px; }
-  #tip :is(.tip-copy, .tip-close) { width: 40px; }
-  #tip .tip-copy { margin: -9px 0; }
+  :is(#tip, #review) button { height: 40px; }
+  :is(#tip, #review) :is(.tip-copy, .tip-close) { width: 40px; }
+  :is(#tip, #review) .tip-copy { margin: -9px 0; }
   #tip .tip-close { margin: 3px 4px 0 0; }
   #tip.pinned .tip-head { padding-right: 32px; }
   .tip-foot { padding-block: 2px; }
@@ -507,3 +507,22 @@ table.tip-props td { padding: 2px 10px 2px 0; overflow-wrap: anywhere; }
   .d.cur { animation: none !important; }
   [role="switch"], [role="switch"]::before { transition: none; }
 }
+
+/* Text review uses the slide cards in a wider, scrollable list. */
+#review-open, #review .review-bar button, #review input, #review select {
+  border: 1px solid var(--edge); border-radius: 6px; background: var(--page);
+  padding: 5px 10px; height: auto; font: inherit; color: var(--ink);
+}
+#review-open, #review .review-bar button { color: var(--accent); font-weight: 600; }
+#review-open:hover, #review .review-bar button:hover { background: var(--rail-hover); }
+#review { padding: 0; width: min(860px, 94vw); height: 85vh; border: 0; border-radius: 12px; color: var(--ink); overscroll-behavior: contain; }
+#review::backdrop { background: rgb(10 18 34 / 40%); }
+.review-bar { padding: 16px; position: sticky; top: 0; z-index: 1; background: var(--page); border-bottom: 1px solid var(--rule); }
+#review-title { font-size: 18px; }
+#review-close { float: right; }
+#review-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 8px; }
+#review-pages { width: 12em; }
+#review-count { display: inline; color: var(--soft); margin-right: 12px; }
+#review summary { cursor: pointer; padding: 12px 16px; background: var(--rail); font-weight: 600; border-bottom: 1px solid var(--rule); }
+#review summary:hover { background: var(--rail-hover); }
+#review .tip-diff { overflow-x: auto; }

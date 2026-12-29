@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use dif_core::textdiff::{Marks, Part};
+use dif_core::textdiff::{Marker, Marks, Part};
 use serde_json::{Value, json};
 
 use super::values::{Names, below};
@@ -79,6 +79,66 @@ pub(super) fn mirrored(marks: Marks) -> Marks {
     out.append(&mut removed);
     out.append(&mut added);
     Marks(out)
+}
+
+/// Keep the shared word alignment for links and formatting. For reading
+/// Korean, leave common syllables outside an edit (including a particle
+/// change or an inserted space). Never trim digits from a changed figure.
+pub(super) fn review_marks(change: &mut Change, cells: &mut Marker) {
+    if !matches!(change.kind, Kind::Table | Kind::Text | Kind::Notes | Kind::Comment) {
+        return;
+    }
+    let (Some(a), Some(b)) = (&change.base, &change.other) else { return };
+    let (Some(x), Some(y)) = (&a.text, &b.text) else { return };
+    if x == y || x.is_empty() || y.is_empty() {
+        return;
+    }
+    if matches!(change.kind, Kind::Table | Kind::Comment) {
+        change.marks = cells.marks(x, y);
+    }
+    if !x.contains(|ch| ('가'..='힣').contains(&ch)) {
+        return;
+    }
+    let fallback = change.marks.is_none();
+    let parts =
+        change.marks.take().unwrap_or_else(|| Marks(vec![(Part::Removed, 0, units(x)), (Part::Added, 0, units(y))]));
+    let (a, b) = (x.encode_utf16().collect::<Vec<_>>(), y.encode_utf16().collect::<Vec<_>>());
+    let mut out = Vec::new();
+    let mut parts = parts.0.into_iter().peekable();
+    while let Some((part, mut start, mut end)) = parts.next() {
+        let Some(&(Part::Added, mut from, mut to)) = parts.peek().filter(|_| part == Part::Removed) else {
+            out.push((part, start, end));
+            continue;
+        };
+        parts.next();
+        // Precomposed Hangul syllables each occupy one UTF-16 unit.
+        let shared = |i: u32, j: u32| {
+            let ch = a[i as usize];
+            (0xac00..=0xd7a3).contains(&ch) && ch == b[j as usize]
+        };
+        let (left, right) = (start, end);
+        while start < end && from < to && shared(start, from) {
+            start += 1;
+            from += 1;
+        }
+        while start < end && from < to && shared(end - 1, to - 1) {
+            end -= 1;
+            to -= 1;
+        }
+        // A short label can share too few whole words for word alignment.
+        // Only mark it when a small edit explains the difference.
+        if fallback && (start - left + (right - end) < 3 || (end - start).max(to - from) > 2) {
+            return;
+        }
+        for span in
+            [(Part::Same, left, start), (Part::Removed, start, end), (Part::Added, from, to), (Part::Same, end, right)]
+        {
+            if span.1 < span.2 {
+                out.push(span);
+            }
+        }
+    }
+    change.marks = Some(Marks(out));
 }
 
 fn units(text: &str) -> u32 {

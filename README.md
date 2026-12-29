@@ -6,7 +6,7 @@ matched by content, so an inserted or reordered slide is one change, not
 every slide after it. Agents read its JSON; people will read its
 side-by-side HTML report. It needs no PowerPoint.
 
-**Status:** milestones M0 to M5 are done; v0.0.18 is the latest release.
+**Status:** milestones M0 to M5 are done; v0.0.19 is the latest release.
 `inspect`, `text`, and `compare` (JSON, text, and a self-contained HTML
 report) cover slides, shapes, text, notes, geometry, formatting (inherited
 through layouts, masters, and themes, and checked against PowerPoint),
@@ -82,6 +82,12 @@ the CLI. See [PLAN.md](PLAN.md).
   and a search (`/`) of both
   decks' text. It opens on the changed slides alone (all slides when none
   changed); the 변경된 슬라이드만 switch (`o`) lists the unchanged ones too.
+  Choose **문구 변경 모아보기** to review wording changes grouped by slide.
+  Select 이전 (earlier) or 이후 (later) and enter slide numbers such as
+  `1, 3-5`. Leave the field empty for all slides. For comparable text,
+  including table cells, red strikethrough marks deletions and green
+  underlining marks additions. A changed space appears as ␣. The copy
+  buttons keep the full original wording, including folded passages.
   Formatting, position, and size changes start hidden unless they are all
   that changed; the 서식 변경 표시 switch (`f`) shows them. A slide's layout
   or a shape's name, changed alone, counts as formatting here. The 변경 표시 switch

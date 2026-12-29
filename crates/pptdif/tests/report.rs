@@ -482,3 +482,32 @@ fn group_members_are_placed_through_their_group() {
         &html[html.find("Member").unwrap() - 200..html.find("Member").unwrap()]
     );
 }
+
+#[test]
+fn korean_cell_edits_use_whole_cell_offsets_and_keep_paragraphs() {
+    let make = |word: &str| {
+        let value = format!("📌 안내|신청인은 {word} 확인 후 제출합니다.");
+        let table = pptdif_fixtures::table(4, "Terms", &[&["Item", "Terms"], &["A", &value]])
+            .replace('|', "</a:t></a:r></a:p><a:p><a:r><a:t>");
+        deck(vec![RawSlide::new(1, &table)])
+    };
+    let a = make("서류를");
+    let b = make("서류만");
+    let c = compare(&a, &b);
+    let change = &c.slides[0].changes[0];
+    assert_eq!(change.kind, Kind::Table);
+    assert_eq!(common::marks_of(change), serde_json::json!({"base":[[13,14]], "other":[[13,14]]}));
+    let html = render(&c, &a, &b, &Report::default());
+    assert!(html.contains(r#"["old","를"],["new","만"]"#));
+    assert!(html.contains(r#""review":true"#));
+    assert!(html.contains("서류<mark>를</mark>"));
+    assert!(html.contains("서류<mark>만</mark>"));
+    for (old, new, edit) in [
+        ("접수기간", "접수 기간", r#"["new"," "]"#),
+        ("작성,", "작성", r#"["old",","]"#),
+        ("30일", "45일", r#"["old","30"],["new","45"]"#),
+    ] {
+        let (before, after) = (make(old), make(new));
+        assert!(render(&compare(&before, &after), &before, &after, &Report::default()).contains(edit), "{edit}");
+    }
+}

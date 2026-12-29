@@ -214,7 +214,7 @@ pub struct Change {
     pub other: Option<Side>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
-    /// For a paragraph whose text changed: which parts of each side's text did,
+    /// For a paragraph or table cell whose text changed: which parts of each side's text did,
     /// when the two share enough words. The output has `[start, end)` UTF-16
     /// ranges for each side.
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "marks_by_side")]
@@ -1342,7 +1342,13 @@ pub fn compare(
             slides[from].related.push(id);
         }
     }
+    // Cell text includes paragraph separators. Mark the complete cell after
+    // alignment with a separate budget so display work cannot affect formatting.
+    let mut cells = Marker::default();
     for pair in &mut slides {
+        for change in &mut pair.changes {
+            text::review_marks(change, &mut cells);
+        }
         pair.related.sort_unstable();
         assign_ids(pair);
     }
